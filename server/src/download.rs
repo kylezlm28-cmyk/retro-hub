@@ -117,6 +117,20 @@ fn game_sources(state: &AppState, game: &Game) -> ApiResult<Vec<SourceFile>> {
             "cannot read library folder",
         )
     })?;
+    // Defense in depth: only serve files whose canonical path stays
+    // under the canonical library root, whatever collect() found.
+    let canonical_root =
+        fs::canonicalize(&state.root).map_err(|_| err(StatusCode::NOT_FOUND, "not found"))?;
+    files.retain_mut(|f| match fs::canonicalize(&f.path) {
+        Ok(canonical) if canonical.starts_with(&canonical_root) => {
+            f.path = canonical;
+            true
+        }
+        _ => {
+            eprintln!("download: skipping file outside library root");
+            false
+        }
+    });
     files.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(files)
 }
@@ -127,7 +141,15 @@ fn collect(base: &Path, dir: &Path, out: &mut Vec<SourceFile>) -> std::io::Resul
         .collect::<std::io::Result<Vec<_>>>()?;
     entries.sort();
     for path in entries {
-        let metadata = fs::metadata(&path)?;
+        // Same rule as the scanner: never follow symlinks. A link
+        // inside a game folder must not pull in files outside the
+        // library, and must not appear in the manifest (the stored
+        // hash was computed over the non-symlink sources only).
+        let metadata = fs::symlink_metadata(&path)?;
+        if metadata.file_type().is_symlink() {
+            eprintln!("download: skipping symlink {}", path.display());
+            continue;
+        }
         if metadata.is_dir() {
             collect(base, &path, out)?;
         } else if metadata.is_file() {
@@ -268,7 +290,15 @@ pub async fn download(
         Err(()) => return Ok(range_not_satisfiable(size)),
     };
 
-    let mut file = tokio::fs::File::open(&source.path)
+    // Re-check at serve time: the canonical path must still be under
+    // the canonical root (guards a path swapped in after listing).
+    let canonical_root =
+        fs::canonicalize(&state.root).map_err(|_| err(StatusCode::NOT_FOUND, "not found"))?;
+    let canonical_path = fs::canonicalize(&source.path)
+        .ok()
+        .filter(|p| p.starts_with(&canonical_root))
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "not found"))?;
+    let mut file = tokio::fs::File::open(&canonical_path)
         .await
         .map_err(|_| err(StatusCode::NOT_FOUND, "not found"))?;
     file.seek(std::io::SeekFrom::Start(start))
@@ -594,6 +624,63 @@ mod tests {
             .await
             .expect("response");
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlink_inside_folder_game_is_not_listed_or_served() {
+        let (app, fx) = fixture("folder-symlink", Some("secret")).await;
+        let outside = fx.tmp.path().join("outside.bin");
+        fs::write(&outside, b"secret-outside").expect("outside");
+        let god_dir = fx.tmp.path().join("library/GOD Game");
+        std::os::unix::fs::symlink(&outside, god_dir.join("data0002")).expect("symlink");
+        // A symlink to a file inside the library is skipped too: the
+        // scanner skips every symlink, so the manifest must match the
+        // sources the stored hash covers.
+        std::os::unix::fs::symlink(god_dir.join("data0000"), god_dir.join("data0003"))
+            .expect("symlink inside");
+
+        let games = db::list_games(&fx.pool, Some("xbox360"))
+            .await
+            .expect("list");
+        let god = games.iter().find(|g| g.title == "GOD Game").expect("god");
+
+        let response = app
+            .clone()
+            .oneshot(request(
+                format!("/api/games/{}/manifest", god.id),
+                Some("secret"),
+                None,
+            ))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let manifest: GameManifest =
+            serde_json::from_slice(&body_bytes(response).await).expect("manifest");
+        let names: Vec<&str> = manifest.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["data0000", "data0001"]);
+
+        // The symlink would sort third (data0002); it must not be served.
+        let response = app
+            .clone()
+            .oneshot(request(
+                format!("/api/games/{}/download?file=2", god.id),
+                Some("secret"),
+                None,
+            ))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = app
+            .oneshot(request(
+                format!("/api/games/{}/download?file=0", god.id),
+                Some("secret"),
+                None,
+            ))
+            .await
+            .expect("response");
+        assert_eq!(body_bytes(response).await, b"AAAA");
     }
 
     #[tokio::test]
