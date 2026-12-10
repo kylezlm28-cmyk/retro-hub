@@ -1,0 +1,39 @@
+# cargo deny check advisories bans licenses sources
+[graph]
+all-features = true
+
+[advisories]
+
+[licenses]
+# ISC comes via ring (rustls, sqlx tls-rustls); CDLA-Permissive-2.0 via
+# webpki-roots (rustls root store, data only). MPL-2.0 comes via cssparser
+# (Tauri dependency tree). All are OSI-approved; MPL-2.0 is file-level
+# weak copyleft. Revisit if the client stops using Tauri.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

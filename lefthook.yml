@@ -1,0 +1,12 @@
+# Install: lefthook install
+# gitleaks runs on commit; cargo test (core + server, the default workspace
+# members) runs on push. The Tauri client is checked by the Windows CI job.
+pre-commit:
+  commands:
+    gitleaks:
+      run: gitleaks git --staged --redact --no-banner
+
+pre-push:
+  commands:
+    test:
+      run: cargo test --locked
