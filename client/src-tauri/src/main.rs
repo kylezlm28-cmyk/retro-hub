@@ -14,7 +14,7 @@ mod config;
 mod launch;
 mod library;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use retro_hub_core::Game;
 use serde::Serialize;
@@ -72,7 +72,7 @@ fn load_config(app: &AppHandle) -> Result<ClientConfig, String> {
     Ok(ClientConfig::load(&config_path(app)?))
 }
 
-fn view(cfg: &ClientConfig, cache_dir: &PathBuf) -> ConfigView {
+fn view(cfg: &ClientConfig, cache_dir: &Path) -> ConfigView {
     ConfigView {
         server_url: cfg.server_url.clone(),
         xenia_path: cfg.xenia_path.clone(),
