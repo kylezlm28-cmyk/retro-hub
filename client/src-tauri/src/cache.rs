@@ -352,7 +352,8 @@ mod tests {
 
     #[test]
     fn absolutize_makes_relative_paths_absolute() {
-        assert_eq!(absolutize(Path::new("/a/b")), Path::new("/a/b"));
+        let already_abs = std::env::current_dir().expect("cwd").join("a").join("b");
+        assert_eq!(absolutize(&already_abs), already_abs);
         let abs = absolutize(Path::new("cache/games"));
         assert!(abs.is_absolute(), "{abs:?}");
         assert!(abs.ends_with("cache/games"), "{abs:?}");
