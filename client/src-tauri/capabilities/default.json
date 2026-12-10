@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: core APIs plus download-progress events. No plugin/fs/shell access; all disk and network work stays in Rust commands.",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:event:allow-listen"]
+}

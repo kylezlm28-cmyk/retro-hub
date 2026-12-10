@@ -1,0 +1,86 @@
+/* Functional placeholder look only. The console-style redesign
+   will restyle this layer; app.js does not depend on it. */
+
+:root {
+  color-scheme: dark;
+  font-family: system-ui, "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 960px;
+  padding: 16px 20px 40px;
+}
+
+header {
+  align-items: center;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+h1 {
+  font-size: 1.4rem;
+  margin: 8px 0;
+}
+
+h2 {
+  font-size: 1.1rem;
+}
+
+button {
+  cursor: pointer;
+  padding: 6px 14px;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}
+
+#games {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#games li {
+  align-items: center;
+  border-bottom: 1px solid #444;
+  display: flex;
+  gap: 12px;
+  padding: 8px 2px;
+}
+
+#games .title {
+  flex: 1;
+}
+
+#games .meta {
+  color: #aaa;
+  font-size: 0.85rem;
+}
+
+#progress {
+  margin-top: 16px;
+  width: 100%;
+}
+
+#settings label {
+  display: block;
+  margin: 10px 0;
+}
+
+#settings input {
+  box-sizing: border-box;
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  width: 100%;
+  max-width: 520px;
+}
+
+.hint {
+  color: #999;
+  font-size: 0.85rem;
+}
