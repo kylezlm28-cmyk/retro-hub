@@ -461,7 +461,9 @@ function pollGamepad() {
   if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) {
     showScreen(currentScreen === "library" ? "settings" : "library");
   }
-  padPrevButtons = Array.from(pad.buttons, (b) => !!b);
+  // Store normalized booleans: real entries are GamepadButton
+  // objects (always truthy), so !!b would latch every button on.
+  padPrevButtons = Array.from(pad.buttons, (b) => RetroNav.buttonPressed(b));
   const ax = pad.axes[0] || 0;
   const ay = pad.axes[1] || 0;
   // axisActive is magnitude-based, so split by sign for direction.

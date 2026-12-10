@@ -45,6 +45,24 @@ test("tile art is deterministic and derived from the title only", () => {
   assert.equal(RetroNav.initials("  --  "), "?");
 });
 
+test("gamepad edge detection reads GamepadButton objects via .pressed", () => {
+  // Real pads: every entry is an object, pressed or not. The first
+  // poll (no previous state) must not fire every button at once.
+  const pad = (...pressed) => pressed.map((p) => ({ pressed: p, value: p ? 1 : 0, touched: p }));
+  assert.equal(RetroNav.edgePressed([], pad(false, false, false), 0), false, "unpressed A on first poll is not an edge");
+  assert.equal(RetroNav.edgePressed([], pad(false, false, false), 9), false, "unpressed Menu on first poll is not an edge");
+  assert.equal(RetroNav.edgePressed(pad(false), pad(true), 0), true, "fresh press is an edge");
+  assert.equal(RetroNav.edgePressed(pad(true), pad(true), 0), false, "held object button is not an edge");
+  assert.equal(RetroNav.edgePressed(pad(true), pad(false), 0), false, "released object button is not an edge");
+  // Stored previous state is plain booleans; numbers are tolerated too.
+  assert.equal(RetroNav.edgePressed([false], pad(true), 0), true);
+  assert.equal(RetroNav.edgePressed([true], pad(true), 0), false);
+  assert.equal(RetroNav.edgePressed([0], [1], 0), true);
+  assert.equal(RetroNav.buttonPressed({ pressed: false }), false);
+  assert.equal(RetroNav.buttonPressed({ value: 0.5 }), true);
+  assert.equal(RetroNav.buttonPressed(undefined), false);
+});
+
 test("gamepad edge detection and stick hysteresis", () => {
   const up = (idxs) => idxs.map((i) => ({ pressed: i }));
   assert.equal(RetroNav.edgePressed(up([0]), up([0, 1]), 1), true);

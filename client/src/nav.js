@@ -56,10 +56,26 @@
     return wasActive ? magnitude > 0.35 : magnitude > 0.5;
   }
 
+  // One gamepad button entry, normalized to a plain boolean.
+  // Real Gamepad.buttons entries are GamepadButton objects
+  // ({pressed, value, touched}) and are always truthy, so they
+  // must be read via .pressed; booleans/numbers (stored previous
+  // state, test fakes) are tolerated as-is.
+  function buttonPressed(entry) {
+    if (entry == null) return false;
+    if (typeof entry === "object") {
+      if ("pressed" in entry) return !!entry.pressed;
+      if ("value" in entry) return entry.value > 0;
+      return false;
+    }
+    if (typeof entry === "number") return entry > 0;
+    return !!entry;
+  }
+
   // Rising-edge detection for a gamepad button across polls.
   function edgePressed(prevButtons, buttons, index) {
-    const now = !!(buttons && buttons[index]);
-    const before = !!(prevButtons && prevButtons[index]);
+    const now = buttonPressed(buttons && buttons[index]);
+    const before = buttonPressed(prevButtons && prevButtons[index]);
     return now && !before;
   }
 
@@ -69,6 +85,7 @@
     tileColorIndex,
     initials,
     axisActive,
+    buttonPressed,
     edgePressed,
   };
 
