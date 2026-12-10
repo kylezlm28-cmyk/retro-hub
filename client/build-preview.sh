@@ -1,0 +1,14 @@
+#!/bin/sh
+# Browser preview (issue #18 step 2): copies the static client UI
+# into client/preview-dist/. Open preview-dist/index.html in any
+# browser, or serve that folder statically (e.g. \
+#   python3 -m http.server --directory client/preview-dist
+# ). With no Tauri bridge present, app.js switches to built-in mock
+# data (fake games, fake Xenia/download progress) — no network
+# calls, no build server, no bundler.
+set -eu
+cd "$(dirname "$0")"
+rm -rf preview-dist
+mkdir preview-dist
+cp src/*.html src/*.js src/*.css preview-dist/
+echo "Preview ready: client/preview-dist/ (open index.html or serve the folder statically)"

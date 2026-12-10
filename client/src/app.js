@@ -5,8 +5,91 @@
 // textContent. The token is write-only here: the backend never
 // sends it back, and this page never puts it in a URL.
 
-const invoke = window.__TAURI__?.core?.invoke;
-const listen = window.__TAURI__?.event?.listen;
+// Invoke layer: real Tauri commands in the app; a self-contained
+// mock when the same page runs in a plain browser (the preview
+// build, issue #18 step 2). The mock never touches the network:
+// get_config/list_games come from static fake data and play_game
+// simulates xenia/download progress events locally.
+const realInvoke = window.__TAURI__?.core?.invoke;
+const realListen = window.__TAURI__?.event?.listen;
+const isPreview = !realInvoke;
+
+const MOCK_GAMES = [
+  { id: 1, title: "Halo 3", system_id: "xbox360", size_bytes: 7300000000, hash_state: "done" },
+  { id: 2, title: "Gears of War 2", system_id: "xbox360", size_bytes: 6900000000, hash_state: "done" },
+  { id: 3, title: "Forza Motorsport 3", system_id: "xbox360", size_bytes: 6500000000, hash_state: "deferred" },
+  { id: 4, title: "Fable II", system_id: "xbox360", size_bytes: 5800000000, hash_state: "done" },
+  { id: 5, title: "Ninja Gaiden II", system_id: "xbox360", size_bytes: 6200000000, hash_state: "deferred" },
+  { id: 6, title: "Lost Odyssey", system_id: "xbox360", size_bytes: 11000000000, hash_state: "done" },
+];
+const mockConfig = {
+  serverUrl: "http://127.0.0.1:3000",
+  xeniaPath: "",
+  cacheDir: "C:\\Users\\Preview\\AppData\\Local\\Retro Hub\\cache\\games",
+  cacheLimitMb: 20480,
+  hasToken: true,
+};
+const mockListeners = {};
+function mockEmit(event, payload) {
+  for (const handler of mockListeners[event] || []) {
+    try { handler({ payload }); } catch (e) { /* preview only */ }
+  }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function mockInvoke(cmd, args) {
+  switch (cmd) {
+    case "get_config":
+      return { ...mockConfig };
+    case "save_config":
+      if (args.serverUrl) mockConfig.serverUrl = args.serverUrl;
+      if (typeof args.xeniaPath === "string") mockConfig.xeniaPath = args.xeniaPath;
+      if (typeof args.cacheLimitMb === "number") mockConfig.cacheLimitMb = args.cacheLimitMb;
+      if (args.token) mockConfig.hasToken = true;
+      return { ...mockConfig };
+    case "list_games":
+      return MOCK_GAMES.map((g) => ({ ...g }));
+    case "install_xenia":
+      for (let p = 0; p <= 100; p += 25) {
+        mockEmit("xenia-progress", { downloadedBytes: (4975811 * p) / 100, totalBytes: 4975811 });
+        await sleep(120);
+      }
+      mockConfig.xeniaPath = "C:\\Preview\\emulators\\xenia-02d2cb5\\xenia_canary.exe";
+      return { ...mockConfig };
+    case "pair_server":
+      if (args.serverUrl) mockConfig.serverUrl = args.serverUrl;
+      mockConfig.hasToken = true;
+      return { ...mockConfig };
+    case "play_game": {
+      const game = MOCK_GAMES.find((g) => g.id === args.gameId) || MOCK_GAMES[0];
+      for (let p = 0; p <= 100; p += 34) {
+        mockEmit("xenia-progress", { downloadedBytes: (4975811 * p) / 100, totalBytes: 4975811 });
+        await sleep(100);
+      }
+      const total = game.size_bytes;
+      for (let p = 0; p <= 100; p += 20) {
+        mockEmit("download-progress", {
+          gameId: game.id, fileName: game.title + ".iso", fileIndex: 0, fileCount: 1,
+          downloadedBytes: (total * p) / 100, totalBytes: total,
+        });
+        await sleep(160);
+      }
+      return {
+        title: game.title,
+        launchedPath: "C:\\Preview\\cache\\" + game.id + "\\default.xex",
+        verified: true,
+      };
+    }
+    default:
+      throw new Error("mock: unknown command " + cmd);
+  }
+}
+function mockListen(event, handler) {
+  (mockListeners[event] = mockListeners[event] || []).push(handler);
+  return Promise.resolve(() => {});
+}
+
+const invoke = isPreview ? mockInvoke : realInvoke;
+const listen = isPreview ? mockListen : realListen;
 
 const gamesList = document.getElementById("games");
 const gamesEmpty = document.getElementById("games-empty");

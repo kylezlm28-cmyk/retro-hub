@@ -1,4 +1,5 @@
 /target/
+/client/preview-dist/
 *.db
 *.db-shm
 *.db-wal
