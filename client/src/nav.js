@@ -12,20 +12,23 @@
     return Math.max(0, Math.min(count - 1, index));
   }
 
-  // Move a focus index in a grid. Left/right step by one and stop
-  // at the ends; up/down step by a row and stay put when there is
-  // no row above/below (no wrap, no jump to the last tile).
-  function move(index, dir, count, columns) {
+  // Move a focus index along the single-row carousel (issue #18
+  // redo). Left/right step by one and WRAP around both ends, like
+  // a console carousel; up/down mirror left/right so either axis
+  // on a stick or arrow cluster browses the same row.
+  function move(index, dir, count) {
     if (count <= 0) return -1;
     const i = clampIndex(index < 0 ? 0 : index, count);
-    const cols = Math.max(1, columns || 1);
-    let next = i;
-    if (dir === "left") next = i - 1;
-    else if (dir === "right") next = i + 1;
-    else if (dir === "up") next = i - cols >= 0 ? i - cols : i;
-    else if (dir === "down") next = i + cols < count ? i + cols : i;
-    else return i;
-    return clampIndex(next, count);
+    switch (dir) {
+      case "left":
+      case "up":
+        return (i - 1 + count) % count;
+      case "right":
+      case "down":
+        return (i + 1) % count;
+      default:
+        return i;
+    }
   }
 
   // Deterministic sober palette slot for a generated tile.

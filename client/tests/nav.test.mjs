@@ -7,23 +7,28 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const RetroNav = require("../src/nav.js");
 
-test("move steps left/right and stops at the ends", () => {
-  assert.equal(RetroNav.move(0, "left", 6, 3), 0);
-  assert.equal(RetroNav.move(0, "right", 6, 3), 1);
-  assert.equal(RetroNav.move(5, "right", 6, 3), 5);
+test("move steps left/right like a carousel", () => {
+  assert.equal(RetroNav.move(0, "right", 6), 1);
+  assert.equal(RetroNav.move(2, "right", 6), 3);
+  assert.equal(RetroNav.move(2, "left", 6), 1);
 });
 
-test("move steps by rows and stays put without a row beyond", () => {
-  assert.equal(RetroNav.move(0, "down", 6, 3), 3);
-  assert.equal(RetroNav.move(3, "up", 6, 3), 0);
-  assert.equal(RetroNav.move(1, "up", 6, 3), 1, "no row above: stay");
-  assert.equal(RetroNav.move(4, "down", 6, 3), 4, "no row below: stay");
-  assert.equal(RetroNav.move(4, "down", 5, 3), 4, "ragged last row: stay");
+test("move wraps around both ends", () => {
+  assert.equal(RetroNav.move(0, "left", 6), 5, "left from first wraps to last");
+  assert.equal(RetroNav.move(5, "right", 6), 0, "right from last wraps to first");
+  assert.equal(RetroNav.move(0, "left", 1), 0, "single item stays");
+});
+
+test("move mirrors up/down onto the same row", () => {
+  assert.equal(RetroNav.move(0, "down", 6), 1);
+  assert.equal(RetroNav.move(0, "up", 6), 5);
+  assert.equal(RetroNav.move(3, "down", 6), 4);
+  assert.equal(RetroNav.move(3, "up", 6), 2);
 });
 
 test("move handles empty lists and bad starts", () => {
-  assert.equal(RetroNav.move(0, "right", 0, 3), -1);
-  assert.equal(RetroNav.move(-1, "right", 4, 2), 1);
+  assert.equal(RetroNav.move(0, "right", 0), -1);
+  assert.equal(RetroNav.move(-1, "right", 4), 1);
   assert.equal(RetroNav.clampIndex(99, 4), 3);
   assert.equal(RetroNav.clampIndex(-2, 4), 0);
   assert.equal(RetroNav.clampIndex(0, 0), -1);

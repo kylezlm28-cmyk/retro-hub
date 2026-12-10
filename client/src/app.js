@@ -96,12 +96,18 @@ const gamesEmpty = document.getElementById("games-empty");
 const stateEl = document.getElementById("state-message");
 const statusEl = document.getElementById("status");
 const progressEl = document.getElementById("progress");
-const refreshBtn = document.getElementById("refresh");
+const bgEl = document.getElementById("bg");
+const previewBadge = document.getElementById("preview-badge");
+const clockEl = document.getElementById("clock");
+const settingsBtn = document.getElementById("settings-btn");
+const playPill = document.getElementById("play-btn");
+const hintsLibrary = document.getElementById("hints-library");
+const hintsSettings = document.getElementById("hints-settings");
+const REDUCED_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const detailTitle = document.getElementById("detail-title");
 const detailMeta = document.getElementById("detail-meta");
-const progressOverlay = document.getElementById("progress-overlay");
+const progressWrap = document.getElementById("progress-wrap");
 const progressLabel = document.getElementById("progress-label");
-const navHint = document.getElementById("nav-hint");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
@@ -240,19 +246,22 @@ function selectGame(index) {
     detailMeta.textContent =
       game.system_id + " · " + formatSize(game.size_bytes) +
       (game.hash_state === "deferred" ? " · hash on first download" : "");
+    if (focusedIndex >= 0) {
+      bgEl.style.backgroundColor =
+        TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
+    }
     const focusedTile = tiles[focusedIndex];
-    if (focusedTile) focusedTile.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (focusedTile) {
+      const listRect = gamesList.getBoundingClientRect();
+      const tileRect = focusedTile.getBoundingClientRect();
+      const target =
+        gamesList.scrollLeft + (tileRect.left - listRect.left) - (listRect.width - tileRect.width) / 2;
+      gamesList.scrollTo({ left: Math.max(0, target), behavior: REDUCED_MOTION ? "auto" : "smooth" });
+    }
   } else {
     detailTitle.textContent = "No game selected";
     detailMeta.textContent = "";
   }
-}
-
-function tilesPerRow() {
-  const tile = gamesList.querySelector(".tile");
-  if (!tile) return 4;
-  const step = tile.offsetWidth + 20;
-  return Math.max(1, Math.floor(gamesList.clientWidth / step) || 1);
 }
 
 async function refreshGames() {
@@ -296,10 +305,9 @@ function showScreen(name) {
   currentScreen = name;
   libraryScreen.hidden = name !== "library";
   settingsScreen.hidden = name !== "settings";
-  navHint.textContent =
-    name === "library"
-      ? "Arrows or D-pad: browse · Enter or A: Play · Tab: Settings"
-      : "Arrows: move between fields · Esc or B: back to library";
+  hintsLibrary.hidden = name !== "library";
+  hintsSettings.hidden = name !== "settings";
+  if (name === "settings") bgEl.style.backgroundColor = "#0a1220";
   if (name === "settings") {
     const first = settingsScreen.querySelector("input");
     if (first) first.focus();
@@ -328,7 +336,7 @@ function handleDirection(dir) {
     else if (dir === "down") moveSettingsFocus(1);
     return;
   }
-  selectGame(RetroNav.move(focusedIndex, dir, currentGames.length, tilesPerRow()));
+  selectGame(RetroNav.move(focusedIndex, dir, currentGames.length));
 }
 
 function activateFocused() {
@@ -409,6 +417,12 @@ function pollGamepad() {
   if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 1)) {
     goBack();
   }
+  if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && currentScreen === "library" && !playing) {
+    refreshGames();
+  }
+  if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) {
+    showScreen(currentScreen === "library" ? "settings" : "library");
+  }
   padPrevButtons = Array.from(pad.buttons, (b) => !!b);
   const ax = pad.axes[0] || 0;
   const ay = pad.axes[1] || 0;
@@ -429,7 +443,9 @@ async function play(gameId, title, playBtn) {
   if (playing) return;
   playing = true;
   if (playBtn) playBtn.disabled = true;
-  progressOverlay.hidden = false;
+  playPill.disabled = true;
+  playPill.textContent = "Preparing…";
+  progressWrap.hidden = false;
   progressLabel.textContent = "Preparing " + title + " (downloading Xenia Canary first if needed)…";
   progressEl.value = 0;
   setStatus("Preparing " + title + " (downloading Xenia Canary first if needed)...");
@@ -443,17 +459,20 @@ async function play(gameId, title, playBtn) {
   } finally {
     playing = false;
     if (playBtn) playBtn.disabled = false;
-    progressOverlay.hidden = true;
+    playPill.disabled = false;
+    playPill.textContent = "Play";
+    progressWrap.hidden = true;
   }
 }
 
 if (listen) {
   listen("xenia-progress", (event) => {
     const p = event.payload;
-    progressOverlay.hidden = false;
+    progressWrap.hidden = false;
     if (p.totalBytes > 0) {
       const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
       progressEl.value = pct;
+      playPill.textContent = pct + "%";
       progressLabel.textContent = "Downloading Xenia Canary… " + pct + "%";
       setStatus(
         "Downloading Xenia Canary (automatic, checksum-verified) - " +
@@ -470,7 +489,8 @@ if (listen) {
     if (p.totalBytes > 0) {
       const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
       progressEl.value = pct;
-      progressOverlay.hidden = false;
+      progressWrap.hidden = false;
+      playPill.textContent = pct + "%";
       progressLabel.textContent =
         "Downloading " + p.fileName + " (file " + (p.fileIndex + 1) + "/" + p.fileCount + ")… " + pct + "%";
       setStatus(
@@ -545,7 +565,16 @@ installXeniaBtn.addEventListener("click", async () => {
   }
 });
 
-refreshBtn.addEventListener("click", refreshGames);
+playPill.addEventListener("click", playCurrent);
+settingsBtn.addEventListener("click", () => showScreen("settings"));
+if (isPreview) previewBadge.hidden = false;
+function updateClock() {
+  const now = new Date();
+  clockEl.textContent =
+    String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+}
+updateClock();
+setInterval(updateClock, 20000);
 showScreen("library");
 if (navigator.getGamepads) pollGamepad();
 loadConfig().then(() => {

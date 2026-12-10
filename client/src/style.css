@@ -1,34 +1,53 @@
-/* Console-style look (issue #18): dark, sober, full-screen,
-   10-foot readable. Flat colors only — no gradients, no glow,
-   no decoration. Structure and logic live in app.js/nav.js;
-   this file only paints. */
+/* Console home-screen look (issue #18): deep dark blue near-black
+   backdrop tinted by the focused game, one row of portrait tiles
+   near the top, a hub area with a big Play pill below, minimal
+   chrome. Flat colors, transform/opacity motion only (~200 ms
+   ease-out), generous TV-readable type. No glow, no logos. */
 
 :root {
   color-scheme: dark;
   font-family: system-ui, "Segoe UI", sans-serif;
-  background: #101114;
-  color: #e8e9ea;
+  background: #05070d;
+  color: #eceef2;
 }
 
 body {
   margin: 0;
-  background: #101114;
+  background: #05070d;
+}
+
+#bg {
+  position: fixed;
+  inset: 0;
+  background: #0a1220;
+  transition: background-color 350ms ease-out;
+  z-index: 0;
+}
+
+#bg-shade {
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(5, 7, 13, 0.38) 0%, rgba(5, 7, 13, 0.78) 78%),
+    rgba(4, 6, 11, 0.45);
+  z-index: 0;
 }
 
 #app {
+  position: relative;
+  z-index: 1;
   min-height: 100vh;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  padding: 28px 40px 20px;
-  gap: 18px;
+  padding: 20px 48px 16px;
+  gap: 14px;
 }
 
 .screen {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 18px;
   min-height: 0;
 }
 
@@ -36,85 +55,164 @@ body {
   display: none !important;
 }
 
+/* Minimal top bar: preview badge (left, preview only) and a small
+   right-aligned clock + settings icon. No brand header. */
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 34px;
 }
 
-.brand {
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-}
-
-#detail-title {
-  font-size: clamp(34px, 6vw, 64px);
-  line-height: 1.05;
-  margin: 12px 0 8px;
-}
-
-#detail-meta {
-  font-size: 24px;
-  color: #b9bdc4;
-  margin: 0 0 8px;
-}
-
-#detail-hint {
+.top-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 18px;
   font-size: 19px;
-  color: #8f959e;
-  margin: 0;
+  color: #c9ced8;
+  font-variant-numeric: tabular-nums;
 }
 
-#games-empty {
-  font-size: 24px;
-  color: #b9bdc4;
+.icon-btn {
+  background: none;
+  border: none;
+  color: #c9ced8;
+  padding: 4px;
+  cursor: pointer;
+  display: inline-flex;
 }
 
+#preview-badge {
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  border: 1px solid #d8b13c;
+  color: #f0d48a;
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+/* Tile row: portrait box-art ratio, horizontally scrolling,
+   focused tile large with a clean white outline and a lift. */
 .tiles {
   list-style: none;
-  margin: 0;
-  padding: 6px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 20px;
+  margin: 4vh 0 0;
+  padding: 26px 10px 34px;
+  display: flex;
+  flex-direction: row;
+  gap: 22px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+}
+
+.tiles::-webkit-scrollbar {
+  display: none;
 }
 
 .tile {
-  height: 180px;
-  border: 4px solid #2b2e34;
+  flex: 0 0 auto;
+  width: 168px;
+  aspect-ratio: 3 / 4;
+  border: 3px solid transparent;
   border-radius: 12px;
   background: #23262c;
-  color: #e8e9ea;
-  padding: 16px;
+  color: #eceef2;
+  padding: 18px 16px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   align-items: flex-start;
   cursor: pointer;
   box-sizing: border-box;
+  opacity: 0.55;
+  transform: scale(0.92);
+  transition: transform 200ms ease-out, opacity 200ms ease-out, border-color 200ms ease-out;
 }
 
 .tile.focused {
-  border-color: #f2f3f5;
-  transform: scale(1.05);
+  opacity: 1;
+  transform: scale(1.2) translateY(-8px);
+  border-color: #ffffff;
 }
 
 .tile-art {
-  font-size: 52px;
+  font-size: 54px;
   font-weight: 800;
   letter-spacing: 0.02em;
 }
 
 .tile-title {
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 600;
-  line-height: 1.15;
+  line-height: 1.2;
+}
+
+/* Hub area under the row: large left-aligned title, small meta,
+   and the big white Play pill. */
+#hub {
+  margin-top: 2vh;
+  max-width: 900px;
+}
+
+#detail-title {
+  font-size: clamp(36px, 5vw, 68px);
+  line-height: 1.05;
+  margin: 0 0 8px;
+  font-weight: 700;
+}
+
+#detail-meta {
+  font-size: 21px;
+  color: #aab1bf;
+  margin: 0 0 22px;
+}
+
+.hub-actions {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.pill {
+  background: #f2f4f8;
+  color: #0b0e14;
+  border: none;
+  border-radius: 999px;
+  padding: 14px 44px;
+  font-size: 24px;
+  font-weight: 700;
+  cursor: pointer;
+  min-width: 190px;
+  transition: transform 200ms ease-out, opacity 200ms ease-out;
+}
+
+.pill:disabled {
+  opacity: 0.75;
+}
+
+#progress-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 19px;
+  color: #c9ced8;
+}
+
+#progress {
+  width: 260px;
+  height: 18px;
+}
+
+#games-empty {
+  font-size: 22px;
+  color: #aab1bf;
+  margin: 18px 0 0;
 }
 
 #state-message {
   border: 2px solid #a33;
-  background: #2a1414;
+  background: rgba(42, 20, 20, 0.92);
   border-radius: 10px;
   padding: 14px 18px;
   font-size: 20px;
@@ -122,32 +220,9 @@ body {
   margin: 0;
 }
 
-#progress-overlay {
-  position: fixed;
-  left: 50%;
-  bottom: 96px;
-  transform: translateX(-50%);
-  width: min(640px, 88vw);
-  background: #1c1e22;
-  border: 2px solid #4a4f58;
-  border-radius: 12px;
-  padding: 18px 24px;
-  text-align: center;
-}
-
-#progress-label {
-  font-size: 22px;
-  margin: 0 0 12px;
-}
-
-#progress {
-  width: 100%;
-  height: 24px;
-}
-
 .screen-title {
   font-size: clamp(30px, 4vw, 48px);
-  margin: 0;
+  margin: 8px 0 18px;
 }
 
 #settings label {
@@ -163,43 +238,91 @@ body {
   box-sizing: border-box;
   padding: 12px 14px;
   font-size: 20px;
-  background: #17191d;
-  color: #e8e9ea;
+  background: rgba(10, 13, 20, 0.85);
+  color: #eceef2;
   border: 2px solid #4a4f58;
   border-radius: 8px;
 }
 
 button {
   cursor: pointer;
-  background: #23262c;
-  color: #e8e9ea;
+  background: rgba(20, 24, 33, 0.9);
+  color: #eceef2;
   border: 2px solid #4a4f58;
   border-radius: 8px;
   padding: 12px 20px;
   font-size: 19px;
 }
 
+.pill:focus-visible,
 button:focus-visible,
 input:focus-visible {
-  outline: 3px solid #f2f3f5;
-  outline-offset: 2px;
+  outline: 3px solid #ffffff;
+  outline-offset: 3px;
 }
 
 .hint {
-  color: #8f959e;
+  color: #8f97a6;
   font-size: 17px;
 }
 
+/* Bottom bar: status left, small button prompts bottom-right. */
 .statusbar {
-  border-top: 1px solid #2b2e34;
-  padding-top: 12px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding-top: 10px;
 }
 
 #status {
-  font-size: 21px;
-  margin: 0 0 4px;
+  font-size: 19px;
+  margin: 0;
+  color: #c9ced8;
 }
 
-#nav-hint {
-  margin: 0;
+.hints {
+  text-align: right;
+}
+
+.promptline {
+  display: inline-flex;
+  gap: 20px;
+  font-size: 16px;
+  color: #aab1bf;
+}
+
+.prompt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 27px;
+  height: 27px;
+  border: 2px solid #aab1bf;
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: 700;
+  color: #eceef2;
+}
+
+.key-wide {
+  width: auto;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile,
+  .pill,
+  #bg {
+    transition: none;
+  }
 }
