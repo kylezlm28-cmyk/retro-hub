@@ -2,11 +2,56 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Retro Hub</title>
+    <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <h1>Retro Hub</h1>
-    <p>Windows client bootstrap. The library, emulator install and launch
-       flow land in the client issues (#4 and #5).</p>
+    <!-- Plain functional view. The console look comes later; all
+         logic lives in the Rust commands, this page only renders
+         results and sends button presses. Dynamic text is always
+         inserted with textContent, never as HTML. -->
+    <header>
+      <h1>Retro Hub</h1>
+      <button id="refresh" type="button">Refresh library</button>
+    </header>
+
+    <main>
+      <section id="games-section" aria-label="Games">
+        <p id="games-empty">Press Refresh to load the library from the server.</p>
+        <ul id="games"></ul>
+      </section>
+
+      <section id="status-section" aria-label="Status">
+        <progress id="progress" max="100" value="0" hidden></progress>
+        <p id="status" role="status">Ready.</p>
+      </section>
+
+      <section id="settings-section" aria-label="Settings">
+        <h2>Settings</h2>
+        <form id="settings">
+          <label>
+            Server URL
+            <input id="server-url" type="url" placeholder="http://192.168.1.10:3000" required />
+          </label>
+          <label>
+            Token
+            <input id="token" type="password" autocomplete="off"
+              placeholder="Leave blank to keep the saved token" />
+          </label>
+          <label>
+            Xenia Canary executable
+            <input id="xenia-path" type="text" placeholder="C:\Emulators\xenia_canary.exe" />
+          </label>
+          <label>
+            Cache limit (MB, 0 = unlimited)
+            <input id="cache-limit" type="number" min="0" step="1" />
+          </label>
+          <p id="cache-dir" class="hint"></p>
+          <button type="submit">Save settings</button>
+        </form>
+      </section>
+    </main>
+    <script src="app.js" defer></script>
   </body>
 </html>

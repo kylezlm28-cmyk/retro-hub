@@ -1,0 +1,305 @@
+//! Server calls and the resumable downloader.
+//!
+//! Requests go to the configured server only. The token is sent as
+//! an `Authorization: Bearer` header on manifest/download requests
+//! and is never placed in a URL or an error message. Downloads
+//! stream chunk by chunk to disk, so a multi-GB image is never held
+//! in memory; an interrupted file resumes with HTTP Range.
+
+use std::io::Read;
+use std::path::Path;
+
+use retro_hub_core::{Game, GameManifest};
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
+
+use crate::config::ClientConfig;
+
+/// Report progress at most this often per file (plus at completion).
+const PROGRESS_STEP_BYTES: u64 = 1024 * 1024;
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .build()
+        .map_err(|e| format!("cannot create HTTP client: {e}"))
+}
+
+fn authed(builder: reqwest::RequestBuilder, cfg: &ClientConfig) -> reqwest::RequestBuilder {
+    if cfg.has_token() {
+        builder.bearer_auth(&cfg.token)
+    } else {
+        builder
+    }
+}
+
+pub async fn list_games(cfg: &ClientConfig, system: Option<&str>) -> Result<Vec<Game>, String> {
+    let client = client()?;
+    let mut request = client.get(format!("{}/api/games", cfg.server_url));
+    if let Some(system) = system.filter(|s| !s.is_empty()) {
+        request = request.query(&[("system", system)]);
+    }
+    let response = authed(request, cfg)
+        .send()
+        .await
+        .map_err(|e| format!("cannot reach server at {}: {e}", cfg.server_url))?;
+    if !response.status().is_success() {
+        return Err(format!("server answered {}", response.status()));
+    }
+    response
+        .json::<Vec<Game>>()
+        .await
+        .map_err(|e| format!("cannot read game list: {e}"))
+}
+
+pub async fn fetch_manifest(cfg: &ClientConfig, game_id: i64) -> Result<GameManifest, String> {
+    let client = client()?;
+    let url = format!("{}/api/games/{game_id}/manifest", cfg.server_url);
+    let response = authed(client.get(url), cfg)
+        .send()
+        .await
+        .map_err(|e| format!("cannot reach server at {}: {e}", cfg.server_url))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "manifest request failed ({}) - check the token in Settings",
+            response.status()
+        ));
+    }
+    response
+        .json::<GameManifest>()
+        .await
+        .map_err(|e| format!("cannot read manifest: {e}"))
+}
+
+/// Download one manifest file to `dest`, resuming from whatever is
+/// already there. `on_progress(current_file_bytes, file_size)` is
+/// called at most every MiB and once at completion.
+pub async fn download_file(
+    cfg: &ClientConfig,
+    game_id: i64,
+    file_index: usize,
+    dest: &Path,
+    expected_size: u64,
+    on_progress: &(dyn Fn(u64, u64) + Send + Sync),
+) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("cannot create cache folder: {e}"))?;
+    }
+    if expected_size == 0 {
+        tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| format!("cannot create cache file: {e}"))?;
+        on_progress(0, 0);
+        return Ok(());
+    }
+    let mut existing = tokio::fs::metadata(dest)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if existing == expected_size {
+        on_progress(existing, expected_size);
+        return Ok(());
+    }
+    if existing > expected_size {
+        // Stale or corrupt partial: start this file over.
+        tokio::fs::remove_file(dest).await.ok();
+        existing = 0;
+    }
+
+    let client = client()?;
+    let url = format!(
+        "{}/api/games/{game_id}/download?file={file_index}",
+        cfg.server_url
+    );
+    let mut request = client.get(&url);
+    if existing > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
+    }
+    let mut response = authed(request, cfg)
+        .send()
+        .await
+        .map_err(|e| format!("download failed: {e}"))?;
+
+    // 206 = server honored Range (append); 200 = it ignored Range
+    // (rewrite from scratch). Anything else is an error.
+    let append = match response.status() {
+        reqwest::StatusCode::PARTIAL_CONTENT => {
+            if existing == 0 {
+                return Err("server sent a partial file without a Range request".to_string());
+            }
+            true
+        }
+        reqwest::StatusCode::OK => false,
+        status => {
+            return Err(format!(
+                "download failed: server answered {status} - check the token in Settings"
+            ));
+        }
+    };
+
+    let mut file = if append {
+        tokio::fs::OpenOptions::new().append(true).open(dest).await
+    } else {
+        tokio::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(dest)
+            .await
+    }
+    .map_err(|e| format!("cannot open cache file: {e}"))?;
+    let mut current = if append { existing } else { 0 };
+    let mut last_reported = 0u64;
+    on_progress(current, expected_size);
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("download interrupted: {e}"))?
+    {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("cannot write cache file: {e}"))?;
+        current += chunk.len() as u64;
+        if current - last_reported >= PROGRESS_STEP_BYTES || current >= expected_size {
+            on_progress(current, expected_size);
+            last_reported = current;
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("cannot finish cache file: {e}"))?;
+
+    if current != expected_size {
+        return Err(format!(
+            "incomplete download: got {current} of {expected_size} bytes (press Play again to resume)"
+        ));
+    }
+    on_progress(current, expected_size);
+    Ok(())
+}
+
+/// SHA-256 over the concatenation of `paths`, in order, streamed in
+/// 64 KiB chunks: the same definition the server hashes with.
+pub fn hash_files(paths: &[std::path::PathBuf]) -> Result<String, String> {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    for path in paths {
+        let mut file = std::fs::File::open(path)
+            .map_err(|e| format!("cannot open downloaded file {}: {e}", path.display()))?;
+        loop {
+            let n = file
+                .read(&mut buf)
+                .map_err(|e| format!("cannot read downloaded file: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn hash_of_abc_matches_known_sha256() {
+        let dir =
+            std::env::temp_dir().join(format!("retro-hub-client-hash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("a.bin");
+        std::fs::write(&file, b"abc").expect("write");
+        assert_eq!(
+            hash_files(&[file]).expect("hash"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One-shot HTTP server that records the Range header and
+    /// answers like the real server: 206 with the requested slice.
+    async fn serve_slice(body: &'static [u8]) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut buf = vec![0u8; 8192];
+            let mut request = Vec::new();
+            loop {
+                let n = socket.read(&mut buf).await.expect("read");
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let text = String::from_utf8_lossy(&request).into_owned();
+            let range = text
+                .lines()
+                .find_map(|l| {
+                    l.to_lowercase()
+                        .strip_prefix("range: bytes=")
+                        .map(|v| v.to_string())
+                })
+                .unwrap_or_default();
+            let start: usize = range.split('-').next().unwrap_or("0").parse().unwrap_or(0);
+            let slice = &body[start.min(body.len())..];
+            let response = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
+                slice.len(),
+                start,
+                body.len().saturating_sub(1),
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.expect("write");
+            socket.write_all(slice).await.expect("write body");
+            text
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn download_resumes_with_range_and_appends() {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "retro-hub-client-dl-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let dest = dir.join("Game.iso");
+        let mut partial = std::fs::File::create(&dest).expect("partial");
+        partial.write_all(b"0123").expect("partial bytes");
+        drop(partial);
+
+        let (base, server) = serve_slice(b"0123456789").await;
+        let cfg = ClientConfig {
+            server_url: base,
+            ..ClientConfig::default()
+        };
+        download_file(&cfg, 7, 0, &dest, 10, &|_, _| {})
+            .await
+            .expect("download");
+        let request = server.await.expect("server");
+        assert!(
+            request.to_lowercase().contains("range: bytes=4-"),
+            "request must resume at byte 4: {request}"
+        );
+        assert_eq!(std::fs::read(&dest).expect("read"), b"0123456789");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
