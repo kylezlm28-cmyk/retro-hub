@@ -1,8 +1,9 @@
 mod db;
+mod download;
 mod scan;
 mod systems;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use axum::extract::{Query, State};
 use axum::routing::get;
@@ -14,6 +15,10 @@ use sqlx::SqlitePool;
 #[derive(Clone)]
 struct AppState {
     pool: SqlitePool,
+    /// Library root that game paths are resolved under.
+    root: PathBuf,
+    /// Bearer token for the download endpoints; `None` disables them.
+    token: Option<String>,
 }
 
 async fn health() -> Json<Health> {
@@ -53,12 +58,14 @@ async fn list_games(
         })
 }
 
-fn app(pool: SqlitePool) -> Router {
+fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/systems", get(list_systems))
         .route("/api/games", get(list_games))
-        .with_state(AppState { pool })
+        .route("/api/games/{id}/manifest", get(download::manifest))
+        .route("/api/games/{id}/download", get(download::download))
+        .with_state(state)
 }
 
 #[tokio::main]
@@ -94,13 +101,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("library dir {library_dir} not found; serving empty library");
     }
 
+    let token = std::env::var("RETRO_HUB_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty());
+    if token.is_none() {
+        println!("RETRO_HUB_TOKEN not set; download endpoints disabled");
+    }
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(3000);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("retro-hub-server listening on http://127.0.0.1:{port}");
-    axum::serve(listener, app(pool)).await?;
+    axum::serve(
+        listener,
+        app(AppState {
+            pool,
+            root: root.to_path_buf(),
+            token,
+        }),
+    )
+    .await?;
     Ok(())
 }
 
@@ -117,7 +138,11 @@ mod tests {
             .await
             .expect("pool");
         db::init_schema(&pool).await.expect("schema");
-        app(pool)
+        app(AppState {
+            pool,
+            root: PathBuf::from("."),
+            token: None,
+        })
     }
 
     #[tokio::test]

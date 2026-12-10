@@ -76,6 +76,23 @@ pub enum HashState {
     Deferred,
 }
 
+/// What the client needs before downloading a game: the game record
+/// (with its SHA-256 when known) and every file to fetch, in order.
+/// The client downloads each file (resuming with HTTP Range), then
+/// verifies the SHA-256 over the concatenated contents in this order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameManifest {
+    pub game: Game,
+    pub files: Vec<ManifestFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestFile {
+    /// Path within the game (for folder games), `/` separators.
+    pub name: String,
+    pub size_bytes: u64,
+}
+
 impl HashState {
     pub fn as_str(&self) -> &'static str {
         match self {

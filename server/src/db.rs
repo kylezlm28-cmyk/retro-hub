@@ -196,6 +196,26 @@ pub async fn apply_scan(
     Ok(report)
 }
 
+pub async fn get_game(pool: &SqlitePool, id: i64) -> Result<Option<Game>, sqlx::Error> {
+    let row = sqlx::query_as::<_, GameRow>(
+        "SELECT id, system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state
+         FROM games WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(Game::from))
+}
+
+pub async fn set_game_hash(pool: &SqlitePool, id: i64, sha256: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE games SET sha256 = ?, hash_state = 'done' WHERE id = ?")
+        .bind(sha256)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn list_systems(pool: &SqlitePool) -> Result<Vec<SystemInfo>, sqlx::Error> {
     sqlx::query_as::<_, (String, String)>("SELECT id, name FROM systems ORDER BY id")
         .fetch_all(pool)
