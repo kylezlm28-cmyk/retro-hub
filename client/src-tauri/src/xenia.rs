@@ -258,7 +258,6 @@ pub async fn install(
         ));
     }
     let total = response.content_length().unwrap_or(0);
-    let mut hasher = Sha256::new();
     let mut downloaded: u64 = 0;
     {
         let mut file = tokio::fs::File::create(&zip_tmp)
@@ -269,7 +268,6 @@ pub async fn install(
             .await
             .map_err(|e| format!("Xenia download interrupted: {e}"))?
         {
-            hasher.update(&chunk);
             file.write_all(&chunk)
                 .await
                 .map_err(|e| format!("cannot write download file: {e}"))?;
@@ -280,16 +278,11 @@ pub async fn install(
             .await
             .map_err(|e| format!("cannot finish download file: {e}"))?;
     }
-    let actual: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if !actual.eq_ignore_ascii_case(XENIA_SHA256) {
+    // Verify the whole download before it is unpacked; on mismatch
+    // the file is deleted and nothing was extracted.
+    if let Err(e) = verify_sha256(&zip_tmp, XENIA_SHA256) {
         tokio::fs::remove_file(&zip_tmp).await.ok();
-        return Err(format!(
-            "Xenia download checksum mismatch (expected {XENIA_SHA256}, got {actual}); refusing to unpack"
-        ));
+        return Err(e);
     }
     on_progress(downloaded, total);
 
@@ -322,7 +315,6 @@ pub async fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
