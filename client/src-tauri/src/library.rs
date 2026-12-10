@@ -10,6 +10,7 @@ use std::io::Read;
 use std::path::Path;
 
 use retro_hub_core::{Game, GameManifest};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -24,6 +25,67 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("cannot create HTTP client: {e}"))
 }
 
+/// Structured failure for the game list, so the UI can show a
+/// specific state (issue #5 part 2) instead of one generic line.
+/// `kind` is one of: token_missing, unreachable, unauthorized,
+/// unavailable, not_found, server_error, bad_response.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiError {
+    pub kind: String,
+    pub message: String,
+}
+
+pub fn api_error(kind: &str, message: String) -> ApiError {
+    ApiError {
+        kind: kind.to_string(),
+        message,
+    }
+}
+
+pub fn status_kind(status: reqwest::StatusCode) -> &'static str {
+    match status {
+        reqwest::StatusCode::UNAUTHORIZED => "unauthorized",
+        reqwest::StatusCode::SERVICE_UNAVAILABLE => "unavailable",
+        reqwest::StatusCode::NOT_FOUND => "not_found",
+        _ => "server_error",
+    }
+}
+
+/// Human, specific sentence for a non-success status, shared by the
+/// list/manifest/download paths. Never includes the token.
+pub fn describe_status(context: &str, status: reqwest::StatusCode) -> String {
+    match status_kind(status) {
+        "unauthorized" => format!(
+            "{context}: the server rejected the token (401 unauthorized). Check that the token in Settings matches RETRO_HUB_TOKEN on the server."
+        ),
+        "unavailable" => format!(
+            "{context}: the server is not configured for downloads (503). Start retro-hub-server with RETRO_HUB_TOKEN set."
+        ),
+        "not_found" => format!("{context}: not found on the server (404)."),
+        _ => format!("{context}: server answered {status}."),
+    }
+}
+
+/// Token gate with a message the UI can show verbatim.
+pub fn require_token(cfg: &ClientConfig) -> Result<(), String> {
+    if cfg.has_token() {
+        Ok(())
+    } else {
+        Err("Token not set: enter the server token in Settings (the same value as RETRO_HUB_TOKEN on the server), save settings, then try again.".to_string())
+    }
+}
+
+fn unreachable_error(cfg: &ClientConfig, _e: &reqwest::Error) -> ApiError {
+    api_error(
+        "unreachable",
+        format!(
+            "Cannot reach the server at {}. Is retro-hub-server running? For a first test on one PC use http://127.0.0.1:3000.",
+            cfg.server_url
+        ),
+    )
+}
+
 fn authed(builder: reqwest::RequestBuilder, cfg: &ClientConfig) -> reqwest::RequestBuilder {
     if cfg.has_token() {
         builder.bearer_auth(&cfg.token)
@@ -32,8 +94,9 @@ fn authed(builder: reqwest::RequestBuilder, cfg: &ClientConfig) -> reqwest::Requ
     }
 }
 
-pub async fn list_games(cfg: &ClientConfig, system: Option<&str>) -> Result<Vec<Game>, String> {
-    let client = client()?;
+pub async fn list_games(cfg: &ClientConfig, system: Option<&str>) -> Result<Vec<Game>, ApiError> {
+    require_token(cfg).map_err(|m| api_error("token_missing", m))?;
+    let client = client().map_err(|m| api_error("server_error", m))?;
     let mut request = client.get(format!("{}/api/games", cfg.server_url));
     if let Some(system) = system.filter(|s| !s.is_empty()) {
         request = request.query(&[("system", system)]);
@@ -41,27 +104,32 @@ pub async fn list_games(cfg: &ClientConfig, system: Option<&str>) -> Result<Vec<
     let response = authed(request, cfg)
         .send()
         .await
-        .map_err(|e| format!("cannot reach server at {}: {e}", cfg.server_url))?;
+        .map_err(|e| unreachable_error(cfg, &e))?;
     if !response.status().is_success() {
-        return Err(format!("server answered {}", response.status()));
+        let status = response.status();
+        return Err(api_error(
+            status_kind(status),
+            describe_status("Could not load the library", status),
+        ));
     }
     response
         .json::<Vec<Game>>()
         .await
-        .map_err(|e| format!("cannot read game list: {e}"))
+        .map_err(|e| api_error("bad_response", format!("cannot read game list: {e}")))
 }
 
 pub async fn fetch_manifest(cfg: &ClientConfig, game_id: i64) -> Result<GameManifest, String> {
+    require_token(cfg)?;
     let client = client()?;
     let url = format!("{}/api/games/{game_id}/manifest", cfg.server_url);
     let response = authed(client.get(url), cfg)
         .send()
         .await
-        .map_err(|e| format!("cannot reach server at {}: {e}", cfg.server_url))?;
+        .map_err(|e| unreachable_error(cfg, &e).message)?;
     if !response.status().is_success() {
-        return Err(format!(
-            "manifest request failed ({}) - check the token in Settings",
-            response.status()
+        return Err(describe_status(
+            "Manifest request failed",
+            response.status(),
         ));
     }
     response
@@ -148,9 +216,7 @@ pub async fn download_file(
         }
         reqwest::StatusCode::OK => false,
         status => {
-            return Err(format!(
-                "download failed: server answered {status} - check the token in Settings"
-            ));
+            return Err(describe_status("Download failed", status));
         }
     };
 
@@ -235,6 +301,41 @@ mod tests {
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn status_kinds_and_messages_are_specific() {
+        use reqwest::StatusCode;
+        assert_eq!(status_kind(StatusCode::UNAUTHORIZED), "unauthorized");
+        assert_eq!(status_kind(StatusCode::SERVICE_UNAVAILABLE), "unavailable");
+        assert_eq!(status_kind(StatusCode::NOT_FOUND), "not_found");
+        assert_eq!(
+            status_kind(StatusCode::INTERNAL_SERVER_ERROR),
+            "server_error"
+        );
+        let m401 = describe_status("Ctx", StatusCode::UNAUTHORIZED);
+        assert!(
+            m401.contains("401") && m401.contains("RETRO_HUB_TOKEN"),
+            "{m401}"
+        );
+        let m503 = describe_status("Ctx", StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            m503.contains("503") && m503.contains("RETRO_HUB_TOKEN"),
+            "{m503}"
+        );
+    }
+
+    #[test]
+    fn missing_token_is_named_not_silent() {
+        let cfg = ClientConfig::default();
+        let err = require_token(&cfg).expect_err("no token must fail");
+        assert!(err.starts_with("Token not set"), "{err}");
+        assert!(err.contains("Settings"), "{err}");
+        let cfg = ClientConfig {
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        };
+        require_token(&cfg).expect("token set");
+    }
 
     #[test]
     fn content_range_start_parses_server_value() {

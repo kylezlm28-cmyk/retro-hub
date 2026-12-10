@@ -1,8 +1,8 @@
 # First run (Windows test build)
 
 For the first hands-on test: one Windows PC, the server and the
-client on the same machine, one Xbox 360 game, Xenia Canary
-installed by hand.
+client on the same machine, one Xbox 360 game. Xenia Canary is
+fetched automatically by the client (step 3).
 
 > **Unverified yet:** this test build has not been run on a real
 > Windows install, and no real Xenia launch has been tried. The
@@ -69,12 +69,22 @@ several GB are fine: hashing is deferred for large files and runs
 on the first download, and downloads stream to disk, never into
 memory. Symlinks inside the library are skipped.
 
-## 3. Install Xenia Canary
+## 3. Xenia Canary: automatic
 
-Install [Xenia Canary](https://github.com/xenia-project/xenia-canary/releases)
-by hand (auto-install is a later issue) and note the path of
-`xenia_canary.exe`. Runs are launched from Xenia's own folder, so
-it finds its `xenia.config.toml` beside the exe.
+You no longer install Xenia by hand. On the first **Play** (or
+when you press **Download Xenia Canary now** in Settings), the
+client downloads a pinned Xenia Canary build (release `02d2cb5`
+of the official `xenia-canary/xenia-canary-releases` repository,
+over HTTPS only), verifies its SHA-256
+(`1adbb2c1c69cbd5fabadb43d03b4c407db3b245de922e11aba699867c68d0796`)
+before unpacking, unpacks it safely into the app-data
+`emulators\xenia-02d2cb5` folder, and fills the **Xenia
+executable** setting in automatically. Progress is shown in the
+status line; a checksum mismatch refuses to unpack. Typing a
+path into **Xenia executable** in Settings still overrides the
+automatic copy (leave it blank to go back to automatic). Runs
+are launched from Xenia's own folder, so it finds its
+`xenia.config.toml` beside the exe.
 
 ## 4. Install and configure the client
 
@@ -85,7 +95,8 @@ it finds its `xenia.config.toml` beside the exe.
      stored plain-text in the client's local config file and only
      ever sent as an `Authorization: Bearer` header; the app never
      shows it back (blank field = keep the saved token).
-   - **Xenia executable:** full path to `xenia_canary.exe`.
+   - **Xenia executable:** leave blank for the automatic download
+     (step 3), or type a full path to override it.
    - **Cache limit (MiB):** default `20480` (~20 GiB); `0` means
      unlimited. Downloaded games live in the app cache folder
      (shown under Settings); oldest games are evicted past the
@@ -111,7 +122,8 @@ Play downloads it clean.
 | Game list empty | Server console's `library scan` line; library layout in step 2; you restarted the server after adding files; `RETRO_HUB_LIBRARY_DIR` points where you think it does. |
 | Play fails right away with an auth/503 error | `RETRO_HUB_TOKEN` was set in the *same* PowerShell that launched the server, and the client's token matches it. Without a server token, downloads return 503 by design. |
 | Download fails or restarts from zero | Same token check; free disk space (games are several GB); if a file changed on the server mid-download the hash check discards it and the next Play re-downloads. |
-| "Xenia executable not found" | Settings path points at the real `xenia_canary.exe`. |
+| Red box above the game list | The client now names the problem: token not set, server unreachable, 401 (wrong token), 503 (server started without `RETRO_HUB_TOKEN`), or empty library (with the expected folder layout). Follow that text first. |
+| "Xenia download failed" / checksum mismatch | Check internet access (the download is ~5 MB from GitHub). A checksum mismatch means the file changed in transit; nothing was unpacked. Press Play or the Settings button to retry. If you typed a manual Xenia path, check that file exists. |
 | Xenia opens but the game does not start | Outside Retro Hub's control for now: check Xenia's own window/log, your GPU drivers (Xenia Canary needs Vulkan or D3D12), and whether Xenia can run that game at all (per-game compatibility varies). Try launching the same file directly with `xenia_canary.exe <path>` outside Retro Hub to separate the two. |
 | Windows SmartScreen warning on the installer/exe | Expected for an unsigned test build. Verify `SHA256SUMS.txt`, then "More info → Run anyway". |
 
@@ -139,15 +151,23 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    `library\xbox360\MeuJogo.iso`, ou pasta com `default.xex`
    dentro, ou pacote GOD com `Data0000`. Reinicie o servidor após
    mexer na biblioteca (ele lê a pasta ao iniciar).
-4. **Xenia Canary** instalado à mão; guarde o caminho do
-   `xenia_canary.exe`.
+4. **Xenia Canary: automático.** Não precisa instalar à mão: no
+   primeiro **Play** (ou pelo botão **Download Xenia Canary now**
+   em Settings), o cliente baixa a versão fixada `02d2cb5` do
+   repositório oficial `xenia-canary/xenia-canary-releases`
+   (HTTPS), confere o SHA-256 antes de descompactar, instala em
+   `emulators\xenia-02d2cb5` nos dados do app e preenche o caminho
+   nas configurações sozinho. Um caminho digitado em **Xenia
+   executable** continua valendo como manual.
 5. **Cliente:** instale o setup, abra o Retro Hub e em
    **Settings** coloque a URL `http://127.0.0.1:3000`, o mesmo
-   token do servidor, o caminho do Xenia e o limite do cache
-   (padrão ~20 GiB; jogos de Xbox 360 têm vários GB). Salve e
-   clique em **Refresh**.
-6. **Play:** baixa o jogo para o cache com retomada, confere o
-   SHA-256 e só então abre o Xenia.
+   token do servidor e o limite do cache (padrão ~20 GiB; jogos
+   de Xbox 360 têm vários GB). Salve e clique em **Refresh**. Se
+   algo estiver errado (sem token, servidor desligado, token
+   recusado 401, servidor sem token 503, biblioteca vazia), uma
+   caixa vermelha acima da lista explica o problema.
+6. **Play:** baixa o Xenia se preciso, baixa o jogo para o cache
+   com retomada, confere o SHA-256 e só então abre o Xenia.
 
 Limites desta primeira versão: servidor e cliente na **mesma
 PC** (o servidor só escuta em `127.0.0.1`), token trafega em

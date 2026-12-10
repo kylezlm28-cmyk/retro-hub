@@ -10,14 +10,60 @@ const listen = window.__TAURI__?.event?.listen;
 
 const gamesList = document.getElementById("games");
 const gamesEmpty = document.getElementById("games-empty");
+const stateEl = document.getElementById("state-message");
 const statusEl = document.getElementById("status");
 const progressEl = document.getElementById("progress");
 const refreshBtn = document.getElementById("refresh");
+const installXeniaBtn = document.getElementById("install-xenia");
 
 let playing = false;
+let hasToken = false;
 
 function setStatus(text) {
   statusEl.textContent = text;
+}
+
+/// Prominent state box above the game list (issue #5 part 2):
+/// token missing, server unreachable, 401, 503, empty library.
+/// Text only; hidden when everything is fine.
+function showState(text) {
+  stateEl.textContent = text;
+  stateEl.hidden = false;
+}
+function clearState() {
+  stateEl.textContent = "";
+  stateEl.hidden = true;
+}
+
+const TOKEN_MISSING_TEXT =
+  "Token not set. Enter the server token in Settings below " +
+  "(the same value as RETRO_HUB_TOKEN on the server), press " +
+  "Save settings, then Refresh. Without a token, Play and " +
+  "downloads fail with 401/503.";
+
+const EMPTY_LIBRARY_TEXT =
+  "The library is empty: the server found no games. On the " +
+  "server PC, put an Xbox 360 game in one of these layouts " +
+  "inside the library folder, then restart the server:\n" +
+  "  library\\xbox360\\MyGame.iso\n" +
+  "  library\\xbox360\\MyGame\\default.xex\n" +
+  "  library\\xbox360\\MyGame.data\\Data0000 (GOD package)";
+
+function stateTextForError(e, fallback) {
+  const kind = e && typeof e === "object" ? e.kind : null;
+  const message = e && typeof e === "object" && e.message ? String(e.message) : null;
+  if (message) return message;
+  switch (kind) {
+    case "token_missing": return TOKEN_MISSING_TEXT;
+    case "unauthorized":
+      return "The server rejected the token (401). Check the token in Settings matches RETRO_HUB_TOKEN on the server.";
+    case "unavailable":
+      return "The server is not configured for downloads (503). Start retro-hub-server with RETRO_HUB_TOKEN set.";
+    case "unreachable":
+      return "Cannot reach the server. Is retro-hub-server running? For a first test on one PC, the Server URL is http://127.0.0.1:3000.";
+    default:
+      return fallback + ": " + e;
+  }
 }
 
 function formatSize(bytes) {
@@ -38,12 +84,16 @@ async function loadConfig() {
   if (!requireTauri()) return;
   try {
     const cfg = await invoke("get_config");
+    hasToken = !!cfg.hasToken;
     document.getElementById("server-url").value = cfg.serverUrl;
     document.getElementById("xenia-path").value = cfg.xeniaPath;
     document.getElementById("cache-limit").value = cfg.cacheLimitMb;
     document.getElementById("cache-dir").textContent =
       "Cache folder: " + cfg.cacheDir +
       (cfg.hasToken ? " (token saved)" : " (no token saved)");
+    if (!cfg.hasToken) {
+      showState(TOKEN_MISSING_TEXT);
+    }
   } catch (e) {
     setStatus("Could not read settings: " + e);
   }
@@ -51,11 +101,24 @@ async function loadConfig() {
 
 async function refreshGames() {
   if (!requireTauri()) return;
+  if (!hasToken) {
+    gamesList.replaceChildren();
+    gamesEmpty.hidden = false;
+    gamesEmpty.textContent = "No games loaded yet.";
+    showState(TOKEN_MISSING_TEXT);
+    setStatus("Token not set: add it in Settings, save, then Refresh.");
+    return;
+  }
+  clearState();
   setStatus("Loading library from the server...");
   try {
     const games = await invoke("list_games", { system: null });
     gamesList.replaceChildren();
     gamesEmpty.hidden = games.length > 0;
+    if (games.length === 0) {
+      gamesEmpty.textContent = "The server library is empty.";
+      showState(EMPTY_LIBRARY_TEXT);
+    }
     for (const game of games) {
       const row = document.createElement("li");
 
@@ -83,7 +146,9 @@ async function refreshGames() {
     }
     setStatus(games.length + " game(s) loaded.");
   } catch (e) {
-    setStatus("Could not load the library: " + e);
+    const text = stateTextForError(e, "Could not load the library");
+    showState(text);
+    setStatus(text);
   }
 }
 
@@ -93,7 +158,7 @@ async function play(gameId, title, playBtn) {
   playBtn.disabled = true;
   progressEl.hidden = false;
   progressEl.value = 0;
-  setStatus("Preparing " + title + "...");
+  setStatus("Preparing " + title + " (downloading Xenia Canary first if needed)...");
   try {
     const result = await invoke("play_game", { gameId });
     setStatus(
@@ -109,6 +174,19 @@ async function play(gameId, title, playBtn) {
 }
 
 if (listen) {
+  listen("xenia-progress", (event) => {
+    const p = event.payload;
+    if (p.totalBytes > 0) {
+      const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
+      setStatus(
+        "Downloading Xenia Canary (automatic, checksum-verified) - " +
+        pct + "% (" + formatSize(p.downloadedBytes) + " / " + formatSize(p.totalBytes) + ")"
+      );
+    } else {
+      setStatus("Downloading Xenia Canary (" + formatSize(p.downloadedBytes) + ")...");
+    }
+  }).catch(() => {});
+
   listen("download-progress", (event) => {
     const p = event.payload;
     if (p.totalBytes > 0) {
@@ -135,11 +213,32 @@ document.getElementById("settings").addEventListener("submit", async (ev) => {
       token: tokenValue ? tokenValue : null,
     });
     document.getElementById("token").value = "";
+    hasToken = !!cfg.hasToken;
     document.getElementById("cache-dir").textContent =
       "Cache folder: " + cfg.cacheDir + (cfg.hasToken ? " (token saved)" : " (no token saved)");
+    if (cfg.hasToken) {
+      clearState();
+    } else {
+      showState(TOKEN_MISSING_TEXT);
+    }
     setStatus("Settings saved.");
   } catch (e) {
     setStatus("Could not save settings: " + e);
+  }
+});
+
+installXeniaBtn.addEventListener("click", async () => {
+  if (!requireTauri()) return;
+  installXeniaBtn.disabled = true;
+  setStatus("Downloading Xenia Canary (automatic, checksum-verified)...");
+  try {
+    const cfg = await invoke("install_xenia");
+    document.getElementById("xenia-path").value = cfg.xeniaPath;
+    setStatus("Xenia Canary ready: " + cfg.xeniaPath);
+  } catch (e) {
+    setStatus("Xenia download failed: " + e);
+  } finally {
+    installXeniaBtn.disabled = false;
   }
 });
 

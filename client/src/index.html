@@ -18,6 +18,7 @@
 
     <main>
       <section id="games-section" aria-label="Games">
+        <p id="state-message" role="alert" hidden></p>
         <p id="games-empty">Press Refresh to load the library from the server.</p>
         <ul id="games"></ul>
       </section>
@@ -41,8 +42,11 @@
           </label>
           <label>
             Xenia Canary executable
-            <input id="xenia-path" type="text" placeholder="C:\Emulators\xenia_canary.exe" />
+            <input id="xenia-path" type="text" placeholder="Leave blank: downloaded automatically on first Play" />
           </label>
+          <button id="install-xenia" type="button">Download Xenia Canary now</button>
+          <p class="hint">Xenia is fetched automatically the first time you press
+            Play (pinned version, checksum-verified). A path typed here overrides it.</p>
           <label>
             Cache limit (MB, 0 = unlimited)
             <input id="cache-limit" type="number" min="0" step="1" />

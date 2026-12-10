@@ -17,7 +17,11 @@ pub struct ClientConfig {
     pub server_url: String,
     /// Bearer token for the download endpoints; empty = not set.
     pub token: String,
-    /// Path to the Xenia Canary executable (auto-install is issue #5).
+    /// Path to the Xenia Canary executable. Empty (or a path whose
+    /// file is gone) means "auto-install": the managed copy under
+    /// the app-data `emulators` folder is downloaded on first Play
+    /// and this field is filled in automatically (xenia.rs). A
+    /// valid manual path here always wins.
     pub xenia_path: String,
     /// Cache override; empty = the app cache dir's `games` folder.
     pub cache_dir: String,

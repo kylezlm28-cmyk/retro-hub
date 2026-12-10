@@ -80,6 +80,13 @@ button:disabled {
   max-width: 520px;
 }
 
+#state-message {
+  border: 1px solid #a33;
+  border-radius: 6px;
+  padding: 10px 12px;
+  white-space: pre-line;
+}
+
 .hint {
   color: #999;
   font-size: 0.85rem;
