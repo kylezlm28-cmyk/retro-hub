@@ -97,6 +97,7 @@ const stateEl = document.getElementById("state-message");
 const statusEl = document.getElementById("status");
 const progressEl = document.getElementById("progress");
 const bgEl = document.getElementById("bg");
+const bgWatermarkEl = document.getElementById("bg-watermark");
 const previewBadge = document.getElementById("preview-badge");
 const clockEl = document.getElementById("clock");
 const settingsBtn = document.getElementById("settings-btn");
@@ -214,11 +215,6 @@ function renderGames(games) {
     tile.style.backgroundColor =
       TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
 
-    const art = document.createElement("span");
-    art.className = "tile-art";
-    art.textContent = RetroNav.initials(game.title);
-    tile.appendChild(art);
-
     const title = document.createElement("span");
     title.className = "tile-title";
     title.textContent = game.title;
@@ -243,24 +239,28 @@ function selectGame(index) {
   if (game) {
     detailTitle.textContent = game.title;
     // retro-hub-core serializes Game with snake_case field names.
-    detailMeta.textContent =
-      game.system_id + " · " + formatSize(game.size_bytes) +
-      (game.hash_state === "deferred" ? " · hash on first download" : "");
+    detailMeta.textContent = game.system_id + " · " + formatSize(game.size_bytes);
     if (focusedIndex >= 0) {
       bgEl.style.backgroundColor =
         TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
+      bgWatermarkEl.textContent = RetroNav.initials(game.title);
     }
     const focusedTile = tiles[focusedIndex];
     if (focusedTile) {
+      // Keep the focused tile near the left third (PS5-style):
+      // the row starts at the left margin and later tiles scroll
+      // in from the right instead of centering the focus.
       const listRect = gamesList.getBoundingClientRect();
       const tileRect = focusedTile.getBoundingClientRect();
-      const target =
-        gamesList.scrollLeft + (tileRect.left - listRect.left) - (listRect.width - tileRect.width) / 2;
+      const contentLeft = gamesList.scrollLeft + (tileRect.left - listRect.left);
+      const desiredLeft = Math.max(0, (listRect.width - tileRect.width) / 3);
+      const target = contentLeft - desiredLeft;
       gamesList.scrollTo({ left: Math.max(0, target), behavior: REDUCED_MOTION ? "auto" : "smooth" });
     }
   } else {
     detailTitle.textContent = "No game selected";
     detailMeta.textContent = "";
+    bgWatermarkEl.textContent = "";
   }
 }
 
@@ -307,7 +307,10 @@ function showScreen(name) {
   settingsScreen.hidden = name !== "settings";
   hintsLibrary.hidden = name !== "library";
   hintsSettings.hidden = name !== "settings";
-  if (name === "settings") bgEl.style.backgroundColor = "#0a1220";
+  if (name === "settings") {
+    bgEl.style.backgroundColor = "#0a1220";
+    bgWatermarkEl.textContent = "";
+  }
   if (name === "settings") {
     const first = settingsScreen.querySelector("input");
     if (first) first.focus();
