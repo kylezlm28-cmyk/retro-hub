@@ -17,6 +17,7 @@ sqlx = { version = "0.9", default-features = false, features = [
     "derive",
 ] }
 tokio.workspace = true
+tokio-util = { version = "0.7", features = ["io"] }
 
 [dev-dependencies]
 serde_json.workspace = true
