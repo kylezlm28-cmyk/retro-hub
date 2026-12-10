@@ -23,3 +23,6 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 tokio = { workspace = true, features = ["fs", "io-util"] }
+# Zip extraction for the Xenia auto-install (issue #5). Minimal
+# features: stored + deflate entries only, no crypto/bzip2/lzma.
+zip = { version = "9", default-features = false, features = ["deflate"] }

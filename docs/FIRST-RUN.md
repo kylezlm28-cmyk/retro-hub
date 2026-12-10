@@ -1,8 +1,8 @@
 # First run (Windows test build)
 
 For the first hands-on test: one Windows PC, the server and the
-client on the same machine, one Xbox 360 game, Xenia Canary
-installed by hand.
+client on the same machine, one Xbox 360 game. Xenia Canary is
+fetched automatically by the client (step 3).
 
 > **Unverified yet:** this test build has not been run on a real
 > Windows install, and no real Xenia launch has been tried. The
@@ -28,23 +28,34 @@ the server database, for example `C:\retro-hub`:
 ```powershell
 cd C:\retro-hub
 mkdir library\xbox360
-$env:RETRO_HUB_TOKEN = "choose-a-long-random-token"
 .\retro-hub-server.exe
 ```
+
+No token to invent or type. On first start the server generates
+its own random download token, stores it in
+`retro-hub-token.txt` next to the exe (owner-only permissions;
+never printed), and prints a **pairing code** like
+`Pairing code: 4821-7730` in its window. In the client you will
+enter that code once (step 4); the client exchanges it for the
+token, stores the token itself, and never shows it. The code is
+single-use, expires after 10 minutes, and wrong guesses lock
+pairing for a few minutes; restart the server to print a new one.
 
 Environment variables the server reads:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RETRO_HUB_TOKEN` | *(unset)* | Bearer token the client must send to download games. **Without it, downloads are disabled** (HTTP 503) and Play will fail. Keep the same value for the client's token setting. |
+| `RETRO_HUB_TOKEN` | *(unset)* | Optional override: use this exact token instead of the generated one. Pairing is then disabled and you paste this token into the client's Settings instead. |
+| `RETRO_HUB_TOKEN_FILE` | `retro-hub-token.txt` | Where the generated token is stored (only used when `RETRO_HUB_TOKEN` is unset). |
 | `RETRO_HUB_LIBRARY_DIR` | `library` | Folder scanned at startup (relative to where you run the exe). |
 | `PORT` | `3000` | Port on `http://127.0.0.1:3000`. |
 | `DATABASE_URL` | `sqlite://retro-hub.db?mode=rwc` | SQLite database file, created on first run next to where you run the exe. Delete it to force a full rescan/hash. |
 
-You should see `retro-hub-server listening on http://127.0.0.1:3000`
-and a `library scan of library: ...` line. Quick check in another
-PowerShell: `Invoke-RestMethod http://127.0.0.1:3000/health`
-should answer `status: ok`.
+You should see a `Pairing code: ...` line, a `library scan of
+library: ...` line, and `retro-hub-server listening on
+http://127.0.0.1:3000`. Quick check in another PowerShell:
+`Invoke-RestMethod http://127.0.0.1:3000/health` should answer
+`status: ok`.
 
 **First-test limit:** the server binds `127.0.0.1` only, so the
 client must run on the same PC. A second PC on the LAN cannot
@@ -69,23 +80,38 @@ several GB are fine: hashing is deferred for large files and runs
 on the first download, and downloads stream to disk, never into
 memory. Symlinks inside the library are skipped.
 
-## 3. Install Xenia Canary
+## 3. Xenia Canary: automatic
 
-Install [Xenia Canary](https://github.com/xenia-project/xenia-canary/releases)
-by hand (auto-install is a later issue) and note the path of
-`xenia_canary.exe`. Runs are launched from Xenia's own folder, so
-it finds its `xenia.config.toml` beside the exe.
+You no longer install Xenia by hand. On the first **Play** (or
+when you press **Download Xenia Canary now** in Settings), the
+client downloads a pinned Xenia Canary build (release `02d2cb5`
+of the official `xenia-canary/xenia-canary-releases` repository,
+over HTTPS only), verifies its SHA-256
+(`1adbb2c1c69cbd5fabadb43d03b4c407db3b245de922e11aba699867c68d0796`)
+before unpacking, unpacks it safely into the app-data
+`emulators\xenia-02d2cb5` folder, and fills the **Xenia
+executable** setting in automatically. Progress is shown in the
+status line; a checksum mismatch refuses to unpack. Typing a
+path into **Xenia executable** in Settings still overrides the
+automatic copy (leave it blank to go back to automatic). Runs
+are launched from Xenia's own folder, so it finds its
+`xenia.config.toml` beside the exe.
 
 ## 4. Install and configure the client
 
 1. Run the `Retro Hub ...-setup.exe` installer.
 2. Open Retro Hub. In **Settings**:
    - **Server URL:** `http://127.0.0.1:3000` (default).
-   - **Token:** the same value as `RETRO_HUB_TOKEN` above. It is
-     stored plain-text in the client's local config file and only
-     ever sent as an `Authorization: Bearer` header; the app never
-     shows it back (blank field = keep the saved token).
-   - **Xenia executable:** full path to `xenia_canary.exe`.
+   - **Pairing code:** the code from the server window (step 1).
+     Type the Server URL + code and press **Pair with server**:
+     the client stores the token for you and never shows it.
+     (Only if you started the server with a `RETRO_HUB_TOKEN`
+     override do you paste that value into **Token** instead;
+     it is then stored plain-text in the client's local config
+     file, sent only as an `Authorization: Bearer` header, and
+     never shown back.)
+   - **Xenia executable:** leave blank for the automatic download
+     (step 3), or type a full path to override it.
    - **Cache limit (MiB):** default `20480` (~20 GiB); `0` means
      unlimited. Downloaded games live in the app cache folder
      (shown under Settings); oldest games are evicted past the
@@ -109,9 +135,11 @@ Play downloads it clean.
 |---|---|
 | Client: "Could not load the library" | Server running? `http://127.0.0.1:3000/health` answering? Server URL in Settings exactly `http://127.0.0.1:3000`? Remember: same PC only for now. |
 | Game list empty | Server console's `library scan` line; library layout in step 2; you restarted the server after adding files; `RETRO_HUB_LIBRARY_DIR` points where you think it does. |
-| Play fails right away with an auth/503 error | `RETRO_HUB_TOKEN` was set in the *same* PowerShell that launched the server, and the client's token matches it. Without a server token, downloads return 503 by design. |
+| Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). If the server was started with `RETRO_HUB_TOKEN`, pairing answers 503 by design; paste that token into Settings instead. |
+| Play fails right away with an auth/503 error | Pair again with a fresh code from the server window (see above). A 503 means the server has pairing disabled via `RETRO_HUB_TOKEN`; use that exact value in the client's Token setting. |
 | Download fails or restarts from zero | Same token check; free disk space (games are several GB); if a file changed on the server mid-download the hash check discards it and the next Play re-downloads. |
-| "Xenia executable not found" | Settings path points at the real `xenia_canary.exe`. |
+| Red box above the game list | The client now names the problem: token not set, server unreachable, 401 (wrong token), 503 (server started without `RETRO_HUB_TOKEN`), or empty library (with the expected folder layout). Follow that text first. |
+| "Xenia download failed" / checksum mismatch | Check internet access (the download is ~5 MB from GitHub). A checksum mismatch means the file changed in transit; nothing was unpacked. Press Play or the Settings button to retry. If you typed a manual Xenia path, check that file exists. |
 | Xenia opens but the game does not start | Outside Retro Hub's control for now: check Xenia's own window/log, your GPU drivers (Xenia Canary needs Vulkan or D3D12), and whether Xenia can run that game at all (per-game compatibility varies). Try launching the same file directly with `xenia_canary.exe <path>` outside Retro Hub to separate the two. |
 | Windows SmartScreen warning on the installer/exe | Expected for an unsigned test build. Verify `SHA256SUMS.txt`, then "More info → Run anyway". |
 
@@ -129,25 +157,40 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    `retro-hub-server.exe` e confira o `SHA256SUMS.txt`
    (`Get-FileHash <arquivo> -Algorithm SHA256` no PowerShell).
 2. **Servidor:** numa pasta sua (ex.: `C:\retro-hub`), crie
-   `library\xbox360`, defina `$env:RETRO_HUB_TOKEN =
-   "um-token-longo-e-aleatorio"` **na mesma janela** do PowerShell
-   e rode `.\retro-hub-server.exe`. Ele escuta em
+   `library\xbox360` e rode `.\retro-hub-server.exe`. Nenhum token
+   para inventar ou digitar: na primeira execução o servidor gera
+   o token sozinho (guardado em `retro-hub-token.txt`, nunca
+   impresso) e mostra um **código de pareamento** na janela, ex.
+   `Pairing code: 4821-7730`. O código vale uma vez, por 10
+   minutos; reinicie o servidor para gerar outro. (Opcional: com
+   `RETRO_HUB_TOKEN` definida no PowerShell, o pareamento desliga
+   e você cola esse token no cliente.) Ele escuta em
    `http://127.0.0.1:3000` (padrão; `PORT` troca a porta,
    `RETRO_HUB_LIBRARY_DIR` troca a pasta da biblioteca, padrão
-   `library`). Sem `RETRO_HUB_TOKEN`, o download fica desativado.
+   `library`).
 3. **Um jogo Xbox 360**, por exemplo
    `library\xbox360\MeuJogo.iso`, ou pasta com `default.xex`
    dentro, ou pacote GOD com `Data0000`. Reinicie o servidor após
    mexer na biblioteca (ele lê a pasta ao iniciar).
-4. **Xenia Canary** instalado à mão; guarde o caminho do
-   `xenia_canary.exe`.
+4. **Xenia Canary: automático.** Não precisa instalar à mão: no
+   primeiro **Play** (ou pelo botão **Download Xenia Canary now**
+   em Settings), o cliente baixa a versão fixada `02d2cb5` do
+   repositório oficial `xenia-canary/xenia-canary-releases`
+   (HTTPS), confere o SHA-256 antes de descompactar, instala em
+   `emulators\xenia-02d2cb5` nos dados do app e preenche o caminho
+   nas configurações sozinho. Um caminho digitado em **Xenia
+   executable** continua valendo como manual.
 5. **Cliente:** instale o setup, abra o Retro Hub e em
-   **Settings** coloque a URL `http://127.0.0.1:3000`, o mesmo
-   token do servidor, o caminho do Xenia e o limite do cache
-   (padrão ~20 GiB; jogos de Xbox 360 têm vários GB). Salve e
-   clique em **Refresh**.
-6. **Play:** baixa o jogo para o cache com retomada, confere o
-   SHA-256 e só então abre o Xenia.
+   **Settings** coloque a URL `http://127.0.0.1:3000` e o código
+   de pareamento da janela do servidor, e clique em **Pair with
+   server**: o token é salvo sozinho e nunca é mostrado. Ajuste o
+   limite do cache (padrão ~20 GiB; jogos de Xbox 360 têm vários
+   GB). Se algo estiver errado (sem pareamento, servidor
+   desligado, código recusado 401, pareamento bloqueado 429,
+   biblioteca vazia), uma caixa vermelha acima da lista explica o
+   problema.
+6. **Play:** baixa o Xenia se preciso, baixa o jogo para o cache
+   com retomada, confere o SHA-256 e só então abre o Xenia.
 
 Limites desta primeira versão: servidor e cliente na **mesma
 PC** (o servidor só escuta em `127.0.0.1`), token trafega em

@@ -13,6 +13,7 @@ mod cache;
 mod config;
 mod launch;
 mod library;
+mod xenia;
 
 use std::path::{Path, PathBuf};
 
@@ -38,6 +39,13 @@ struct PlayResult {
     title: String,
     launched_path: String,
     verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct XeniaProgressEvent {
+    downloaded_bytes: u64,
+    total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -72,6 +80,45 @@ fn cache_root(app: &AppHandle, cfg: &ClientConfig) -> Result<PathBuf, String> {
 
 fn load_config(app: &AppHandle) -> Result<ClientConfig, String> {
     Ok(ClientConfig::load(&config_path(app)?))
+}
+
+fn emulators_root(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|d| cache::absolutize(&d.join("emulators")))
+        .map_err(|e| format!("cannot find app data folder: {e}"))
+}
+
+/// Resolve the Xenia executable to launch with (issue #5): a manual
+/// path from Settings wins while the file exists; otherwise the
+/// managed auto-install is used, downloading it first if needed,
+/// and the resolved path is saved back into Settings.
+async fn ensure_xenia(app: &AppHandle, cfg: &mut ClientConfig) -> Result<PathBuf, String> {
+    let manual = cfg.xenia_path.trim();
+    if !manual.is_empty() && Path::new(manual).is_file() {
+        return Ok(PathBuf::from(manual));
+    }
+    let root = emulators_root(app)?;
+    let managed = xenia::managed_exe_path(&root);
+    if managed.is_file() {
+        cfg.xenia_path = managed.display().to_string();
+        cfg.save(&config_path(app)?)?;
+        return Ok(managed);
+    }
+    let app2 = app.clone();
+    let exe = xenia::install(&root, &move |downloaded, total| {
+        let _ = app2.emit(
+            "xenia-progress",
+            XeniaProgressEvent {
+                downloaded_bytes: downloaded,
+                total_bytes: total,
+            },
+        );
+    })
+    .await?;
+    cfg.xenia_path = exe.display().to_string();
+    cfg.save(&config_path(app)?)?;
+    Ok(exe)
 }
 
 fn view(cfg: &ClientConfig, cache_dir: &Path) -> ConfigView {
@@ -110,9 +157,41 @@ async fn save_config(
 }
 
 #[tauri::command]
-async fn list_games(app: AppHandle, system: Option<String>) -> Result<Vec<Game>, String> {
-    let cfg = load_config(&app)?;
+async fn list_games(
+    app: AppHandle,
+    system: Option<String>,
+) -> Result<Vec<Game>, library::ApiError> {
+    let cfg =
+        ClientConfig::load(&config_path(&app).map_err(|m| library::api_error("server_error", m))?);
     library::list_games(&cfg, system.as_deref()).await
+}
+
+/// First-run pairing (issue #5 part 3): exchange the one-time code
+/// printed by the server for its token and store that token plus
+/// the server URL. The token itself never leaves this process.
+#[tauri::command]
+async fn pair_server(
+    app: AppHandle,
+    server_url: String,
+    code: String,
+) -> Result<ConfigView, String> {
+    let mut cfg = load_config(&app)?;
+    let url = config::normalize_server_url(&server_url)?;
+    cfg.token = library::pair_with_code(&url, &code).await?;
+    cfg.server_url = url;
+    cfg.save(&config_path(&app)?)?;
+    let root = cache_root(&app, &cfg)?;
+    Ok(view(&cfg, &root))
+}
+
+/// Settings button: fetch Xenia Canary now (the same automatic
+/// install Play performs when no valid Xenia path is set).
+#[tauri::command]
+async fn install_xenia(app: AppHandle) -> Result<ConfigView, String> {
+    let mut cfg = load_config(&app)?;
+    ensure_xenia(&app, &mut cfg).await?;
+    let root = cache_root(&app, &cfg)?;
+    Ok(view(&cfg, &root))
 }
 
 /// Play: fetch the manifest, download every file with resume into
@@ -120,10 +199,10 @@ async fn list_games(app: AppHandle, system: Option<String>) -> Result<Vec<Game>,
 /// limit, then launch Xenia with the game path.
 #[tauri::command]
 async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
-    let cfg = load_config(&app)?;
-    if cfg.xenia_path.trim().is_empty() {
-        return Err("Xenia path is not set (Settings: Xenia executable)".to_string());
-    }
+    let mut cfg = load_config(&app)?;
+    // Auto-install Xenia on first Play (or when the configured path
+    // no longer exists); a valid manual path in Settings still wins.
+    let xenia_exe = ensure_xenia(&app, &mut cfg).await?;
     let manifest = library::fetch_manifest(&cfg, game_id).await?;
     let root = cache_root(&app, &cfg)?;
     let paths = cache::manifest_paths(&root, &manifest)?;
@@ -184,7 +263,7 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
     }
 
     let target = launch::pick_launch_target(&manifest, &paths)?.clone();
-    launch::launch(PathBuf::from(&cfg.xenia_path).as_path(), &target)?;
+    launch::launch(xenia_exe.as_path(), &target)?;
 
     Ok(PlayResult {
         title: manifest.game.title.clone(),
@@ -199,7 +278,9 @@ fn main() {
             get_config,
             save_config,
             list_games,
-            play_game
+            play_game,
+            install_xenia,
+            pair_server
         ])
         .run(tauri::generate_context!())
         .expect("error while running Retro Hub");

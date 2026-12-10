@@ -405,6 +405,7 @@ mod tests {
             pool: pool.clone(),
             root,
             token: token.map(str::to_string),
+            pairing: crate::pairing::shared_disabled(),
         });
         (app, Fixture { tmp, pool, game_id })
     }
