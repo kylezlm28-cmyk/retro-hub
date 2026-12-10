@@ -59,12 +59,14 @@ fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn cache_root(app: &AppHandle, cfg: &ClientConfig) -> Result<PathBuf, String> {
+    // Always absolute: launch() changes the working directory to the
+    // emulator's folder, which would break relative game paths.
     if !cfg.cache_dir.trim().is_empty() {
-        return Ok(PathBuf::from(cfg.cache_dir.trim()));
+        return Ok(cache::absolutize(&PathBuf::from(cfg.cache_dir.trim())));
     }
     app.path()
         .app_cache_dir()
-        .map(|d| d.join("games"))
+        .map(|d| cache::absolutize(&d.join("games")))
         .map_err(|e| format!("cannot find cache folder: {e}"))
 }
 
@@ -163,8 +165,12 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
             .await
             .map_err(|e| format!("hash worker failed: {e}"))??;
         if actual != expected {
+            // Self-heal: drop this game's cached files so the next
+            // Play downloads clean instead of skipping the download
+            // (sizes match) and failing the hash forever.
+            cache::remove_game(&root, game_id);
             return Err(format!(
-                "downloaded files do not match the server hash for \"{}\"; not launching (press Play to retry)",
+                "downloaded files did not match the server hash for \"{}\"; cache cleared, press Play to download again",
                 manifest.game.title
             ));
         }
@@ -177,7 +183,7 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
         eprintln!("cache: evicted old games {evicted:?} to fit the limit");
     }
 
-    let target = launch::pick_launch_target(&manifest, &paths).clone();
+    let target = launch::pick_launch_target(&manifest, &paths)?.clone();
     launch::launch(PathBuf::from(&cfg.xenia_path).as_path(), &target)?;
 
     Ok(PlayResult {

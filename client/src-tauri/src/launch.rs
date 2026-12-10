@@ -11,7 +11,13 @@ use retro_hub_core::GameManifest;
 /// folder's `default.xex` when present, else the first disc image
 /// (`.iso`/`.xex`), else the first file. Unverified against a real
 /// Xenia install; this is the documented CLI shape `xenia.exe <game>`.
-pub fn pick_launch_target<'a>(manifest: &GameManifest, paths: &'a [PathBuf]) -> &'a PathBuf {
+pub fn pick_launch_target<'a>(
+    manifest: &GameManifest,
+    paths: &'a [PathBuf],
+) -> Result<&'a PathBuf, String> {
+    if manifest.files.is_empty() || paths.is_empty() {
+        return Err("game has no files".to_string());
+    }
     let pairs: Vec<(&str, &PathBuf)> = manifest
         .files
         .iter()
@@ -25,15 +31,15 @@ pub fn pick_launch_target<'a>(manifest: &GameManifest, paths: &'a [PathBuf]) -> 
             .to_lowercase()
     };
     if let Some((_, path)) = pairs.iter().find(|(n, _)| base(n) == "default.xex") {
-        return path;
+        return Ok(path);
     }
     if let Some((_, path)) = pairs.iter().find(|(n, _)| {
         let b = base(n);
         b.ends_with(".iso") || b.ends_with(".xex")
     }) {
-        return path;
+        return Ok(path);
     }
-    &paths[0]
+    Ok(&paths[0])
 }
 
 pub fn launch(exe: &Path, target: &Path) -> Result<(), String> {
@@ -102,12 +108,26 @@ mod tests {
     #[test]
     fn launch_target_prefers_default_xex_then_iso() {
         let names = ["Game/readme.txt", "Game/default.xex", "Game/data0000"];
-        assert!(pick_launch_target(&manifest(&names), &paths(&names)).ends_with("default.xex"));
+        assert!(pick_launch_target(&manifest(&names), &paths(&names))
+            .expect("target")
+            .ends_with("default.xex"));
 
         let names = ["data0000", "disc.iso"];
-        assert!(pick_launch_target(&manifest(&names), &paths(&names)).ends_with("disc.iso"));
+        assert!(pick_launch_target(&manifest(&names), &paths(&names))
+            .expect("target")
+            .ends_with("disc.iso"));
 
         let names = ["only.bin"];
-        assert!(pick_launch_target(&manifest(&names), &paths(&names)).ends_with("only.bin"));
+        assert!(pick_launch_target(&manifest(&names), &paths(&names))
+            .expect("target")
+            .ends_with("only.bin"));
+    }
+
+    #[test]
+    fn empty_manifest_is_an_error_not_a_panic() {
+        // Regression (PR #12 review): a folder game whose files are
+        // all symlinks yields an empty manifest after the server fix.
+        let err = pick_launch_target(&manifest(&[]), &[]).expect_err("empty must error");
+        assert_eq!(err, "game has no files");
     }
 }

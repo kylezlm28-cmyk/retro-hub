@@ -128,6 +128,22 @@ pub async fn download_file(
             if existing == 0 {
                 return Err("server sent a partial file without a Range request".to_string());
             }
+            // The resume offset must match what we already have on
+            // disk, or appending would corrupt the file silently.
+            if let Some(value) = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+            {
+                match content_range_start(value) {
+                    Some(start) if start == existing => {}
+                    _ => {
+                        return Err(format!(
+                            "server resumed at the wrong offset ({value}); press Play to retry"
+                        ));
+                    }
+                }
+            }
             true
         }
         reqwest::StatusCode::OK => false,
@@ -180,6 +196,14 @@ pub async fn download_file(
     Ok(())
 }
 
+/// Start offset of a `Content-Range: bytes <start>-<end>/<total>`
+/// header value, if it parses.
+pub fn content_range_start(value: &str) -> Option<u64> {
+    let range = value.strip_prefix("bytes ")?.split('/').next()?;
+    let start = range.split('-').next()?;
+    start.trim().parse().ok()
+}
+
 /// SHA-256 over the concatenation of `paths`, in order, streamed in
 /// 64 KiB chunks: the same definition the server hashes with.
 pub fn hash_files(paths: &[std::path::PathBuf]) -> Result<String, String> {
@@ -211,6 +235,15 @@ mod tests {
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn content_range_start_parses_server_value() {
+        assert_eq!(content_range_start("bytes 4-9/10"), Some(4));
+        assert_eq!(content_range_start("bytes 0-0/1"), Some(0));
+        assert_eq!(content_range_start("items 4-9/10"), None);
+        assert_eq!(content_range_start("bytes */10"), None);
+        assert_eq!(content_range_start(""), None);
+    }
 
     #[test]
     fn hash_of_abc_matches_known_sha256() {

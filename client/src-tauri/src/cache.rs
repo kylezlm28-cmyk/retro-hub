@@ -28,7 +28,14 @@ pub fn manifest_paths(cache_root: &Path, manifest: &GameManifest) -> Result<Vec<
             if component.is_empty() || component == "." {
                 continue;
             }
-            if component == ".." || component.contains(':') {
+            // `..` and `:` (drives/ADS) are unsafe anywhere; trailing
+            // dots/spaces and reserved device names (CON, NUL, ...)
+            // are silently mangled by Windows, so reject those too.
+            if component == ".."
+                || component.contains(':')
+                || component.ends_with(['.', ' '])
+                || is_windows_reserved(component)
+            {
                 return Err(format!("unsafe file name in manifest: {}", file.name));
             }
             path.push(component);
@@ -39,6 +46,52 @@ pub fn manifest_paths(cache_root: &Path, manifest: &GameManifest) -> Result<Vec<
         out.push(path);
     }
     Ok(out)
+}
+
+/// Windows device names that cannot be created as files.
+fn is_windows_reserved(component: &str) -> bool {
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or(component)
+        .to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem[3..].bytes().all(|b| b.is_ascii_digit())
+            && &stem[3..] != "0")
+}
+
+/// Make `path` absolute (lexically resolving `.`/`..` against the
+/// current directory) so game paths stay valid after the emulator
+/// launch changes the working directory.
+pub fn absolutize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut out = base;
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Delete one game's cache folder (used on hash mismatch so the
+/// next Play downloads clean instead of re-hashing corrupt files).
+pub fn remove_game(cache_root: &Path, game_id: i64) {
+    let dir = cache_root.join(game_id.to_string());
+    if let Err(e) = fs::remove_dir_all(&dir) {
+        if dir.exists() {
+            eprintln!("cache: cannot remove game {game_id} folder: {e}");
+        }
+    }
 }
 
 pub fn touch_last_used(cache_root: &Path, game_id: i64) {
@@ -100,6 +153,13 @@ pub fn scan_entries(cache_root: &Path) -> Vec<CacheEntry> {
         let Ok(game_id) = name.parse::<i64>() else {
             continue;
         };
+        // Only folders we created (they carry the .last_used marker)
+        // count as games. A user-supplied cache root may contain
+        // unrelated numeric folders (e.g. "2024") that must never be
+        // measured or deleted.
+        if !path.join(LAST_USED_FILE).is_file() {
+            continue;
+        }
         entries.push(CacheEntry {
             game_id,
             size_bytes: dir_size(&path),
@@ -230,6 +290,11 @@ mod tests {
             "C:\\evil.iso",
             "",
             "/abs.iso",
+            "CON",
+            "NUL.txt",
+            "COM1",
+            "file.iso ",
+            "dir./x.iso",
         ] {
             let mut manifest = manifest.clone();
             manifest.files = vec![ManifestFile {
@@ -241,5 +306,61 @@ mod tests {
                 "name {bad:?} must be rejected"
             );
         }
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("retro-hub-cache-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("root");
+        dir
+    }
+
+    #[test]
+    fn eviction_ignores_folders_without_marker_and_remove_game_clears_one_game() {
+        // Regression (PR #12 review): a numeric folder without our
+        // .last_used marker (e.g. a user's "2024" folder inside a
+        // chosen cache root) must never be deleted by eviction.
+        let root = temp_root("evict");
+        for (id, used) in [(1i64, "10"), (2, "20")] {
+            let dir = root.join(id.to_string());
+            fs::create_dir_all(&dir).expect("game dir");
+            fs::write(dir.join("disc.iso"), b"12345").expect("file");
+            fs::write(dir.join(LAST_USED_FILE), used).expect("marker");
+        }
+        let user_dir = root.join("2024");
+        fs::create_dir_all(&user_dir).expect("user dir");
+        fs::write(user_dir.join("keep.txt"), b"keep").expect("user file");
+
+        let entries = scan_entries(&root);
+        assert_eq!(
+            entries.len(),
+            2,
+            "only marked game folders count: {entries:?}"
+        );
+        let evicted = evict(&root, 1, 2); // keep game 2, evict game 1
+        assert_eq!(evicted, vec![1]);
+        assert!(user_dir.join("keep.txt").exists(), "user folder untouched");
+        assert!(!root.join("1").exists());
+
+        // remove_game (hash-mismatch self-heal) clears only that game.
+        remove_game(&root, 2);
+        assert!(!root.join("2").exists());
+        assert!(user_dir.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn absolutize_makes_relative_paths_absolute() {
+        assert_eq!(absolutize(Path::new("/a/b")), Path::new("/a/b"));
+        let abs = absolutize(Path::new("cache/games"));
+        assert!(abs.is_absolute(), "{abs:?}");
+        assert!(abs.ends_with("cache/games"), "{abs:?}");
+        let up = absolutize(Path::new("cache/../games"));
+        assert!(
+            up.is_absolute() && !up.to_string_lossy().contains(".."),
+            "{up:?}"
+        );
+        assert!(up.ends_with("games"), "{up:?}");
     }
 }
