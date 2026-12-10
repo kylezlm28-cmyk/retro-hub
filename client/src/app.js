@@ -97,11 +97,25 @@ const stateEl = document.getElementById("state-message");
 const statusEl = document.getElementById("status");
 const progressEl = document.getElementById("progress");
 const refreshBtn = document.getElementById("refresh");
+const detailTitle = document.getElementById("detail-title");
+const detailMeta = document.getElementById("detail-meta");
+const progressOverlay = document.getElementById("progress-overlay");
+const progressLabel = document.getElementById("progress-label");
+const navHint = document.getElementById("nav-hint");
+const libraryScreen = document.getElementById("screen-library");
+const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
 const pairBtn = document.getElementById("pair");
 
 let playing = false;
 let hasToken = false;
+let currentGames = [];
+let focusedIndex = -1;
+let currentScreen = "library";
+
+// Flat, sober tile colors (no gradients/glow). The slot is picked
+// deterministically from the title by RetroNav.tileColorIndex.
+const TILE_COLORS = ["#3d4756", "#4a3f3a", "#39493f", "#453a52", "#54452c", "#2f4a4e"];
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -184,64 +198,239 @@ async function loadConfig() {
   }
 }
 
+function renderGames(games) {
+  currentGames = games;
+  gamesList.replaceChildren();
+  games.forEach((game, idx) => {
+    const row = document.createElement("li");
+    const tile = document.createElement("div");
+    tile.className = "tile";
+    tile.style.backgroundColor =
+      TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
+
+    const art = document.createElement("span");
+    art.className = "tile-art";
+    art.textContent = RetroNav.initials(game.title);
+    tile.appendChild(art);
+
+    const title = document.createElement("span");
+    title.className = "tile-title";
+    title.textContent = game.title;
+    tile.appendChild(title);
+
+    tile.addEventListener("click", () => {
+      if (idx === focusedIndex) playCurrent();
+      else selectGame(idx);
+    });
+    row.appendChild(tile);
+    gamesList.appendChild(row);
+  });
+  focusedIndex = RetroNav.clampIndex(focusedIndex < 0 ? 0 : focusedIndex, games.length);
+  selectGame(focusedIndex);
+}
+
+function selectGame(index) {
+  focusedIndex = RetroNav.clampIndex(index, currentGames.length);
+  const tiles = gamesList.querySelectorAll(".tile");
+  tiles.forEach((tile, i) => tile.classList.toggle("focused", i === focusedIndex));
+  const game = currentGames[focusedIndex];
+  if (game) {
+    detailTitle.textContent = game.title;
+    // retro-hub-core serializes Game with snake_case field names.
+    detailMeta.textContent =
+      game.system_id + " · " + formatSize(game.size_bytes) +
+      (game.hash_state === "deferred" ? " · hash on first download" : "");
+    const focusedTile = tiles[focusedIndex];
+    if (focusedTile) focusedTile.scrollIntoView({ block: "nearest", inline: "nearest" });
+  } else {
+    detailTitle.textContent = "No game selected";
+    detailMeta.textContent = "";
+  }
+}
+
+function tilesPerRow() {
+  const tile = gamesList.querySelector(".tile");
+  if (!tile) return 4;
+  const step = tile.offsetWidth + 20;
+  return Math.max(1, Math.floor(gamesList.clientWidth / step) || 1);
+}
+
 async function refreshGames() {
   if (!requireTauri()) return;
   if (!hasToken) {
+    currentGames = [];
+    focusedIndex = -1;
     gamesList.replaceChildren();
+    selectGame(-1);
     gamesEmpty.hidden = false;
     gamesEmpty.textContent = "No games loaded yet.";
     showState(TOKEN_MISSING_TEXT);
-    setStatus("Token not set: add it in Settings, save, then Refresh.");
+    setStatus("Token not set: pair with the server in Settings, then Refresh.");
     return;
   }
   clearState();
   setStatus("Loading library from the server...");
   try {
     const games = await invoke("list_games", { system: null });
-    gamesList.replaceChildren();
+    renderGames(games);
     gamesEmpty.hidden = games.length > 0;
     if (games.length === 0) {
       gamesEmpty.textContent = "The server library is empty.";
       showState(EMPTY_LIBRARY_TEXT);
     }
-    for (const game of games) {
-      const row = document.createElement("li");
-
-      const title = document.createElement("span");
-      title.className = "title";
-      title.textContent = game.title;
-      row.appendChild(title);
-
-      const meta = document.createElement("span");
-      meta.className = "meta";
-      // retro-hub-core serializes Game with snake_case field names.
-      meta.textContent =
-        game.system_id + " · " + formatSize(game.size_bytes) +
-        (game.hash_state === "deferred" ? " · hash on first download" : "");
-      row.appendChild(meta);
-
-      const playBtn = document.createElement("button");
-      playBtn.type = "button";
-      playBtn.textContent = "Play";
-      playBtn.disabled = playing;
-      playBtn.addEventListener("click", () => play(game.id, game.title, playBtn));
-      row.appendChild(playBtn);
-
-      gamesList.appendChild(row);
-    }
     setStatus(games.length + " game(s) loaded.");
   } catch (e) {
+    currentGames = [];
+    focusedIndex = -1;
+    gamesList.replaceChildren();
+    selectGame(-1);
     const text = stateTextForError(e, "Could not load the library");
     showState(text);
     setStatus(text);
   }
 }
 
+// --- Console navigation (issue #18): screens, keyboard, gamepad ---
+
+function showScreen(name) {
+  currentScreen = name;
+  libraryScreen.hidden = name !== "library";
+  settingsScreen.hidden = name !== "settings";
+  navHint.textContent =
+    name === "library"
+      ? "Arrows or D-pad: browse · Enter or A: Play · Tab: Settings"
+      : "Arrows: move between fields · Esc or B: back to library";
+  if (name === "settings") {
+    const first = settingsScreen.querySelector("input");
+    if (first) first.focus();
+  } else {
+    selectGame(focusedIndex);
+  }
+}
+
+function settingsFocusables() {
+  return Array.from(settingsScreen.querySelectorAll("input, button")).filter(
+    (el) => !el.disabled && el.offsetParent !== null
+  );
+}
+
+function moveSettingsFocus(delta) {
+  const items = settingsFocusables();
+  if (items.length === 0) return;
+  const at = items.indexOf(document.activeElement);
+  const next = RetroNav.clampIndex(at < 0 ? 0 : at + delta, items.length);
+  items[next].focus();
+}
+
+function handleDirection(dir) {
+  if (currentScreen === "settings") {
+    if (dir === "up") moveSettingsFocus(-1);
+    else if (dir === "down") moveSettingsFocus(1);
+    return;
+  }
+  selectGame(RetroNav.move(focusedIndex, dir, currentGames.length, tilesPerRow()));
+}
+
+function activateFocused() {
+  if (currentScreen === "settings") {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    else moveSettingsFocus(1);
+    return;
+  }
+  playCurrent();
+}
+
+function goBack() {
+  if (currentScreen === "settings") showScreen("library");
+}
+
+function playCurrent() {
+  const game = currentGames[focusedIndex];
+  if (game && !playing) play(game.id, game.title, null);
+}
+
+document.addEventListener("keydown", (event) => {
+  const tag = event.target && event.target.tagName;
+  if (currentScreen === "settings") {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      goBack();
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveSettingsFocus(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveSettingsFocus(-1);
+    }
+    return;
+  }
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (tag === "BUTTON" && (event.key === "Enter" || event.key === " ")) return;
+  const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+  if (dirs[event.key]) {
+    event.preventDefault();
+    handleDirection(dirs[event.key]);
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    playCurrent();
+  } else if (event.key === "Tab") {
+    event.preventDefault();
+    showScreen("settings");
+  } else if (event.key === "r" || event.key === "R") {
+    refreshGames();
+  }
+});
+
+// Gamepad API polling: D-pad (buttons 12-15) and left stick move,
+// A (0) activates, B (1) goes back. Everything is edge-triggered.
+let padPrevButtons = [];
+const padAxisState = { left: false, right: false, up: false, down: false };
+function pollGamepad() {
+  requestAnimationFrame(pollGamepad);
+  if (!navigator.getGamepads) return;
+  const pads = navigator.getGamepads();
+  let pad = null;
+  for (const p of pads) {
+    if (p && p.connected) { pad = p; break; }
+  }
+  if (!pad) return;
+  const dirs = [
+    [14, "left"], [15, "right"], [12, "up"], [13, "down"],
+  ];
+  for (const [button, dir] of dirs) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, button) && !playing) {
+      handleDirection(dir);
+    }
+  }
+  if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 0) && !playing) {
+    activateFocused();
+  }
+  if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 1)) {
+    goBack();
+  }
+  padPrevButtons = Array.from(pad.buttons, (b) => !!b);
+  const ax = pad.axes[0] || 0;
+  const ay = pad.axes[1] || 0;
+  // axisActive is magnitude-based, so split by sign for direction.
+  const signed = {
+    left: RetroNav.axisActive(ax, padAxisState.left) && ax < 0,
+    right: RetroNav.axisActive(ax, padAxisState.right) && ax > 0,
+    up: RetroNav.axisActive(ay, padAxisState.up) && ay < 0,
+    down: RetroNav.axisActive(ay, padAxisState.down) && ay > 0,
+  };
+  for (const dir of Object.keys(signed)) {
+    if (signed[dir] && !padAxisState[dir] && !playing) handleDirection(dir);
+    padAxisState[dir] = signed[dir];
+  }
+}
+
 async function play(gameId, title, playBtn) {
   if (playing) return;
   playing = true;
-  playBtn.disabled = true;
-  progressEl.hidden = false;
+  if (playBtn) playBtn.disabled = true;
+  progressOverlay.hidden = false;
+  progressLabel.textContent = "Preparing " + title + " (downloading Xenia Canary first if needed)…";
   progressEl.value = 0;
   setStatus("Preparing " + title + " (downloading Xenia Canary first if needed)...");
   try {
@@ -253,21 +442,25 @@ async function play(gameId, title, playBtn) {
     setStatus("Play failed: " + e);
   } finally {
     playing = false;
-    playBtn.disabled = false;
-    progressEl.hidden = true;
+    if (playBtn) playBtn.disabled = false;
+    progressOverlay.hidden = true;
   }
 }
 
 if (listen) {
   listen("xenia-progress", (event) => {
     const p = event.payload;
+    progressOverlay.hidden = false;
     if (p.totalBytes > 0) {
       const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
+      progressEl.value = pct;
+      progressLabel.textContent = "Downloading Xenia Canary… " + pct + "%";
       setStatus(
         "Downloading Xenia Canary (automatic, checksum-verified) - " +
         pct + "% (" + formatSize(p.downloadedBytes) + " / " + formatSize(p.totalBytes) + ")"
       );
     } else {
+      progressLabel.textContent = "Downloading Xenia Canary…";
       setStatus("Downloading Xenia Canary (" + formatSize(p.downloadedBytes) + ")...");
     }
   }).catch(() => {});
@@ -277,6 +470,9 @@ if (listen) {
     if (p.totalBytes > 0) {
       const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
       progressEl.value = pct;
+      progressOverlay.hidden = false;
+      progressLabel.textContent =
+        "Downloading " + p.fileName + " (file " + (p.fileIndex + 1) + "/" + p.fileCount + ")… " + pct + "%";
       setStatus(
         "Downloading " + p.fileName + " (file " + (p.fileIndex + 1) + "/" + p.fileCount +
         ") - " + pct + "% (" + formatSize(p.downloadedBytes) + " / " + formatSize(p.totalBytes) + ")"
@@ -350,4 +546,8 @@ installXeniaBtn.addEventListener("click", async () => {
 });
 
 refreshBtn.addEventListener("click", refreshGames);
-loadConfig();
+showScreen("library");
+if (navigator.getGamepads) pollGamepad();
+loadConfig().then(() => {
+  if (hasToken) refreshGames();
+});
