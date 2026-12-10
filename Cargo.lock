@@ -2701,7 +2701,9 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "retro-hub-core",
+ "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tokio",
  "tower",

@@ -8,10 +8,13 @@ license.workspace = true
 [dependencies]
 axum = "0.8"
 retro-hub-core = { path = "../core", version = "0.1.0" }
+serde.workspace = true
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls",
     "sqlite",
+    "derive",
 ] }
 tokio.workspace = true
 
