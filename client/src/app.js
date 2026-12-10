@@ -14,16 +14,20 @@ const realInvoke = window.__TAURI__?.core?.invoke;
 const realListen = window.__TAURI__?.event?.listen;
 const isPreview = !realInvoke;
 
+// `cover` is an optional field (relative image path). When it is
+// absent the tile falls back to the title typeset on a color. The
+// preview build ships a few third-party boxarts under covers/ for
+// design mockups only (client/preview-covers/, copied by
+// build-preview.sh, never part of the app bundle).
 const MOCK_GAMES = [
   { id: 1, title: "Halo 3", system_id: "xbox360", size_bytes: 7300000000, hash_state: "done" },
-  { id: 2, title: "Gears of War 2", system_id: "xbox360", size_bytes: 6900000000, hash_state: "done" },
-  { id: 3, title: "Forza Motorsport 3", system_id: "xbox360", size_bytes: 6500000000, hash_state: "deferred" },
-  { id: 4, title: "Fable II", system_id: "xbox360", size_bytes: 5800000000, hash_state: "done" },
-  { id: 5, title: "Ninja Gaiden II", system_id: "xbox360", size_bytes: 6200000000, hash_state: "deferred" },
-  { id: 6, title: "Lost Odyssey", system_id: "xbox360", size_bytes: 11000000000, hash_state: "done" },
-  { id: 7, title: "Mass Effect 2", system_id: "xbox360", size_bytes: 6800000000, hash_state: "done" },
-  { id: 8, title: "Blue Dragon", system_id: "xbox360", size_bytes: 9100000000, hash_state: "deferred" },
-  { id: 9, title: "Alan Wake", system_id: "xbox360", size_bytes: 7000000000, hash_state: "done" },
+  { id: 2, title: "Bayonetta", system_id: "xbox360", size_bytes: 6900000000, hash_state: "done", cover: "covers/bayonetta.png" },
+  { id: 3, title: "Portal 2", system_id: "xbox360", size_bytes: 6500000000, hash_state: "deferred", cover: "covers/portal-2.png" },
+  { id: 4, title: "Dead Rising", system_id: "xbox360", size_bytes: 5800000000, hash_state: "done", cover: "covers/dead-rising.png" },
+  { id: 5, title: "Fable II", system_id: "xbox360", size_bytes: 6200000000, hash_state: "deferred" },
+  { id: 6, title: "Catherine", system_id: "xbox360", size_bytes: 7600000000, hash_state: "done", cover: "covers/catherine.png" },
+  { id: 7, title: "Dead or Alive 5", system_id: "xbox360", size_bytes: 6800000000, hash_state: "done", cover: "covers/doa5.png" },
+  { id: 8, title: "Final Fantasy XIII", system_id: "xbox360", size_bytes: 11000000000, hash_state: "done", cover: "covers/ffxiii.png" },
 ];
 const mockConfig = {
   serverUrl: "http://127.0.0.1:3000",
@@ -103,6 +107,7 @@ const railEl = document.getElementById("rail");
 const pillFill = document.getElementById("pill-fill");
 const pillLabel = document.getElementById("pill-label");
 const bgWatermarkEl = document.getElementById("bg-watermark");
+const hubCoverEl = document.getElementById("hub-cover");
 const previewBadge = document.getElementById("preview-badge");
 const clockEl = document.getElementById("clock");
 const settingsBtn = document.getElementById("settings-btn");
@@ -136,14 +141,44 @@ let bgColor = "";
 // quarter strength) so the backdrop stays deep and dark, only
 // tinted by the focused game.
 const BASE_RGB = [8, 14, 30];
-function tint(hex, amount) {
-  const out = [1, 3, 5].map((i, k) =>
-    Math.round(BASE_RGB[k] + (parseInt(hex.slice(i, i + 2), 16) - BASE_RGB[k]) * amount)
-  );
+function hexToRgb(hex) {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+}
+function tint(rgb, amount) {
+  const out = rgb.map((v, k) => Math.round(BASE_RGB[k] + (v - BASE_RGB[k]) * amount));
   return "rgb(" + out.join(",") + ")";
 }
-function setBackdrop(color) {
-  color = tint(color, 0.2);
+
+// Dominant color of a local cover: shrink to 24x24 on a canvas and
+// average the pixels, weighting colorful ones so a white or black
+// border does not win. Same-origin files only; any failure (tainted
+// canvas, decode error) returns null and the palette color is used.
+function dominantRgb(img) {
+  try {
+    const size = 24;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, size, size);
+    const data = ctx.getImageData(0, 0, size, size).data;
+    let r = 0, g = 0, b = 0, weight = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const max = Math.max(data[i], data[i + 1], data[i + 2]);
+      const min = Math.min(data[i], data[i + 1], data[i + 2]);
+      const w = (max - min) / 255 + 0.03;
+      r += data[i] * w; g += data[i + 1] * w; b += data[i + 2] * w; weight += w;
+    }
+    return [r / weight, g / weight, b / weight].map(Math.round);
+  } catch (e) {
+    return null;
+  }
+}
+function gameRgb(game) {
+  return game._rgb || hexToRgb(TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)]);
+}
+function setBackdrop(rgb) {
+  const color = tint(rgb, 0.3);
   if (color === bgColor) return;
   bgColor = color;
   const next = 1 - bgFront;
@@ -241,8 +276,32 @@ function renderGames(games) {
     const row = document.createElement("li");
     const tile = document.createElement("div");
     tile.className = "tile";
-    tile.style.backgroundColor =
-      TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
+    const fallbackColor = TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
+    if (!game.cover) tile.style.backgroundColor = fallbackColor;
+    tile.setAttribute("aria-label", game.title);
+
+    if (game.cover) {
+      // Cover art fills the tile; if the file fails to load, drop the
+      // image and show the typeset fallback instead.
+      tile.classList.add("has-cover");
+      const img = document.createElement("img");
+      img.className = "tile-cover";
+      img.alt = "";
+      img.decoding = "async";
+      img.addEventListener("load", () => {
+        game._rgb = dominantRgb(img);
+        if (game._rgb && currentGames[focusedIndex] === game) setBackdrop(game._rgb);
+      });
+      img.addEventListener("error", () => {
+        game.cover = null;
+        tile.style.backgroundColor = fallbackColor;
+        tile.classList.remove("has-cover");
+        img.remove();
+        if (currentGames[focusedIndex] === game) selectGame(focusedIndex);
+      });
+      img.src = game.cover;
+      tile.appendChild(img);
+    }
 
     const mark = document.createElement("span");
     mark.className = "tile-mark";
@@ -274,14 +333,24 @@ function selectGame(index) {
     detailTitle.textContent = game.title;
     // retro-hub-core serializes Game with snake_case field names.
     detailMeta.textContent = game.system_id + " · " + formatSize(game.size_bytes);
-    setBackdrop(TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)]);
-    bgWatermarkEl.textContent = RetroNav.initials(game.title);
+    setBackdrop(gameRgb(game));
+    // Big cover on the right of the hub when there is one, else the
+    // faint initials (the fallback look).
+    if (game.cover) {
+      if (hubCoverEl.getAttribute("src") !== game.cover) hubCoverEl.src = game.cover;
+      hubCoverEl.hidden = false;
+      bgWatermarkEl.textContent = "";
+    } else {
+      hubCoverEl.hidden = true;
+      bgWatermarkEl.textContent = RetroNav.initials(game.title);
+    }
     positionRail(tiles[focusedIndex]);
   } else {
     detailTitle.textContent = "No game selected";
     detailMeta.textContent = "";
     bgWatermarkEl.textContent = "";
-    setBackdrop(SETTINGS_COLOR);
+    hubCoverEl.hidden = true;
+    setBackdrop(hexToRgb(SETTINGS_COLOR));
     gamesList.style.transform = "translateX(0)";
   }
 }
@@ -343,8 +412,9 @@ function showScreen(name) {
   hintsLibrary.hidden = name !== "library";
   hintsSettings.hidden = name !== "settings";
   if (name === "settings") {
-    setBackdrop(SETTINGS_COLOR);
+    setBackdrop(hexToRgb(SETTINGS_COLOR));
     bgWatermarkEl.textContent = "";
+    hubCoverEl.hidden = true;
   }
   if (name === "settings") {
     const first = settingsScreen.querySelector("input");

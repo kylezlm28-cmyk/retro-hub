@@ -187,6 +187,45 @@ body {
   transform: translateY(calc(var(--u) * -8)) scale(1.18);
 }
 
+/* Cover art: fills the tile, cropped to the square like a console
+   tile; the title is baked into the art, so the typeset text hides. */
+.tile-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+}
+
+.tile.has-cover {
+  border-width: 0;
+  background-color: #0c1222;
+}
+
+.tile.has-cover.focused {
+  border-width: 0;
+  outline: calc(var(--u) * 4) solid #ffffff;
+  outline-offset: 0;
+}
+
+.tile.has-cover .tile-mark,
+.tile.has-cover .tile-title {
+  display: none;
+}
+
+/* Large cover on the right of the hub (replaces the initials). */
+#hub-cover {
+  position: fixed;
+  right: calc(var(--u) * 96);
+  bottom: calc(var(--u) * 104);
+  z-index: 0;
+  height: calc(var(--u) * 470);
+  width: auto;
+  border-radius: calc(var(--u) * 22);
+  pointer-events: none;
+}
+
 .tile-mark {
   font-size: calc(var(--u) * 84);
   font-weight: 800;
