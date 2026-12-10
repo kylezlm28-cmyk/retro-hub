@@ -1,12 +1,13 @@
 mod db;
 mod download;
+mod pairing;
 mod scan;
 mod systems;
 
 use std::path::{Path, PathBuf};
 
 use axum::extract::{Query, State};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use retro_hub_core::{Game, Health, SystemInfo};
 use serde::Deserialize;
@@ -19,6 +20,18 @@ struct AppState {
     root: PathBuf,
     /// Bearer token for the download endpoints; `None` disables them.
     token: Option<String>,
+    /// First-run pairing state (issue #5 part 3); disabled when the
+    /// token comes from `RETRO_HUB_TOKEN`.
+    pairing: pairing::SharedPairing,
+}
+
+impl AppState {
+    fn pairing_enabled(&self) -> bool {
+        self.pairing
+            .lock()
+            .expect("pairing lock poisoned")
+            .enabled()
+    }
 }
 
 async fn health() -> Json<Health> {
@@ -65,6 +78,7 @@ fn app(state: AppState) -> Router {
         .route("/api/games", get(list_games))
         .route("/api/games/{id}/manifest", get(download::manifest))
         .route("/api/games/{id}/download", get(download::download))
+        .route("/api/pair", post(pairing::pair))
         .with_state(state)
 }
 
@@ -101,12 +115,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("library dir {library_dir} not found; serving empty library");
     }
 
-    let token = std::env::var("RETRO_HUB_TOKEN")
+    // Token source (issue #5 part 3): RETRO_HUB_TOKEN overrides;
+    // otherwise a 256-bit token is generated once, stored in the
+    // token file, and handed out once via a fresh pairing code.
+    let env_token = std::env::var("RETRO_HUB_TOKEN")
         .ok()
-        .filter(|t| !t.is_empty());
-    if token.is_none() {
-        println!("RETRO_HUB_TOKEN not set; download endpoints disabled");
-    }
+        .filter(|t| !t.trim().is_empty());
+    let (token, pairing_state) = match env_token {
+        Some(t) => {
+            println!("RETRO_HUB_TOKEN set; pairing disabled, downloads use that token");
+            (Some(t), pairing::PairingState::disabled())
+        }
+        None => {
+            let token_path = pairing::token_file_path();
+            let token = pairing::load_or_create_token(&token_path)?;
+            let mut ps = pairing::PairingState::disabled();
+            let code = ps.new_code()?;
+            println!(
+                "download token stored in {} (never printed)",
+                token_path.display()
+            );
+            println!(
+                "Pairing code: {code}  (enter it in the client within 10 minutes; one use only, restart the server for a new code)"
+            );
+            (Some(token), ps)
+        }
+    };
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -119,6 +153,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             pool,
             root: root.to_path_buf(),
             token,
+            pairing: std::sync::Arc::new(std::sync::Mutex::new(pairing_state)),
         }),
     )
     .await?;
@@ -142,6 +177,7 @@ mod tests {
             pool,
             root: PathBuf::from("."),
             token: None,
+            pairing: pairing::shared_disabled(),
         })
     }
 

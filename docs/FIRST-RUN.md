@@ -28,23 +28,34 @@ the server database, for example `C:\retro-hub`:
 ```powershell
 cd C:\retro-hub
 mkdir library\xbox360
-$env:RETRO_HUB_TOKEN = "choose-a-long-random-token"
 .\retro-hub-server.exe
 ```
+
+No token to invent or type. On first start the server generates
+its own random download token, stores it in
+`retro-hub-token.txt` next to the exe (owner-only permissions;
+never printed), and prints a **pairing code** like
+`Pairing code: 4821-7730` in its window. In the client you will
+enter that code once (step 4); the client exchanges it for the
+token, stores the token itself, and never shows it. The code is
+single-use, expires after 10 minutes, and wrong guesses lock
+pairing for a few minutes; restart the server to print a new one.
 
 Environment variables the server reads:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RETRO_HUB_TOKEN` | *(unset)* | Bearer token the client must send to download games. **Without it, downloads are disabled** (HTTP 503) and Play will fail. Keep the same value for the client's token setting. |
+| `RETRO_HUB_TOKEN` | *(unset)* | Optional override: use this exact token instead of the generated one. Pairing is then disabled and you paste this token into the client's Settings instead. |
+| `RETRO_HUB_TOKEN_FILE` | `retro-hub-token.txt` | Where the generated token is stored (only used when `RETRO_HUB_TOKEN` is unset). |
 | `RETRO_HUB_LIBRARY_DIR` | `library` | Folder scanned at startup (relative to where you run the exe). |
 | `PORT` | `3000` | Port on `http://127.0.0.1:3000`. |
 | `DATABASE_URL` | `sqlite://retro-hub.db?mode=rwc` | SQLite database file, created on first run next to where you run the exe. Delete it to force a full rescan/hash. |
 
-You should see `retro-hub-server listening on http://127.0.0.1:3000`
-and a `library scan of library: ...` line. Quick check in another
-PowerShell: `Invoke-RestMethod http://127.0.0.1:3000/health`
-should answer `status: ok`.
+You should see a `Pairing code: ...` line, a `library scan of
+library: ...` line, and `retro-hub-server listening on
+http://127.0.0.1:3000`. Quick check in another PowerShell:
+`Invoke-RestMethod http://127.0.0.1:3000/health` should answer
+`status: ok`.
 
 **First-test limit:** the server binds `127.0.0.1` only, so the
 client must run on the same PC. A second PC on the LAN cannot
@@ -91,10 +102,14 @@ are launched from Xenia's own folder, so it finds its
 1. Run the `Retro Hub ...-setup.exe` installer.
 2. Open Retro Hub. In **Settings**:
    - **Server URL:** `http://127.0.0.1:3000` (default).
-   - **Token:** the same value as `RETRO_HUB_TOKEN` above. It is
-     stored plain-text in the client's local config file and only
-     ever sent as an `Authorization: Bearer` header; the app never
-     shows it back (blank field = keep the saved token).
+   - **Pairing code:** the code from the server window (step 1).
+     Type the Server URL + code and press **Pair with server**:
+     the client stores the token for you and never shows it.
+     (Only if you started the server with a `RETRO_HUB_TOKEN`
+     override do you paste that value into **Token** instead;
+     it is then stored plain-text in the client's local config
+     file, sent only as an `Authorization: Bearer` header, and
+     never shown back.)
    - **Xenia executable:** leave blank for the automatic download
      (step 3), or type a full path to override it.
    - **Cache limit (MiB):** default `20480` (~20 GiB); `0` means
@@ -120,7 +135,8 @@ Play downloads it clean.
 |---|---|
 | Client: "Could not load the library" | Server running? `http://127.0.0.1:3000/health` answering? Server URL in Settings exactly `http://127.0.0.1:3000`? Remember: same PC only for now. |
 | Game list empty | Server console's `library scan` line; library layout in step 2; you restarted the server after adding files; `RETRO_HUB_LIBRARY_DIR` points where you think it does. |
-| Play fails right away with an auth/503 error | `RETRO_HUB_TOKEN` was set in the *same* PowerShell that launched the server, and the client's token matches it. Without a server token, downloads return 503 by design. |
+| Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). If the server was started with `RETRO_HUB_TOKEN`, pairing answers 503 by design; paste that token into Settings instead. |
+| Play fails right away with an auth/503 error | Pair again with a fresh code from the server window (see above). A 503 means the server has pairing disabled via `RETRO_HUB_TOKEN`; use that exact value in the client's Token setting. |
 | Download fails or restarts from zero | Same token check; free disk space (games are several GB); if a file changed on the server mid-download the hash check discards it and the next Play re-downloads. |
 | Red box above the game list | The client now names the problem: token not set, server unreachable, 401 (wrong token), 503 (server started without `RETRO_HUB_TOKEN`), or empty library (with the expected folder layout). Follow that text first. |
 | "Xenia download failed" / checksum mismatch | Check internet access (the download is ~5 MB from GitHub). A checksum mismatch means the file changed in transit; nothing was unpacked. Press Play or the Settings button to retry. If you typed a manual Xenia path, check that file exists. |
@@ -141,12 +157,17 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    `retro-hub-server.exe` e confira o `SHA256SUMS.txt`
    (`Get-FileHash <arquivo> -Algorithm SHA256` no PowerShell).
 2. **Servidor:** numa pasta sua (ex.: `C:\retro-hub`), crie
-   `library\xbox360`, defina `$env:RETRO_HUB_TOKEN =
-   "um-token-longo-e-aleatorio"` **na mesma janela** do PowerShell
-   e rode `.\retro-hub-server.exe`. Ele escuta em
+   `library\xbox360` e rode `.\retro-hub-server.exe`. Nenhum token
+   para inventar ou digitar: na primeira execução o servidor gera
+   o token sozinho (guardado em `retro-hub-token.txt`, nunca
+   impresso) e mostra um **código de pareamento** na janela, ex.
+   `Pairing code: 4821-7730`. O código vale uma vez, por 10
+   minutos; reinicie o servidor para gerar outro. (Opcional: com
+   `RETRO_HUB_TOKEN` definida no PowerShell, o pareamento desliga
+   e você cola esse token no cliente.) Ele escuta em
    `http://127.0.0.1:3000` (padrão; `PORT` troca a porta,
    `RETRO_HUB_LIBRARY_DIR` troca a pasta da biblioteca, padrão
-   `library`). Sem `RETRO_HUB_TOKEN`, o download fica desativado.
+   `library`).
 3. **Um jogo Xbox 360**, por exemplo
    `library\xbox360\MeuJogo.iso`, ou pasta com `default.xex`
    dentro, ou pacote GOD com `Data0000`. Reinicie o servidor após
@@ -160,12 +181,14 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    nas configurações sozinho. Um caminho digitado em **Xenia
    executable** continua valendo como manual.
 5. **Cliente:** instale o setup, abra o Retro Hub e em
-   **Settings** coloque a URL `http://127.0.0.1:3000`, o mesmo
-   token do servidor e o limite do cache (padrão ~20 GiB; jogos
-   de Xbox 360 têm vários GB). Salve e clique em **Refresh**. Se
-   algo estiver errado (sem token, servidor desligado, token
-   recusado 401, servidor sem token 503, biblioteca vazia), uma
-   caixa vermelha acima da lista explica o problema.
+   **Settings** coloque a URL `http://127.0.0.1:3000` e o código
+   de pareamento da janela do servidor, e clique em **Pair with
+   server**: o token é salvo sozinho e nunca é mostrado. Ajuste o
+   limite do cache (padrão ~20 GiB; jogos de Xbox 360 têm vários
+   GB). Se algo estiver errado (sem pareamento, servidor
+   desligado, código recusado 401, pareamento bloqueado 429,
+   biblioteca vazia), uma caixa vermelha acima da lista explica o
+   problema.
 6. **Play:** baixa o Xenia se preciso, baixa o jogo para o cache
    com retomada, confere o SHA-256 e só então abre o Xenia.
 

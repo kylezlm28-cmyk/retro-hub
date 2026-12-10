@@ -166,6 +166,24 @@ async fn list_games(
     library::list_games(&cfg, system.as_deref()).await
 }
 
+/// First-run pairing (issue #5 part 3): exchange the one-time code
+/// printed by the server for its token and store that token plus
+/// the server URL. The token itself never leaves this process.
+#[tauri::command]
+async fn pair_server(
+    app: AppHandle,
+    server_url: String,
+    code: String,
+) -> Result<ConfigView, String> {
+    let mut cfg = load_config(&app)?;
+    let url = config::normalize_server_url(&server_url)?;
+    cfg.token = library::pair_with_code(&url, &code).await?;
+    cfg.server_url = url;
+    cfg.save(&config_path(&app)?)?;
+    let root = cache_root(&app, &cfg)?;
+    Ok(view(&cfg, &root))
+}
+
 /// Settings button: fetch Xenia Canary now (the same automatic
 /// install Play performs when no valid Xenia path is set).
 #[tauri::command]
@@ -261,7 +279,8 @@ fn main() {
             save_config,
             list_games,
             play_game,
-            install_xenia
+            install_xenia,
+            pair_server
         ])
         .run(tauri::generate_context!())
         .expect("error while running Retro Hub");

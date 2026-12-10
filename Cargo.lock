@@ -2892,6 +2892,7 @@ name = "retro-hub-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "getrandom 0.3.4",
  "retro-hub-core",
  "serde",
  "serde_json",

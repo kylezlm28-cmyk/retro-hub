@@ -15,6 +15,7 @@ const statusEl = document.getElementById("status");
 const progressEl = document.getElementById("progress");
 const refreshBtn = document.getElementById("refresh");
 const installXeniaBtn = document.getElementById("install-xenia");
+const pairBtn = document.getElementById("pair");
 
 let playing = false;
 let hasToken = false;
@@ -36,10 +37,11 @@ function clearState() {
 }
 
 const TOKEN_MISSING_TEXT =
-  "Token not set. Enter the server token in Settings below " +
-  "(the same value as RETRO_HUB_TOKEN on the server), press " +
-  "Save settings, then Refresh. Without a token, Play and " +
-  "downloads fail with 401/503.";
+  "Token not set. Easiest: look at the server window for its " +
+  "one-time pairing code, type the Server URL and that code in " +
+  "Settings below, and press Pair with server. (Or paste a token " +
+  "there if your server uses RETRO_HUB_TOKEN.) Without a token, " +
+  "Play and downloads fail with 401/503.";
 
 const EMPTY_LIBRARY_TEXT =
   "The library is empty: the server found no games. On the " +
@@ -224,6 +226,28 @@ document.getElementById("settings").addEventListener("submit", async (ev) => {
     setStatus("Settings saved.");
   } catch (e) {
     setStatus("Could not save settings: " + e);
+  }
+});
+
+pairBtn.addEventListener("click", async () => {
+  if (!requireTauri()) return;
+  const serverUrl = document.getElementById("server-url").value;
+  const code = document.getElementById("pair-code").value;
+  pairBtn.disabled = true;
+  setStatus("Pairing with the server...");
+  try {
+    const cfg = await invoke("pair_server", { serverUrl, code });
+    document.getElementById("pair-code").value = "";
+    hasToken = !!cfg.hasToken;
+    document.getElementById("cache-dir").textContent =
+      "Cache folder: " + cfg.cacheDir + (cfg.hasToken ? " (token saved)" : " (no token saved)");
+    clearState();
+    setStatus("Paired: token saved (it is never shown). Loading the library...");
+    await refreshGames();
+  } catch (e) {
+    setStatus("Pairing failed: " + e);
+  } finally {
+    pairBtn.disabled = false;
   }
 });
 

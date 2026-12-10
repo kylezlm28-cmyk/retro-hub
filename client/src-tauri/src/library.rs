@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::Path;
 
 use retro_hub_core::{Game, GameManifest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -116,6 +116,66 @@ pub async fn list_games(cfg: &ClientConfig, system: Option<&str>) -> Result<Vec<
         .json::<Vec<Game>>()
         .await
         .map_err(|e| api_error("bad_response", format!("cannot read game list: {e}")))
+}
+
+/// Pairing code as typed (`4821-7730`) -> bare digits for the wire.
+pub fn normalize_pairing_code(input: &str) -> Result<String, String> {
+    let digits: String = input
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    if digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(digits)
+    } else {
+        Err("pairing code must be 8 digits (like the server printed, e.g. 4821-7730)".to_string())
+    }
+}
+
+pub fn pair_status_message(status: reqwest::StatusCode) -> String {
+    match status {
+        reqwest::StatusCode::UNAUTHORIZED => {
+            "Pairing code rejected (401): wrong, expired, or already used. Restart the server to print a new code, then try again.".to_string()
+        }
+        reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            "Too many wrong pairing codes: the server locked pairing for a few minutes. Wait, then try the code printed by the server.".to_string()
+        }
+        reqwest::StatusCode::SERVICE_UNAVAILABLE => {
+            "Pairing is disabled on this server (503): it was started with a RETRO_HUB_TOKEN. Paste that token into Settings instead of a pairing code.".to_string()
+        }
+        other => describe_status("Pairing failed", other),
+    }
+}
+
+#[derive(Deserialize)]
+struct PairResponse {
+    token: String,
+}
+
+/// Exchange a one-time pairing code for the download token
+/// (`POST /api/pair`, issue #5 part 3). The token is returned to the
+/// caller to store in Settings; it is never logged or shown.
+pub async fn pair_with_code(server_url: &str, code: &str) -> Result<String, String> {
+    let digits = normalize_pairing_code(code)?;
+    let client = client()?;
+    let response = client
+        .post(format!("{server_url}/api/pair"))
+        .json(&serde_json::json!({ "code": digits }))
+        .send()
+        .await
+        .map_err(|_| {
+            format!("Cannot reach the server at {server_url}. Is retro-hub-server running?")
+        })?;
+    if !response.status().is_success() {
+        return Err(pair_status_message(response.status()));
+    }
+    let parsed: PairResponse = response
+        .json()
+        .await
+        .map_err(|e| format!("cannot read pairing response: {e}"))?;
+    if parsed.token.trim().is_empty() {
+        return Err("server answered pairing without a token".to_string());
+    }
+    Ok(parsed.token)
 }
 
 pub async fn fetch_manifest(cfg: &ClientConfig, game_id: i64) -> Result<GameManifest, String> {
@@ -301,6 +361,24 @@ mod tests {
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn pairing_code_and_status_messages() {
+        use reqwest::StatusCode;
+        assert_eq!(
+            normalize_pairing_code("4821-7730").expect("dash"),
+            "48217730"
+        );
+        assert_eq!(
+            normalize_pairing_code(" 48217730 ").expect("spaces"),
+            "48217730"
+        );
+        assert!(normalize_pairing_code("4821").is_err());
+        assert!(normalize_pairing_code("abcd-efgh").is_err());
+        assert!(pair_status_message(StatusCode::UNAUTHORIZED).contains("401"));
+        assert!(pair_status_message(StatusCode::TOO_MANY_REQUESTS).contains("locked"));
+        assert!(pair_status_message(StatusCode::SERVICE_UNAVAILABLE).contains("503"));
+    }
 
     #[test]
     fn status_kinds_and_messages_are_specific() {

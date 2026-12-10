@@ -36,6 +36,16 @@
             <input id="server-url" type="url" placeholder="http://192.168.1.10:3000" required />
           </label>
           <label>
+            Pairing code (printed by the server)
+            <input id="pair-code" type="text" inputmode="numeric" autocomplete="off"
+              placeholder="4821-7730" />
+          </label>
+          <button id="pair" type="button">Pair with server</button>
+          <p class="hint">Easiest first setup: type the server URL and the one-time
+            code from the server window, then Pair. The token is saved for you
+            and never shown. Paste a token below only if your server was started
+            with RETRO_HUB_TOKEN.</p>
+          <label>
             Token
             <input id="token" type="password" autocomplete="off"
               placeholder="Leave blank to keep the saved token" />
