@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Retro Hub",
+  "mainBinaryName": "retro-hub",
+  "version": "0.1.0",
+  "identifier": "dev.retrohub.client",
+  "build": { "frontendDist": "../src" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Retro Hub",
+        "width": 1000,
+        "height": 700
+      }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}

@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["core", "server", "client/src-tauri"]
+# The Tauri client needs the Windows toolchain/WebView2; it is built and
+# tested by the dedicated Windows CI job. Local default builds cover the
+# crates that run anywhere.
+default-members = ["core", "server"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.85"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
