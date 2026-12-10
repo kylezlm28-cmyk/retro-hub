@@ -1,73 +1,89 @@
-/* Console home-screen look (issue #18): deep dark blue near-black
-   hero backdrop tinted by the focused game filling the whole
-   screen, one row of square tiles near the top, a hub area with
-   a big Play pill lower-left, minimal chrome. Flat colors,
-   transform/opacity motion only (~200 ms ease-out), generous
-   TV-readable type. No glow, no logos. */
+/* Console home-screen look (issue #18, PS5-style, original work).
+   Designed on a 1920x1080 canvas: every size is N * --u, where
+   --u is one design pixel, so the layout scales with the window
+   (TV, 1440p, 4K) without media-query jumps.
+   Flat colors only: a deep near-black blue base, tinted by the
+   focused game's color through two crossfading layers. One row
+   of rounded tiles, a hub (title, meta, Play pill) under it.
+   Motion is transform/opacity only and off under
+   prefers-reduced-motion. No glow, no logos, no gradients. */
 
 :root {
+  --u: min(calc(100vw / 1920), calc(100vh / 1080));
+  --base: #060a14;
+  --ink: #f4f6fb;
+  --ink-2: #b4bdd0;
+  --ink-3: #8c97ae;
+  --accent: #9db8ff;
   color-scheme: dark;
   font-family: system-ui, "Segoe UI", sans-serif;
-  background: #05070d;
-  color: #eceef2;
+  background: var(--base);
+  color: var(--ink);
 }
 
+html,
 body {
   margin: 0;
-  background: #05070d;
+  height: 100%;
+  overflow: hidden;
+  background: var(--base);
 }
 
-#bg {
+[hidden] {
+  display: none !important;
+}
+
+/* ---------- Backdrop ---------- */
+
+/* Two color layers swap opacity so a new game color crossfades
+   instead of snapping. The shade is one flat dark veil that keeps
+   the tint deep and the text readable. */
+.bg-layer {
   position: fixed;
   inset: 0;
-  background: #0a1220;
-  transition: background-color 350ms ease-out;
   z-index: 0;
+  background-color: #1b2a4a;
+  opacity: 0;
+  transition: opacity 450ms ease-out;
 }
 
-/* Soft light from the top right over the hero color field. */
-#bg-light {
-  position: fixed;
-  inset: 0;
-  background: radial-gradient(ellipse 70% 55% at 82% 8%, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 62%);
-  z-index: 0;
-}
-
-/* Big faint initials of the focused game, filling the empty
-   lower-right of the hero backdrop (text set from app.js). */
-#bg-watermark {
-  position: fixed;
-  right: -2vw;
-  bottom: 6vh;
-  z-index: 0;
-  font-size: 34vw;
-  line-height: 0.85;
-  font-weight: 800;
-  letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.09);
-  user-select: none;
-  pointer-events: none;
-  transition: opacity 200ms ease-out;
+.bg-layer.on {
+  opacity: 1;
 }
 
 #bg-shade {
   position: fixed;
   inset: 0;
-  background:
-    radial-gradient(ellipse at 50% 42%, rgba(5, 7, 13, 0.18) 0%, rgba(5, 7, 13, 0.55) 82%),
-    rgba(4, 6, 11, 0.25);
   z-index: 0;
+  background: rgba(5, 8, 16, 0.12);
 }
+
+/* Initials of the focused game, large, as the placeholder for
+   key art (real art arrives with metadata, issue #6). */
+#bg-watermark {
+  position: fixed;
+  right: calc(var(--u) * 80);
+  bottom: calc(var(--u) * 120);
+  z-index: 0;
+  font-size: calc(var(--u) * 480);
+  line-height: 0.8;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.07);
+  user-select: none;
+  pointer-events: none;
+  transition: opacity 250ms ease-out;
+}
+
+/* ---------- Frame ---------- */
 
 #app {
   position: relative;
   z-index: 1;
-  min-height: 100vh;
+  height: 100vh;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  padding: 20px 48px 16px;
-  gap: 14px;
+  padding: calc(var(--u) * 40) calc(var(--u) * 96) calc(var(--u) * 36);
 }
 
 .screen {
@@ -77,236 +93,323 @@ body {
   min-height: 0;
 }
 
-[hidden] {
-  display: none !important;
-}
-
-/* Minimal top bar: preview badge (left, preview only) and a small
-   right-aligned clock + settings icon. No brand header. */
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 34px;
+  height: calc(var(--u) * 64);
 }
 
 .top-right {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 18px;
-  font-size: 19px;
-  color: #c9ced8;
+  gap: calc(var(--u) * 28);
+  font-size: calc(var(--u) * 30);
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 
 .icon-btn {
-  background: none;
-  border: none;
-  color: #c9ced8;
-  padding: 4px;
-  cursor: pointer;
+  width: calc(var(--u) * 60);
+  height: calc(var(--u) * 60);
+  padding: 0;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.icon-btn svg {
+  width: calc(var(--u) * 34);
+  height: calc(var(--u) * 34);
 }
 
 #preview-badge {
-  font-size: 14px;
+  font-size: calc(var(--u) * 18);
   letter-spacing: 0.08em;
   border: 1px solid #d8b13c;
   color: #f0d48a;
   border-radius: 999px;
-  padding: 4px 12px;
+  padding: calc(var(--u) * 6) calc(var(--u) * 16);
 }
 
-/* Tile row: square-ish PS5 tiles (~220 px, focused ~260 px),
-   horizontally scrolling from the left margin. The generous
-   top/bottom padding keeps the scaled-up focused tile from
-   being clipped by the scroll container's padding box
-   (overflow-x: auto makes overflow-y compute to auto). */
+/* ---------- Tile rail ---------- */
+
+/* The rail clips; the track inside moves with translateX (set
+   from app.js) so the focused tile rests at the left third. The
+   vertical padding leaves room for the lifted, scaled tile. */
+#rail {
+  margin: calc(var(--u) * 84) calc(var(--u) * -96) 0;
+  padding: calc(var(--u) * 44) 0;
+  overflow: hidden;
+}
+
 .tiles {
   list-style: none;
-  /* Negative left margin cancels the extra left padding, so the
-     first tile still starts at the screen margin while its
-     scaled-up focused state is not clipped on the left. */
-  margin: 3vh 0 0 -26px;
-  padding: 48px 48px 48px 32px;
+  margin: 0;
+  padding: 0 calc(var(--u) * 96);
   display: flex;
   flex-direction: row;
-  gap: 28px;
-  overflow-x: auto;
-  overflow-y: visible;
-  scrollbar-width: none;
-}
-
-.tiles::-webkit-scrollbar {
-  display: none;
+  gap: calc(var(--u) * 32);
+  width: max-content;
+  transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
 .tile {
   flex: 0 0 auto;
-  width: 220px;
-  aspect-ratio: 1 / 1;
-  border: 3px solid transparent;
-  border-radius: 12px;
-  background: #23262c;
-  color: #eceef2;
-  padding: 20px 18px;
+  position: relative;
+  width: calc(var(--u) * 220);
+  height: calc(var(--u) * 220);
+  box-sizing: border-box;
+  border: calc(var(--u) * 4) solid transparent;
+  border-radius: calc(var(--u) * 22);
+  padding: calc(var(--u) * 20) calc(var(--u) * 22);
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: flex-start;
+  overflow: hidden;
+  color: var(--ink);
   cursor: pointer;
-  box-sizing: border-box;
-  opacity: 0.55;
+  opacity: 0.72;
   transform: scale(1);
-  transition: transform 200ms ease-out, opacity 200ms ease-out, border-color 200ms ease-out;
+  transition: transform 220ms ease-out, opacity 220ms ease-out;
 }
 
 .tile.focused {
   opacity: 1;
-  transform: scale(1.18) translateY(-6px);
-  border: 4px solid #ffffff;
+  border-color: #ffffff;
+  transform: translateY(calc(var(--u) * -8)) scale(1.18);
+}
+
+.tile-mark {
+  font-size: calc(var(--u) * 84);
+  font-weight: 800;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.28);
 }
 
 .tile-title {
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-size: calc(var(--u) * 26);
+  font-weight: 650;
+  line-height: 1.18;
+  max-height: calc(var(--u) * 62);
+  overflow: hidden;
 }
 
-/* Hub area: pushed to the lower-left by margin-top auto so the
-   title and Play pill sit in the lower half like a PS5 game hub,
-   over the hero backdrop instead of leaving it empty. */
+/* ---------- Hub ---------- */
+
 #hub {
-  margin-top: auto;
-  padding-top: 4vh;
-  max-width: 900px;
+  margin-top: calc(var(--u) * 72);
+  max-width: calc(var(--u) * 1400);
 }
 
 #detail-title {
-  font-size: clamp(36px, 5vw, 68px);
-  line-height: 1.05;
-  margin: 0 0 8px;
-  font-weight: 700;
+  font-size: calc(var(--u) * 92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.04;
+  font-weight: 750;
+  margin: 0 0 calc(var(--u) * 14);
+  letter-spacing: -0.01em;
 }
 
 #detail-meta {
-  font-size: 21px;
-  color: #aab1bf;
-  margin: 0 0 22px;
+  font-size: calc(var(--u) * 34);
+  color: var(--ink-2);
+  margin: 0 0 calc(var(--u) * 44);
+  min-height: calc(var(--u) * 40);
 }
 
 .hub-actions {
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: calc(var(--u) * 32);
 }
 
+/* The Play pill is the default focus of the library, so it is
+   always drawn white. While preparing/downloading, #pill-fill
+   grows inside it (scaleX) and its label shows the percent. */
 .pill {
-  background: #f2f4f8;
-  color: #0b0e14;
+  position: relative;
+  overflow: hidden;
+  min-width: calc(var(--u) * 300);
+  height: calc(var(--u) * 92);
+  padding: 0 calc(var(--u) * 64);
   border: none;
   border-radius: 999px;
-  padding: 14px 44px;
-  font-size: 24px;
-  font-weight: 700;
+  background: var(--ink);
+  color: #0a0f1c;
+  font-size: calc(var(--u) * 38);
+  font-weight: 750;
   cursor: pointer;
-  min-width: 190px;
-  transition: transform 200ms ease-out, opacity 200ms ease-out;
 }
 
 .pill:disabled {
-  opacity: 0.75;
+  cursor: default;
 }
 
-#progress-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 19px;
-  color: #c9ced8;
+#pill-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 160ms linear;
 }
 
-#progress {
-  width: 260px;
-  height: 18px;
+#pill-label {
+  position: relative;
+}
+
+#progress-label {
+  margin: 0;
+  font-size: calc(var(--u) * 26);
+  color: var(--ink-2);
 }
 
 #games-empty {
-  font-size: 22px;
-  color: #aab1bf;
-  margin: 18px 0 0;
+  font-size: calc(var(--u) * 30);
+  color: var(--ink-2);
+  margin: calc(var(--u) * 24) 0 0;
 }
 
 #state-message {
-  border: 2px solid #a33;
-  background: rgba(42, 20, 20, 0.92);
-  border-radius: 10px;
-  padding: 14px 18px;
-  font-size: 20px;
+  max-width: calc(var(--u) * 1280);
+  box-sizing: border-box;
+  margin: calc(var(--u) * 24) 0 0;
+  padding: calc(var(--u) * 24) calc(var(--u) * 32);
+  border: 2px solid #c46a6a;
+  border-radius: calc(var(--u) * 22);
+  background: rgba(44, 18, 22, 0.9);
+  font-size: calc(var(--u) * 28);
+  line-height: 1.35;
   white-space: pre-line;
-  margin: 0;
 }
 
+/* ---------- Settings ---------- */
+
 .screen-title {
-  font-size: clamp(30px, 4vw, 48px);
-  margin: 8px 0 18px;
+  font-size: calc(var(--u) * 84);
+  line-height: 1;
+  font-weight: 750;
+  margin: calc(var(--u) * 20) 0 calc(var(--u) * 36);
+}
+
+#settings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(var(--u) * 32);
+  align-items: stretch;
+}
+
+.card {
+  box-sizing: border-box;
+  padding: calc(var(--u) * 32) calc(var(--u) * 40) calc(var(--u) * 36);
+  border-radius: calc(var(--u) * 28);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.card h3 {
+  margin: 0 0 calc(var(--u) * 12);
+  font-size: calc(var(--u) * 34);
+  font-weight: 700;
 }
 
 #settings label {
   display: block;
-  margin: 16px 0;
-  font-size: 20px;
+  margin: calc(var(--u) * 24) 0 0;
+  font-size: calc(var(--u) * 24);
+  color: var(--ink-2);
 }
 
 #settings input {
   display: block;
-  margin-top: 8px;
-  width: min(560px, 92vw);
+  width: 100%;
   box-sizing: border-box;
-  padding: 12px 14px;
-  font-size: 20px;
-  background: rgba(10, 13, 20, 0.85);
-  color: #eceef2;
-  border: 2px solid #4a4f58;
-  border-radius: 8px;
+  height: calc(var(--u) * 76);
+  margin-top: calc(var(--u) * 10);
+  padding: 0 calc(var(--u) * 24);
+  font-size: calc(var(--u) * 30);
+  font-family: inherit;
+  color: var(--ink);
+  background: rgba(5, 8, 16, 0.7);
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-radius: calc(var(--u) * 16);
 }
 
-button {
+#settings input::placeholder {
+  color: var(--ink-3);
+}
+
+.btn {
+  display: block;
+  margin-top: calc(var(--u) * 24);
+  height: calc(var(--u) * 68);
+  padding: 0 calc(var(--u) * 40);
+  font-size: calc(var(--u) * 28);
+  font-weight: 650;
+  font-family: inherit;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.12);
+  border: none;
+  border-radius: 999px;
   cursor: pointer;
-  background: rgba(20, 24, 33, 0.9);
-  color: #eceef2;
-  border: 2px solid #4a4f58;
-  border-radius: 8px;
-  padding: 12px 20px;
-  font-size: 19px;
 }
 
-.pill:focus-visible,
-button:focus-visible,
-input:focus-visible {
-  outline: 3px solid #ffffff;
-  outline-offset: 3px;
+.btn-primary {
+  background: var(--ink);
+  color: #0a0f1c;
+}
+
+.btn:disabled {
+  opacity: 0.6;
 }
 
 .hint {
-  color: #8f97a6;
-  font-size: 17px;
+  margin: calc(var(--u) * 14) 0 0;
+  font-size: calc(var(--u) * 22);
+  line-height: 1.35;
+  color: var(--ink-3);
 }
 
-/* Bottom bar: status left, small button prompts bottom-right. */
+/* Focus: one clean white outline, same on every control. */
+.pill:focus-visible,
+.icon-btn:focus-visible,
+.btn:focus-visible,
+#settings input:focus-visible {
+  outline: calc(var(--u) * 4) solid #ffffff;
+  outline-offset: calc(var(--u) * 4);
+}
+
+.btn-primary:focus-visible {
+  outline-color: var(--accent);
+}
+
+/* ---------- Bottom bar ---------- */
+
 .statusbar {
+  margin-top: auto;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 24px;
-  padding-top: 10px;
+  gap: calc(var(--u) * 32);
 }
 
 #status {
-  font-size: 19px;
   margin: 0;
-  color: #c9ced8;
+  font-size: calc(var(--u) * 22);
+  color: var(--ink-3);
+  max-width: calc(var(--u) * 1100);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hints {
@@ -315,43 +418,45 @@ input:focus-visible {
 
 .promptline {
   display: inline-flex;
-  gap: 20px;
-  font-size: 16px;
-  color: #aab1bf;
+  gap: calc(var(--u) * 32);
+  font-size: calc(var(--u) * 22);
+  color: var(--ink-2);
 }
 
 .prompt {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: calc(var(--u) * 10);
 }
 
 .key {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 27px;
-  height: 27px;
-  border: 2px solid #aab1bf;
+  width: calc(var(--u) * 36);
+  height: calc(var(--u) * 36);
+  box-sizing: border-box;
+  border: 2px solid var(--ink-2);
   border-radius: 50%;
-  font-size: 14px;
+  font-size: calc(var(--u) * 19);
   font-weight: 700;
-  color: #eceef2;
+  color: var(--ink);
 }
 
 .key-wide {
   width: auto;
-  padding: 0 9px;
+  padding: 0 calc(var(--u) * 14);
   border-radius: 999px;
-  font-size: 12px;
+  font-size: calc(var(--u) * 16);
   letter-spacing: 0.06em;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tiles,
   .tile,
-  .pill,
-  #bg,
-  #bg-watermark {
+  .bg-layer,
+  #bg-watermark,
+  #pill-fill {
     transition: none;
   }
 }

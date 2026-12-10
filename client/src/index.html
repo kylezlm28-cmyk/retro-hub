@@ -8,25 +8,26 @@
   </head>
   <body>
     <!-- Console-style shell (issue #18, PS5-like home screen):
-         full-screen backdrop tinted by the focused game, one row
-         of box-art tiles, a hub area with a big Play pill, and a
-         minimal top-right clock/settings cluster. No web chrome.
-         Settings is a secondary full screen in the same language.
-         All logic lives in the Rust commands (plus the mock
-         preview layer in app.js); dynamic text is textContent. -->
-    <div id="bg" aria-hidden="true"></div>
+         full-screen backdrop tinted by the focused game (two
+         layers crossfade), one row of tiles, a hub area with a
+         big Play pill, and a minimal top-right clock/settings
+         cluster. No web chrome. Settings is a secondary full
+         screen in the same language. All logic lives in the Rust
+         commands (plus the mock preview layer in app.js);
+         dynamic text is textContent. No inline styles (CSP). -->
+    <div id="bg-a" class="bg-layer on" aria-hidden="true"></div>
+    <div id="bg-b" class="bg-layer" aria-hidden="true"></div>
     <div id="bg-shade" aria-hidden="true"></div>
-    <div id="bg-light" aria-hidden="true"></div>
     <div id="bg-watermark" aria-hidden="true"></div>
 
     <div id="app">
       <section id="screen-library" class="screen" aria-label="Library">
         <header class="topbar">
-          <span id="preview-badge" hidden>PREVIEW · mock data — no server</span>
+          <span id="preview-badge" hidden>PREVIEW · mock data, no server</span>
           <span class="top-right">
             <span id="clock" aria-hidden="true">--:--</span>
             <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3.2" />
                 <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1" />
               </svg>
@@ -36,17 +37,19 @@
 
         <p id="state-message" role="alert" hidden></p>
 
-        <ul id="games" class="tiles"></ul>
+        <div id="rail">
+          <ul id="games" class="tiles"></ul>
+        </div>
 
         <div id="hub">
           <h2 id="detail-title">No game selected</h2>
           <p id="detail-meta"></p>
           <div class="hub-actions">
-            <button id="play-btn" class="pill" type="button">Play</button>
-            <span id="progress-wrap" hidden>
-              <progress id="progress" max="100" value="0"></progress>
-              <span id="progress-label"></span>
-            </span>
+            <button id="play-btn" class="pill" type="button">
+              <span id="pill-fill" aria-hidden="true"></span>
+              <span id="pill-label">Play</span>
+            </button>
+            <p id="progress-label" hidden></p>
           </div>
           <p id="games-empty">Press Y or R to load the library from the server.</p>
         </div>
@@ -55,38 +58,42 @@
       <section id="screen-settings" class="screen" aria-label="Settings" hidden>
         <h2 class="screen-title">Settings</h2>
         <form id="settings">
-          <label>
-            Server URL
-            <input id="server-url" type="url" placeholder="http://127.0.0.1:3000" required />
-          </label>
-          <label>
-            Pairing code (printed by the server)
-            <input id="pair-code" type="text" inputmode="numeric" autocomplete="off"
-              placeholder="4821-7730" />
-          </label>
-          <button id="pair" type="button">Pair with server</button>
-          <p class="hint">Easiest first setup: type the server URL and the one-time
-            code from the server window, then Pair. The token is saved for you
-            and never shown. Paste a token below only if your server was started
-            with RETRO_HUB_TOKEN.</p>
-          <label>
-            Token
-            <input id="token" type="password" autocomplete="off"
-              placeholder="Leave blank to keep the saved token" />
-          </label>
-          <label>
-            Xenia Canary executable
-            <input id="xenia-path" type="text" placeholder="Leave blank: downloaded automatically on first Play" />
-          </label>
-          <button id="install-xenia" type="button">Download Xenia Canary now</button>
-          <p class="hint">Xenia is fetched automatically the first time you press
-            Play (pinned version, checksum-verified). A path typed here overrides it.</p>
-          <label>
-            Cache limit (MB, 0 = unlimited)
-            <input id="cache-limit" type="number" min="0" step="1" />
-          </label>
-          <p id="cache-dir" class="hint"></p>
-          <button type="submit">Save settings</button>
+          <div class="card">
+            <h3>Server</h3>
+            <label>
+              Server URL
+              <input id="server-url" type="url" placeholder="http://127.0.0.1:3000" required />
+            </label>
+            <label>
+              Pairing code (shown in the server window)
+              <input id="pair-code" type="text" inputmode="numeric" autocomplete="off"
+                placeholder="4821-7730" />
+            </label>
+            <button id="pair" type="button" class="btn">Pair with server</button>
+            <p class="hint">Type the server URL and the one-time code, then Pair.
+              The token is saved for you and never shown.</p>
+            <label>
+              Token (only if the server uses RETRO_HUB_TOKEN)
+              <input id="token" type="password" autocomplete="off"
+                placeholder="Leave blank to keep the saved token" />
+            </label>
+          </div>
+          <div class="card">
+            <h3>Emulator and storage</h3>
+            <label>
+              Xenia Canary executable
+              <input id="xenia-path" type="text" placeholder="Leave blank: downloaded on first Play" />
+            </label>
+            <button id="install-xenia" type="button" class="btn">Download Xenia Canary now</button>
+            <p class="hint">Xenia downloads by itself the first time you press Play
+              (pinned version, checksum-verified). A path typed here overrides it.</p>
+            <label>
+              Cache limit (MB, 0 = unlimited)
+              <input id="cache-limit" type="number" min="0" step="1" />
+            </label>
+            <p id="cache-dir" class="hint"></p>
+            <button type="submit" class="btn btn-primary">Save settings</button>
+          </div>
         </form>
       </section>
 

@@ -21,6 +21,9 @@ const MOCK_GAMES = [
   { id: 4, title: "Fable II", system_id: "xbox360", size_bytes: 5800000000, hash_state: "done" },
   { id: 5, title: "Ninja Gaiden II", system_id: "xbox360", size_bytes: 6200000000, hash_state: "deferred" },
   { id: 6, title: "Lost Odyssey", system_id: "xbox360", size_bytes: 11000000000, hash_state: "done" },
+  { id: 7, title: "Mass Effect 2", system_id: "xbox360", size_bytes: 6800000000, hash_state: "done" },
+  { id: 8, title: "Blue Dragon", system_id: "xbox360", size_bytes: 9100000000, hash_state: "deferred" },
+  { id: 9, title: "Alan Wake", system_id: "xbox360", size_bytes: 7000000000, hash_state: "done" },
 ];
 const mockConfig = {
   serverUrl: "http://127.0.0.1:3000",
@@ -95,8 +98,10 @@ const gamesList = document.getElementById("games");
 const gamesEmpty = document.getElementById("games-empty");
 const stateEl = document.getElementById("state-message");
 const statusEl = document.getElementById("status");
-const progressEl = document.getElementById("progress");
-const bgEl = document.getElementById("bg");
+const bgLayers = [document.getElementById("bg-a"), document.getElementById("bg-b")];
+const railEl = document.getElementById("rail");
+const pillFill = document.getElementById("pill-fill");
+const pillLabel = document.getElementById("pill-label");
 const bgWatermarkEl = document.getElementById("bg-watermark");
 const previewBadge = document.getElementById("preview-badge");
 const clockEl = document.getElementById("clock");
@@ -104,10 +109,8 @@ const settingsBtn = document.getElementById("settings-btn");
 const playPill = document.getElementById("play-btn");
 const hintsLibrary = document.getElementById("hints-library");
 const hintsSettings = document.getElementById("hints-settings");
-const REDUCED_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const detailTitle = document.getElementById("detail-title");
 const detailMeta = document.getElementById("detail-meta");
-const progressWrap = document.getElementById("progress-wrap");
 const progressLabel = document.getElementById("progress-label");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
@@ -122,7 +125,33 @@ let currentScreen = "library";
 
 // Flat, sober tile colors (no gradients/glow). The slot is picked
 // deterministically from the title by RetroNav.tileColorIndex.
-const TILE_COLORS = ["#3d4756", "#4a3f3a", "#39493f", "#453a52", "#54452c", "#2f4a4e"];
+const TILE_COLORS = ["#3b5fa8", "#7b4a9e", "#1f7a6c", "#a85d34", "#4b7a38", "#9c3a58"];
+const SETTINGS_COLOR = "#1b2a4a";
+
+// Crossfade the full-screen backdrop to a new tint: the hidden
+// layer takes the color, then the layers swap opacity.
+let bgFront = 0;
+let bgColor = "";
+// The tile color is blended into the near-black base (about a
+// quarter strength) so the backdrop stays deep and dark, only
+// tinted by the focused game.
+const BASE_RGB = [8, 14, 30];
+function tint(hex, amount) {
+  const out = [1, 3, 5].map((i, k) =>
+    Math.round(BASE_RGB[k] + (parseInt(hex.slice(i, i + 2), 16) - BASE_RGB[k]) * amount)
+  );
+  return "rgb(" + out.join(",") + ")";
+}
+function setBackdrop(color) {
+  color = tint(color, 0.2);
+  if (color === bgColor) return;
+  bgColor = color;
+  const next = 1 - bgFront;
+  bgLayers[next].style.backgroundColor = color;
+  bgLayers[next].classList.add("on");
+  bgLayers[bgFront].classList.remove("on");
+  bgFront = next;
+}
 
 function setStatus(text) {
   statusEl.textContent = text;
@@ -215,6 +244,11 @@ function renderGames(games) {
     tile.style.backgroundColor =
       TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
 
+    const mark = document.createElement("span");
+    mark.className = "tile-mark";
+    mark.textContent = RetroNav.initials(game.title);
+    tile.appendChild(mark);
+
     const title = document.createElement("span");
     title.className = "tile-title";
     title.textContent = game.title;
@@ -240,29 +274,30 @@ function selectGame(index) {
     detailTitle.textContent = game.title;
     // retro-hub-core serializes Game with snake_case field names.
     detailMeta.textContent = game.system_id + " · " + formatSize(game.size_bytes);
-    if (focusedIndex >= 0) {
-      bgEl.style.backgroundColor =
-        TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
-      bgWatermarkEl.textContent = RetroNav.initials(game.title);
-    }
-    const focusedTile = tiles[focusedIndex];
-    if (focusedTile) {
-      // Keep the focused tile near the left third (PS5-style):
-      // the row starts at the left margin and later tiles scroll
-      // in from the right instead of centering the focus.
-      const listRect = gamesList.getBoundingClientRect();
-      const tileRect = focusedTile.getBoundingClientRect();
-      const contentLeft = gamesList.scrollLeft + (tileRect.left - listRect.left);
-      const desiredLeft = Math.max(0, (listRect.width - tileRect.width) / 3);
-      const target = contentLeft - desiredLeft;
-      gamesList.scrollTo({ left: Math.max(0, target), behavior: REDUCED_MOTION ? "auto" : "smooth" });
-    }
+    setBackdrop(TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)]);
+    bgWatermarkEl.textContent = RetroNav.initials(game.title);
+    positionRail(tiles[focusedIndex]);
   } else {
     detailTitle.textContent = "No game selected";
     detailMeta.textContent = "";
     bgWatermarkEl.textContent = "";
+    setBackdrop(SETTINGS_COLOR);
+    gamesList.style.transform = "translateX(0)";
   }
 }
+
+// Keep the focused tile resting at the left third of the screen
+// (PS5-style): the track slides under it, never past either end,
+// so no dead space opens on the right. Transform only.
+function positionRail(focusedTile) {
+  if (!focusedTile) return;
+  const anchor = Math.min(railEl.clientWidth / 3, 640 * (railEl.clientWidth / 1920));
+  const natural = focusedTile.offsetLeft;
+  const maxShift = Math.max(0, gamesList.scrollWidth - railEl.clientWidth);
+  const shift = Math.max(0, Math.min(maxShift, natural - anchor));
+  gamesList.style.transform = "translateX(" + -shift + "px)";
+}
+window.addEventListener("resize", () => selectGame(focusedIndex));
 
 async function refreshGames() {
   if (!requireTauri()) return;
@@ -308,7 +343,7 @@ function showScreen(name) {
   hintsLibrary.hidden = name !== "library";
   hintsSettings.hidden = name !== "settings";
   if (name === "settings") {
-    bgEl.style.backgroundColor = "#0a1220";
+    setBackdrop(SETTINGS_COLOR);
     bgWatermarkEl.textContent = "";
   }
   if (name === "settings") {
@@ -442,15 +477,21 @@ function pollGamepad() {
   }
 }
 
+// Progress lives inside the Play pill: a fill grows left to right.
+function setPillProgress(pct) {
+  pillFill.style.transform = "scaleX(" + Math.max(0, Math.min(100, pct)) / 100 + ")";
+  playPill.setAttribute("aria-busy", pct > 0 ? "true" : "false");
+}
+
 async function play(gameId, title, playBtn) {
   if (playing) return;
   playing = true;
   if (playBtn) playBtn.disabled = true;
   playPill.disabled = true;
-  playPill.textContent = "Preparing…";
-  progressWrap.hidden = false;
-  progressLabel.textContent = "Preparing " + title + " (downloading Xenia Canary first if needed)…";
-  progressEl.value = 0;
+  pillLabel.textContent = "Preparing…";
+  setPillProgress(0);
+  progressLabel.hidden = false;
+  progressLabel.textContent = "Getting " + title + " ready (Xenia Canary downloads first if needed)";
   setStatus("Preparing " + title + " (downloading Xenia Canary first if needed)...");
   try {
     const result = await invoke("play_game", { gameId });
@@ -463,26 +504,27 @@ async function play(gameId, title, playBtn) {
     playing = false;
     if (playBtn) playBtn.disabled = false;
     playPill.disabled = false;
-    playPill.textContent = "Play";
-    progressWrap.hidden = true;
+    pillLabel.textContent = "Play";
+    setPillProgress(0);
+    progressLabel.hidden = true;
   }
 }
 
 if (listen) {
   listen("xenia-progress", (event) => {
     const p = event.payload;
-    progressWrap.hidden = false;
+    progressLabel.hidden = false;
     if (p.totalBytes > 0) {
       const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
-      progressEl.value = pct;
-      playPill.textContent = pct + "%";
-      progressLabel.textContent = "Downloading Xenia Canary… " + pct + "%";
+      setPillProgress(pct);
+      pillLabel.textContent = pct + "%";
+      progressLabel.textContent = "Downloading Xenia Canary";
       setStatus(
         "Downloading Xenia Canary (automatic, checksum-verified) - " +
         pct + "% (" + formatSize(p.downloadedBytes) + " / " + formatSize(p.totalBytes) + ")"
       );
     } else {
-      progressLabel.textContent = "Downloading Xenia Canary…";
+      progressLabel.textContent = "Downloading Xenia Canary";
       setStatus("Downloading Xenia Canary (" + formatSize(p.downloadedBytes) + ")...");
     }
   }).catch(() => {});
@@ -491,11 +533,11 @@ if (listen) {
     const p = event.payload;
     if (p.totalBytes > 0) {
       const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
-      progressEl.value = pct;
-      progressWrap.hidden = false;
-      playPill.textContent = pct + "%";
+      setPillProgress(pct);
+      progressLabel.hidden = false;
+      pillLabel.textContent = pct + "%";
       progressLabel.textContent =
-        "Downloading " + p.fileName + " (file " + (p.fileIndex + 1) + "/" + p.fileCount + ")… " + pct + "%";
+        "Downloading " + p.fileName + " (file " + (p.fileIndex + 1) + "/" + p.fileCount + ")";
       setStatus(
         "Downloading " + p.fileName + " (file " + (p.fileIndex + 1) + "/" + p.fileCount +
         ") - " + pct + "% (" + formatSize(p.downloadedBytes) + " / " + formatSize(p.totalBytes) + ")"
