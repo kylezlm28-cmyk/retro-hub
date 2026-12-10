@@ -56,18 +56,26 @@ pub fn system_for_folder<'a>(
     systems: &'a [SystemDef],
     file_names: &[String],
 ) -> Option<&'a SystemDef> {
-    systems.iter().find(|s| {
-        s.folder_files
-            .iter()
-            .any(|f| file_names.iter().any(|n| n == f))
-            || s.folder_file_prefixes.iter().any(|p| {
-                file_names.iter().any(|n| {
-                    n.strip_prefix(p).is_some_and(|rest| {
-                        rest.len() == 4 && rest.bytes().all(|b| b.is_ascii_digit())
-                    })
-                })
+    systems
+        .iter()
+        .find(|s| folder_marker_matches(s, file_names))
+}
+
+/// Whether any of `file_names` (direct children of one directory)
+/// marks that directory as a game folder for `system`. Matching is
+/// case-insensitive: real GOD packages ship `Data0000`, not `data0000`.
+pub fn folder_marker_matches(system: &SystemDef, file_names: &[String]) -> bool {
+    system
+        .folder_files
+        .iter()
+        .any(|f| file_names.iter().any(|n| n.eq_ignore_ascii_case(f)))
+        || system.folder_file_prefixes.iter().any(|p| {
+            file_names.iter().any(|n| {
+                n.len() == p.len() + 4
+                    && n[..p.len()].eq_ignore_ascii_case(p)
+                    && n[p.len()..].bytes().all(|b| b.is_ascii_digit())
             })
-    })
+        })
 }
 
 #[cfg(test)]
@@ -96,6 +104,10 @@ mod tests {
 
         let not_god = vec!["datafile.txt".to_string(), "database".to_string()];
         assert!(system_for_folder(SYSTEMS, &not_god).is_none());
+
+        // Real GOD packages use Data0000 capitalization.
+        let upper = vec!["Data0000".to_string()];
+        assert_eq!(system_for_folder(SYSTEMS, &upper).unwrap().id, "xbox360");
     }
 
     #[test]

@@ -4,6 +4,11 @@
 //! the storage step (`db::apply_scan`) so an unchanged file on a rescan
 //! is never re-read. Games are several GB on Xbox 360, so hashing is
 //! streamed and skipped above `HASH_LIMIT_BYTES` (see `HashState`).
+//!
+//! Robustness: one unreadable entry (broken symlink, vanished file,
+//! permission denied) never fails the whole scan — it is logged and
+//! skipped. Symlinks are skipped entirely: the library is a local
+//! folder tree, and following links could pull in files outside it.
 
 use std::fs;
 use std::io::{self, Read};
@@ -13,7 +18,9 @@ use std::time::UNIX_EPOCH;
 use retro_hub_core::GameKind;
 use sha2::{Digest, Sha256};
 
-use crate::systems::{system_for_extension, system_for_folder, SystemDef, SYSTEMS};
+use crate::systems::{
+    folder_marker_matches, system_for_extension, system_for_folder, SystemDef, SYSTEMS,
+};
 
 /// Games larger than this are not hashed during a scan; their hash is
 /// computed on first download (issue #3's manifest), not by reading
@@ -41,30 +48,60 @@ pub fn discover(root: &Path) -> io::Result<Vec<DiscoveredRom>> {
 
 pub fn discover_with_systems(root: &Path, systems: &[SystemDef]) -> io::Result<Vec<DiscoveredRom>> {
     let mut out = Vec::new();
-    walk(root, root, systems, &mut out)?;
+    // Only failure to read the root itself propagates; every entry
+    // below it is handled per-entry inside walk.
+    let entries = read_entries(root)?;
+    walk_entries(root, entries, systems, &mut out);
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(out)
 }
 
-fn walk(
+fn read_entries(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        match entry {
+            Ok(e) => entries.push(e.path()),
+            Err(e) => eprintln!("scan: skipping unreadable entry in {}: {e}", dir.display()),
+        }
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+fn walk_entries(
     root: &Path,
-    dir: &Path,
+    entries: Vec<PathBuf>,
     systems: &[SystemDef],
     out: &mut Vec<DiscoveredRom>,
-) -> io::Result<()> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
-        .map(|e| e.map(|e| e.path()))
-        .collect::<io::Result<Vec<_>>>()?;
-    entries.sort();
-
+) {
     for path in entries {
-        let metadata = fs::metadata(&path)?;
-        if metadata.is_dir() {
-            if let Some(rom) = folder_rom(root, &path, systems)? {
-                out.push(rom);
-                continue; // A game folder is one rom; do not descend.
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("scan: skipping {}: {e}", path.display());
+                continue;
             }
-            walk(root, &path, systems, out)?;
+        };
+        if metadata.file_type().is_symlink() {
+            eprintln!("scan: skipping symlink {}", path.display());
+            continue;
+        }
+        if metadata.is_dir() {
+            match folder_rom(root, &path, systems) {
+                Ok(Some(rom)) => {
+                    out.push(rom);
+                    continue; // A game folder is one rom; do not descend.
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    eprintln!("scan: skipping folder {}: {e}", path.display());
+                    continue;
+                }
+            }
+            match read_entries(&path) {
+                Ok(children) => walk_entries(root, children, systems, out),
+                Err(e) => eprintln!("scan: skipping unreadable folder {}: {e}", path.display()),
+            }
         } else if metadata.is_file() {
             let ext = path
                 .extension()
@@ -84,28 +121,78 @@ fn walk(
             });
         }
     }
-    Ok(())
 }
 
-/// If `dir` directly contains files that mark it as a game folder for
-/// some system, return it as one folder rom.
+/// If `dir` is a game folder, return it as one folder rom.
+///
+/// Markers are decided from DIRECT children only — a file marker or a
+/// `dataNNNN` file directly inside `dir`, or a direct `*.data`
+/// subfolder (the GOD package layout `<game>.data/Data0000`) whose
+/// direct files match. Deciding from descendants would misclassify
+/// any ancestor of a game folder (e.g. a per-system folder holding
+/// several games) as one giant game. The recursive walk that sums
+/// sizes and collects sources runs only after a match.
 fn folder_rom(root: &Path, dir: &Path, systems: &[SystemDef]) -> io::Result<Option<DiscoveredRom>> {
-    let mut names = Vec::new();
-    let mut sources = Vec::new();
+    let entries = read_entries(dir)?;
+    let mut direct_files: Vec<String> = Vec::new();
+    let mut data_subdirs: Vec<PathBuf> = Vec::new();
+    for path in &entries {
+        let Ok(metadata) = fs::symlink_metadata(path) else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if metadata.is_dir() {
+            if name.to_lowercase().ends_with(".data") {
+                data_subdirs.push(path.clone());
+            }
+        } else if metadata.is_file() {
+            direct_files.push(name);
+        }
+    }
+
+    let mut matched: Option<&SystemDef> = system_for_folder(systems, &direct_files);
+    if matched.is_none() {
+        for subdir in &data_subdirs {
+            let names: Vec<String> = match read_entries(subdir) {
+                Ok(children) => children
+                    .iter()
+                    .filter(|p| {
+                        fs::symlink_metadata(p)
+                            .map(|m| m.is_file() && !m.file_type().is_symlink())
+                            .unwrap_or(false)
+                    })
+                    .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .collect(),
+                Err(e) => {
+                    eprintln!("scan: skipping unreadable folder {}: {e}", subdir.display());
+                    continue;
+                }
+            };
+            matched = systems.iter().find(|s| folder_marker_matches(s, &names));
+            if matched.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(system) = matched else {
+        return Ok(None);
+    };
+
+    let mut sources: Vec<(String, PathBuf)> = Vec::new();
     let mut size_bytes = 0u64;
     let mut modified_unix = 0i64;
-    collect_files(dir, &mut |rel, path, metadata| {
-        if let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) {
-            names.push(name);
-        }
+    collect_files(dir, dir, &mut |rel, path, metadata| {
         size_bytes += metadata.len();
         modified_unix = modified_unix.max(modified_unix_of(metadata));
         sources.push((rel, path.to_path_buf()));
-    })?;
-
-    let Some(system) = system_for_folder(systems, &names) else {
-        return Ok(None);
-    };
+    });
+    // Hash/manifest order: sorted by path relative to the game folder.
     sources.sort();
     Ok(Some(DiscoveredRom {
         system_id: system.id.to_string(),
@@ -121,27 +208,40 @@ fn folder_rom(root: &Path, dir: &Path, systems: &[SystemDef]) -> io::Result<Opti
     }))
 }
 
-fn collect_files<F>(dir: &Path, f: &mut F) -> io::Result<()>
+fn collect_files<F>(base: &Path, dir: &Path, f: &mut F)
 where
     F: FnMut(String, &Path, &fs::Metadata),
 {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
-        .map(|e| e.map(|e| e.path()))
-        .collect::<io::Result<Vec<_>>>()?;
-    entries.sort();
+    let entries = match read_entries(dir) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("scan: skipping unreadable folder {}: {e}", dir.display());
+            return;
+        }
+    };
     for path in entries {
-        let metadata = fs::metadata(&path)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("scan: skipping {}: {e}", path.display());
+                continue;
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            eprintln!("scan: skipping symlink {}", path.display());
+            continue;
+        }
         if metadata.is_dir() {
-            collect_files(&path, f)?;
+            collect_files(base, &path, f);
         } else if metadata.is_file() {
             let rel = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
             f(rel, &path, &metadata);
         }
     }
-    Ok(())
 }
 
 fn file_title(path: &Path) -> String {
@@ -170,14 +270,15 @@ fn modified_unix_of(metadata: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-/// SHA-256 of a rom's sources, streamed in 64 KiB chunks (never loads a
-/// multi-GB image into memory). For folders the files are hashed in
-/// sorted-path order, concatenated; this is the definition the
+/// SHA-256 over the concatenation of the given files, in order,
+/// streamed in 64 KiB chunks (never loads a multi-GB image into
+/// memory). For folders the caller passes sources in sorted
+/// relative-path order; that concatenation is the definition the
 /// download manifest in issue #3 must reproduce.
-pub fn hash_rom(rom: &DiscoveredRom) -> io::Result<String> {
+pub fn hash_sources(sources: &[PathBuf]) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
-    for path in &rom.sources {
+    for path in sources {
         let mut file = fs::File::open(path)?;
         loop {
             let n = file.read(&mut buf)?;
@@ -296,8 +397,71 @@ mod tests {
         let roms = discover(tmp.path()).expect("scan");
         // SHA-256 of "abc" (FIPS 180-4 example digest).
         assert_eq!(
-            hash_rom(&roms[0]).expect("hash"),
+            hash_sources(&roms[0].sources).expect("hash"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn per_system_folder_with_multiple_games_is_not_one_rom() {
+        // Regression (Reviewer QA, PR #9): folder markers must come from
+        // direct children only, or any ancestor of a game folder (here a
+        // per-system folder) becomes one giant game.
+        let tmp = Tmp::new("persystem");
+        write(&tmp.path().join("xbox360/GameA/default.xex"), b"a");
+        write(&tmp.path().join("xbox360/GameB/default.xex"), b"bb");
+        write(&tmp.path().join("xbox360/Disc.iso"), b"disc");
+
+        let roms = discover(tmp.path()).expect("scan");
+        assert_eq!(roms.len(), 3, "roms: {roms:?}");
+        assert!(roms.iter().all(|r| r.rel_path != "xbox360"));
+        assert!(roms
+            .iter()
+            .any(|r| r.title == "GameA" && r.kind == GameKind::Folder));
+        assert!(roms
+            .iter()
+            .any(|r| r.title == "GameB" && r.kind == GameKind::Folder));
+        assert!(roms
+            .iter()
+            .any(|r| r.title == "Disc" && r.kind == GameKind::File));
+    }
+
+    #[test]
+    fn god_data_subfolder_layout_is_one_rom() {
+        // Real GOD layout: <game>.data/Data0000 (capital D).
+        let tmp = Tmp::new("goddata");
+        write(
+            &tmp.path().join("Some Game/Some Game.data/Data0000"),
+            b"1234",
+        );
+        write(&tmp.path().join("Some Game/Some Game.data/Data0001"), b"56");
+
+        let roms = discover(tmp.path()).expect("scan");
+        assert_eq!(roms.len(), 1, "roms: {roms:?}");
+        assert_eq!(roms[0].kind, GameKind::Folder);
+        assert_eq!(roms[0].title, "Some Game");
+        assert_eq!(roms[0].size_bytes, 6);
+        assert_eq!(roms[0].sources.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_and_dangling_symlinks_do_not_fail_scan() {
+        let tmp = Tmp::new("badsymlink");
+        write(&tmp.path().join("snes/Chrono.sfc"), b"rom");
+        std::os::unix::fs::symlink(
+            tmp.path().join("does-not-exist.iso"),
+            tmp.path().join("snes/dangling.iso"),
+        )
+        .expect("symlink");
+        std::os::unix::fs::symlink(
+            tmp.path().join("snes/Chrono.sfc"),
+            tmp.path().join("Link.sfc"),
+        )
+        .expect("symlink");
+
+        let roms = discover(tmp.path()).expect("scan must not fail on bad entries");
+        assert_eq!(roms.len(), 1, "roms: {roms:?}");
+        assert_eq!(roms[0].title, "Chrono");
     }
 }

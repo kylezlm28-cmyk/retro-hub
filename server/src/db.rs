@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use retro_hub_core::{Game, GameKind, HashState, SystemInfo};
 use sqlx::SqlitePool;
 
-use crate::scan::{hash_rom, DiscoveredRom, HASH_LIMIT_BYTES};
+use crate::scan::{hash_sources, DiscoveredRom, HASH_LIMIT_BYTES};
 use crate::systems::SYSTEMS;
 
 pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -50,6 +50,8 @@ pub struct ScanReport {
     pub removed: usize,
     pub hashed: usize,
     pub hash_deferred: usize,
+    /// Roms skipped because their files could not be read for hashing.
+    pub skipped: usize,
 }
 
 struct Existing {
@@ -126,9 +128,25 @@ pub async fn apply_scan(
             continue;
         }
         if rom.size_bytes <= HASH_LIMIT_BYTES {
-            let sha = hash_rom(rom).map_err(sqlx::Error::Io)?;
-            report.hashed += 1;
-            upserts.push((rom, Some(sha), HashState::Done));
+            // Hashing is blocking file I/O; run it off the async runtime.
+            // A file that vanished or became unreadable between discovery
+            // and hashing skips this rom instead of failing the scan.
+            let sources = rom.sources.clone();
+            let hashed = tokio::task::spawn_blocking(move || hash_sources(&sources)).await;
+            match hashed {
+                Ok(Ok(sha)) => {
+                    report.hashed += 1;
+                    upserts.push((rom, Some(sha), HashState::Done));
+                }
+                Ok(Err(e)) => {
+                    eprintln!("scan: skipping {} (cannot hash): {e}", rom.rel_path);
+                    report.skipped += 1;
+                }
+                Err(e) => {
+                    eprintln!("scan: skipping {} (hash task failed): {e}", rom.rel_path);
+                    report.skipped += 1;
+                }
+            }
         } else {
             report.hash_deferred += 1;
             upserts.push((rom, None, HashState::Deferred));

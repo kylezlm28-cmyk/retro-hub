@@ -28,10 +28,13 @@ struct GamesQuery {
 async fn list_systems(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<SystemInfo>>, (axum::http::StatusCode, String)> {
-    db::list_systems(&state.pool)
-        .await
-        .map(Json)
-        .map_err(|e| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    db::list_systems(&state.pool).await.map(Json).map_err(|e| {
+        eprintln!("systems query failed: {e}");
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error".to_string(),
+        )
+    })
 }
 
 async fn list_games(
@@ -41,7 +44,13 @@ async fn list_games(
     db::list_games(&state.pool, query.system.as_deref())
         .await
         .map(Json)
-        .map_err(|e| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        .map_err(|e| {
+            eprintln!("games query failed: {e}");
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error".to_string(),
+            )
+        })
 }
 
 fn app(pool: SqlitePool) -> Router {
@@ -63,17 +72,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("RETRO_HUB_LIBRARY_DIR").unwrap_or_else(|_| "library".to_string());
     let root = Path::new(&library_dir);
     if root.is_dir() {
-        let discovered = scan::discover(root)?;
-        let report = db::apply_scan(&pool, &discovered).await?;
-        println!(
-            "library scan of {library_dir}: {} found, {} unchanged, {} updated, {} removed, {} hashed, {} deferred",
-            report.found,
-            report.unchanged,
-            report.upserted,
-            report.removed,
-            report.hashed,
-            report.hash_deferred
-        );
+        // A failed scan must not stop the server from coming up with
+        // whatever library it already has.
+        match scan::discover(root) {
+            Ok(discovered) => match db::apply_scan(&pool, &discovered).await {
+                Ok(report) => println!(
+                    "library scan of {library_dir}: {} found, {} unchanged, {} updated, {} removed, {} hashed, {} deferred, {} skipped",
+                    report.found,
+                    report.unchanged,
+                    report.upserted,
+                    report.removed,
+                    report.hashed,
+                    report.hash_deferred,
+                    report.skipped
+                ),
+                Err(e) => eprintln!("library scan failed to store results: {e}"),
+            },
+            Err(e) => eprintln!("library scan of {library_dir} failed: {e}"),
+        }
     } else {
         println!("library dir {library_dir} not found; serving empty library");
     }
