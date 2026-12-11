@@ -134,15 +134,33 @@ pub struct ClientGame {
 /// Largest cover/art the client will inline as a data URL.
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Data URLs already fetched, keyed by server image path (which
-/// embeds the game id), so a Refresh does not refetch covers that
-/// are already loaded. Bounded loosely: cleared when full.
+/// Data URLs already fetched, keyed by server URL + image path
+/// (see `image_cache_key`), so a Refresh does not refetch covers
+/// that are already loaded. Bounded loosely: cleared when full,
+/// and cleared outright on config save / pairing (issue #23).
 static IMAGE_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, String>>,
 > = std::sync::OnceLock::new();
 
 fn image_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
     IMAGE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Cache key for one image: the serving server plus the endpoint
+/// path (which embeds the game id). Keying by path alone served a
+/// stale image after the configured server changed, the database
+/// was reset (ids reused), or a cover file was replaced at the
+/// same path on a different server (issue #23).
+fn image_cache_key(cfg: &ClientConfig, server_path: &str) -> String {
+    format!("{}|{server_path}", cfg.server_url)
+}
+
+/// Drop every inlined image. Called when the config is saved or a
+/// new pairing completes, so the next listing refetches covers
+/// from the (possibly new) server instead of showing images
+/// fetched under the old server/sign-in (issue #23).
+pub fn clear_image_cache() {
+    image_cache().lock().expect("image cache lock").clear();
 }
 
 const IMAGE_MIMES: [&str; 5] = [
@@ -235,10 +253,11 @@ async fn fetch_image_data_url(cfg: &ClientConfig, server_path: &str) -> Option<S
     if !is_safe_image_path(server_path) {
         return None;
     }
+    let cache_key = image_cache_key(cfg, server_path);
     if let Some(hit) = image_cache()
         .lock()
         .expect("image cache lock")
-        .get(server_path)
+        .get(&cache_key)
         .cloned()
     {
         return Some(hit);
@@ -275,7 +294,7 @@ async fn fetch_image_data_url(cfg: &ClientConfig, server_path: &str) -> Option<S
     if cache.len() >= 512 {
         cache.clear();
     }
-    cache.insert(server_path.to_string(), url.clone());
+    cache.insert(cache_key, url.clone());
     Some(url)
 }
 
@@ -675,10 +694,26 @@ mod tests {
         }
     }
 
+    /// Serializes the tests that share the process-wide image
+    /// cache, so a clear in one cannot flake another's counts.
+    fn image_cache_serial() -> &'static tokio::sync::Mutex<()> {
+        static SERIAL: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+        SERIAL.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
     /// Loopback stand-in for the server API: serves the game list,
     /// one JPEG cover, a 404 art, and records every request line.
     async fn serve_list_and_images(
         games_json: String,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        // Two list calls: list+cover+art, then list+art again
+        // (the loaded cover comes from the client image cache).
+        serve_list_and_images_n(games_json, 5).await
+    }
+
+    async fn serve_list_and_images_n(
+        games_json: String,
+        request_count: usize,
     ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -686,9 +721,7 @@ mod tests {
         let addr = listener.local_addr().expect("addr");
         let handle = tokio::spawn(async move {
             let mut seen = Vec::new();
-            // Two list calls: list+cover+art, then list+art again
-            // (the loaded cover comes from the client image cache).
-            for _ in 0..5 {
+            for _ in 0..request_count {
                 let (mut socket, _) = listener.accept().await.expect("accept");
                 let mut buf = vec![0u8; 8192];
                 let mut request = Vec::new();
@@ -726,6 +759,7 @@ mod tests {
 
     #[tokio::test]
     async fn ui_list_inlines_images_marks_cached_and_drops_hostile_paths() {
+        let _serial = image_cache_serial().lock().await;
         let mut full = bare_game(7, "Full");
         full.genre = Some("Shooter".to_string());
         full.year = Some(2007);
@@ -903,6 +937,79 @@ mod tests {
             "oversized cover drops to the typeset fallback"
         );
         assert!(!games[0].cached, "nothing downloaded locally");
+    }
+
+    /// Issue #23: the image cache is keyed by server URL + path and
+    /// can be cleared (config save / pairing). The same cover path
+    /// on a second server must be fetched from that server, and
+    /// after a clear the next listing refetches it.
+    #[tokio::test]
+    async fn image_cache_keyed_by_server_url_and_cleared_on_demand() {
+        let _serial = image_cache_serial().lock().await;
+        let mut full = bare_game(43, "Keyed");
+        full.cover = Some("/api/games/43/image/cover".to_string());
+        let games_json = serde_json::to_string(&vec![full]).expect("games json");
+
+        let cfg_for = |base: String| ClientConfig {
+            server_url: base,
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        };
+        // The key itself separates servers for the same path.
+        let one = cfg_for("http://127.0.0.1:1111".to_string());
+        let two = cfg_for("http://127.0.0.1:2222".to_string());
+        assert_ne!(
+            image_cache_key(&one, "/api/games/43/image/cover"),
+            image_cache_key(&two, "/api/games/43/image/cover"),
+        );
+
+        let root = std::env::temp_dir().join(format!("retro-hub-ui-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("cache dir");
+
+        // First server: list + cover.
+        let (base_one, server_one) = serve_list_and_images_n(games_json.clone(), 2).await;
+        let games = list_games_for_ui(&cfg_for(base_one), None, &root)
+            .await
+            .expect("list one");
+        assert_eq!(
+            games[0].game.cover.as_deref(),
+            Some("data:image/jpeg;base64,/9j/")
+        );
+        let seen_one = server_one.await.expect("server one");
+        assert_eq!(seen_one.len(), 2, "requests one: {seen_one:?}");
+
+        // Second server (same path, different URL): list + cover,
+        // then list again after a clear (list + cover once more).
+        let (base_two, server_two) = serve_list_and_images_n(games_json, 4).await;
+        let cfg_two = cfg_for(base_two);
+        let games = list_games_for_ui(&cfg_two, None, &root)
+            .await
+            .expect("list two");
+        assert_eq!(
+            games[0].game.cover.as_deref(),
+            Some("data:image/jpeg;base64,/9j/"),
+            "cover fetched from the second server, not the first server's cache"
+        );
+        clear_image_cache();
+        let games = list_games_for_ui(&cfg_two, None, &root)
+            .await
+            .expect("list two after clear");
+        assert_eq!(
+            games[0].game.cover.as_deref(),
+            Some("data:image/jpeg;base64,/9j/")
+        );
+        let seen_two = server_two.await.expect("server two");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(seen_two.len(), 4, "requests two: {seen_two:?}");
+        assert_eq!(
+            seen_two
+                .iter()
+                .filter(|r| r.contains("/image/cover"))
+                .count(),
+            2,
+            "cover fetched once per server, and again after the clear: {seen_two:?}"
+        );
     }
 
     #[test]

@@ -151,6 +151,9 @@ async fn save_config(
     cfg.cache_limit_mb = cache_limit_mb;
     cfg.token = config::apply_token_update(&cfg.token, token.as_deref());
     cfg.save(&config_path(&app)?)?;
+    // Server/sign-in may have changed: drop inlined images fetched
+    // under the old config (issue #23).
+    library::clear_image_cache();
     let root = cache_root(&app, &cfg)?;
     Ok(view(&cfg, &root))
 }
@@ -180,6 +183,8 @@ async fn pair_server(
     cfg.token = library::pair_with_code(&url, &code).await?;
     cfg.server_url = url;
     cfg.save(&config_path(&app)?)?;
+    // New pairing (possibly a new server): refetch covers fresh.
+    library::clear_image_cache();
     let root = cache_root(&app, &cfg)?;
     Ok(view(&cfg, &root))
 }

@@ -519,11 +519,14 @@ mod tests {
         let _ = pool;
     }
 
-    /// Regression (PR #22 review, Medium 2): with the online
-    /// provider enabled and nothing cached, the list must answer
-    /// from sidecar+cache (i.e. without the facts) instead of
-    /// blocking on provider fetches; warming happens in the
-    /// background for a later listing.
+    /// Regression (PR #22 review, Medium 2; strengthened in #23):
+    /// with the online provider enabled and nothing cached, the
+    /// list must answer from sidecar+cache (i.e. without the
+    /// facts) instead of blocking on provider fetches; warming
+    /// happens in the background for a later listing. The
+    /// provider's warm gate never opens, so a listing that waited
+    /// on warming (inline fetch) would hang and trip the timeout
+    /// below, whatever the network does.
     #[tokio::test]
     async fn games_list_does_not_wait_on_online_provider() {
         let dir =
@@ -547,23 +550,27 @@ mod tests {
             token: Some("secret".to_string()),
             pairing: pairing::shared_disabled(),
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
-            // Enabled, empty cache: an inline fetch would add
-            // fields (or at least seconds); the list must not wait.
-            online: std::sync::Arc::new(providers::OnlineProvider::new(
+            // Enabled and empty cache, with warming blocked on a
+            // gate that never opens: the list must not wait.
+            online: std::sync::Arc::new(providers::OnlineProvider::with_warm_gate(
                 true,
                 dir.join("wikidata-cache.json"),
+                std::sync::Arc::new(tokio::sync::Notify::new()),
             )),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
         });
-        let response = app
-            .oneshot(
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            app.oneshot(
                 Request::builder()
                     .uri("/api/games?system=xbox360")
                     .body(Body::empty())
                     .expect("request"),
-            )
-            .await
-            .expect("response");
+            ),
+        )
+        .await
+        .expect("list must not wait on the blocked provider warm")
+        .expect("response");
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
