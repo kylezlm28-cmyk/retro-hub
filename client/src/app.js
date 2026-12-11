@@ -110,6 +110,13 @@ const bgWatermarkEl = document.getElementById("bg-watermark");
 const hubCoverEl = document.getElementById("hub-cover");
 const bgVeilEl = document.getElementById("bg-veil");
 let bgArt = "";
+// Each backdrop layer holds one <img> for the cover art (an <img>
+// loads everywhere the tile covers do; a CSS url() may not).
+bgLayers.forEach((layer) => {
+  const img = document.createElement("img");
+  img.alt = "";
+  layer.appendChild(img);
+});
 const previewBadge = document.getElementById("preview-badge");
 const clockEl = document.getElementById("clock");
 const settingsBtn = document.getElementById("settings-btn");
@@ -187,7 +194,12 @@ function setBackdrop(rgb, cover) {
   bgArt = art;
   const next = 1 - bgFront;
   bgLayers[next].style.backgroundColor = color;
-  bgLayers[next].style.backgroundImage = art ? 'url("' + art + '")' : "none";
+  const artImg = bgLayers[next].firstElementChild;
+  if (art) {
+    if (artImg.getAttribute("src") !== art) artImg.src = art;
+  } else {
+    artImg.removeAttribute("src");
+  }
   bgLayers[next].classList.toggle("art", !!art);
   bgVeilEl.classList.toggle("on", !!art);
   bgLayers[next].classList.add("on");

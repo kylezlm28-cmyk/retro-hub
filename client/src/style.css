@@ -43,14 +43,23 @@ body {
   inset: 0;
   z-index: 0;
   background-color: #1b2a4a;
-  background-size: cover;
-  background-position: center;
   opacity: 0;
   transition: opacity 450ms ease-out;
 }
 
 /* A game with art: the cover fills the screen, blurred and pushed
    out past the edges so the blur has no transparent rim. */
+.bg-layer img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.bg-layer:not(.art) img {
+  display: none;
+}
+
 .bg-layer.art {
   inset: calc(var(--u) * -40);
   filter: blur(calc(var(--u) * 12));
