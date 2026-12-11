@@ -59,6 +59,34 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
+    // Save sync (issue #6): one immutable version per upload, per
+    // game and machine. The file bytes live on disk under
+    // <library>/.retro-hub/saves/; these tables only index them.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS save_versions (
+             game_id INTEGER NOT NULL,
+             machine_id TEXT NOT NULL,
+             version INTEGER NOT NULL,
+             played_unix INTEGER NOT NULL,
+             stored_unix INTEGER NOT NULL,
+             PRIMARY KEY (game_id, machine_id, version)
+         )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS save_files (
+             game_id INTEGER NOT NULL,
+             machine_id TEXT NOT NULL,
+             version INTEGER NOT NULL,
+             name TEXT NOT NULL,
+             sha256 TEXT NOT NULL,
+             size_bytes INTEGER NOT NULL,
+             PRIMARY KEY (game_id, machine_id, version, name)
+         )",
+    )
+    .execute(pool)
+    .await?;
     // Databases created before those columns existed: add them
     // in place (duplicate-column errors mean already migrated).
     for alter in [

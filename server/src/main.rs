@@ -5,12 +5,13 @@ mod keyless;
 mod metadata;
 mod pairing;
 mod providers;
+mod saves;
 mod scan;
 mod systems;
 
 use std::path::{Path, PathBuf};
 
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use retro_hub_core::{Game, Health, SystemInfo};
@@ -192,6 +193,17 @@ fn app(state: AppState) -> Router {
         .route("/api/games/{id}/manifest", get(download::manifest))
         .route("/api/games/{id}/download", get(download::download))
         .route("/api/games/{id}/image/{kind}", get(metadata::game_image))
+        // Save sync (issue #6, slice 1): token gated like downloads.
+        .route("/api/games/{id}/saves", get(saves::head))
+        .route(
+            "/api/games/{id}/saves/latest/{index}",
+            get(saves::latest_file),
+        )
+        .route(
+            "/api/games/{id}/saves/file",
+            post(saves::upload_file).layer(DefaultBodyLimit::max(saves::MAX_FILE_BYTES as usize)),
+        )
+        .route("/api/games/{id}/saves/commit", post(saves::commit))
         .route(
             "/admin/games/{id}/image/{kind}",
             get(metadata::admin_game_image),

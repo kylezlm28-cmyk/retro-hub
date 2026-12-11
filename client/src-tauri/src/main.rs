@@ -13,6 +13,7 @@ mod cache;
 mod config;
 mod launch;
 mod library;
+mod saves;
 mod xenia;
 
 use std::path::{Path, PathBuf};
@@ -85,6 +86,23 @@ fn emulators_root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map(|d| cache::absolutize(&d.join("emulators")))
+        .map_err(|e| format!("cannot find app data folder: {e}"))
+}
+
+/// Save sync bookkeeping (issue #6): last synced version per game.
+fn save_state_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|d| cache::absolutize(&d.join("saves-state")))
+        .map_err(|e| format!("cannot find app data folder: {e}"))
+}
+
+/// Local copies kept when a both sides changed conflict is resolved
+/// in favour of the server save (issue #6).
+fn save_backup_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|d| cache::absolutize(&d.join("saves-backups")))
         .map_err(|e| format!("cannot find app data folder: {e}"))
 }
 
@@ -302,9 +320,31 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
         // land back here (Xenia has no pad-quit of its own, #27).
         launch::spawn_pad_exit_watcher(pid);
     } else if let Some(exe) = retroarch_exe {
+        // Save sync (issue #6, slice 1): fetch the latest server
+        // save before launch when the local one is unchanged (or
+        // resolve a conflict by timestamp, keeping both copies).
+        // Launch arguments themselves are untouched (#27).
+        let retroarch_dir = exe
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let pending = saves::prepare(
+            &app,
+            &mut cfg,
+            game_id,
+            &manifest.game.title,
+            &retroarch_dir,
+            &target,
+            &save_state_dir(&app)?,
+            &save_backup_dir(&app)?,
+        )
+        .await;
         let profile = launch::write_retroarch_profile(&profiles)?;
         let child = launch::launch_retroarch(exe.as_path(), &system_id, &target, &profile)?;
+        let pid = child.id();
         launch::register_running(game_id, child);
+        // Upload changed saves when RetroArch exits (issue #6).
+        saves::spawn_close_watcher(app.clone(), pid, pending);
     } else {
         return Err("no emulator is configured for this game".to_string());
     }
