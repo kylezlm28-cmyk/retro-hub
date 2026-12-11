@@ -10,8 +10,11 @@
 > - Expect breaking changes and bugs.
 > - **Not security-hardened.** The admin web UI is read-only and has
 >   **no authentication**. It is meant for a trusted home LAN only:
->   never expose this server to the internet. Today the server binds
->   to `127.0.0.1` only, so the client must run on the same PC.
+>   never expose this server to the internet. The server binds
+>   `127.0.0.1` by default; from another PC it is reached through
+>   a reverse proxy on the LAN in front of it (the token travels
+>   over plain HTTP, so LAN only), or run the client on the same
+>   PC. See `docs/FIRST-RUN.md`.
 > - The Windows installer is **unsigned**; a SmartScreen warning is
 >   expected. Verify `SHA256SUMS.txt` before running anything.
 

@@ -41,6 +41,14 @@ token, stores the token itself, and never shows it. The code is
 single-use, expires after 10 minutes, and wrong guesses lock
 pairing for a few minutes; restart the server to print a new one.
 
+**Where the pairing code appears:** in a console window, in that
+window. If you run the server as a service (no console window),
+the same startup lines, including `Pairing code: ...`, go to the
+service's standard-output log: read them in the systemd journal
+for your unit on Linux, or in the service log/event viewer on
+Windows, and enter the code in the client within the 10 minute
+window.
+
 Environment variables the server reads:
 
 | Variable | Default | Meaning |
@@ -68,10 +76,18 @@ http://127.0.0.1:3000`. Quick check in another PowerShell:
 `Invoke-RestMethod http://127.0.0.1:3000/health` should answer
 `status: ok`.
 
-**First-test limit:** the server binds `127.0.0.1` only, so the
-client must run on the same PC. A second PC on the LAN cannot
-reach it yet. Also, the token travels over plain HTTP on
-localhost; do not expose this server beyond your own machine.
+**Where the client can run:** the server binds `127.0.0.1` only by
+default, so a client on another PC cannot reach it directly. To
+use the client from another PC on your LAN, put a reverse proxy
+on a LAN machine in front of the server (for example a proxy
+with its own LAN address that forwards to
+`http://127.0.0.1:3000` on the server machine) and set that
+proxy URL as the client's Server URL; or run the client on the
+same PC as the server. The client accepts any `http://` or
+`https://` server URL without spaces. The download token travels
+over plain HTTP between client and server (loopback, or the
+LAN/proxy hop), so keep this on a trusted home LAN only: never
+expose this server or the proxy to the internet.
 
 ## 2. Lay out one Xbox 360 game
 
@@ -112,7 +128,9 @@ are launched from Xenia's own folder, so it finds its
 
 1. Run the `Retro Hub ...-setup.exe` installer.
 2. Open Retro Hub. In **Settings**:
-   - **Server URL:** `http://127.0.0.1:3000` (default).
+   - **Server URL:** `http://127.0.0.1:3000` (default, same PC).
+     From another PC on the LAN, use your reverse proxy URL
+     instead (see "Where the client can run" in step 1).
    - **Pairing code:** the code from the server window (step 1).
      Type the Server URL + code and press **Pair with server**:
      the client stores the token for you and never shows it.
@@ -144,7 +162,7 @@ Play downloads it clean.
 
 | Symptom | Check |
 |---|---|
-| Client: "Could not load the library" | Server running? `http://127.0.0.1:3000/health` answering? Server URL in Settings exactly `http://127.0.0.1:3000`? Remember: same PC only for now. |
+| Client: "Could not load the library" | Server running? `http://127.0.0.1:3000/health` answering on the server machine? Server URL in Settings correct (loopback URL on the same PC, or your LAN proxy URL from another PC, with the proxy forwarding to the server)? |
 | Game list empty | Server console's `library scan` line; library layout in step 2; you restarted the server after adding files; `RETRO_HUB_LIBRARY_DIR` points where you think it does. |
 | Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). If the server was started with `RETRO_HUB_TOKEN`, pairing answers 503 by design; paste that token into Settings instead. |
 | Play fails right away with an auth/503 error | Pair again with a fresh code from the server window (see above). A 503 means the server has pairing disabled via `RETRO_HUB_TOKEN`; use that exact value in the client's Token setting. |
@@ -214,10 +232,15 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    enviado ao wikidata.org; a busca roda em segundo plano e nada
    trava por causa dela.
 
-Limites desta primeira versão: servidor e cliente na **mesma
-PC** (o servidor só escuta em `127.0.0.1`), token trafega em
-HTTP puro no localhost, e nada disso foi testado ainda numa
-instalação Windows real nem com um Xenia de verdade. Se falhar,
-anote o erro exato, o passo em que falhou e a saída do console
-do servidor; a tabela "If something fails" acima ajuda a
-diagnosticar.
+Limites desta primeira versão: por padrão o servidor escuta só
+em loopback (`127.0.0.1`); de outro PC ele só é alcançado por um
+proxy reverso na LAN na frente dele (com a URL do proxy no campo
+Server URL do cliente) ou rodando o cliente no mesmo PC. O token
+trafega em HTTP puro, então só na LAN confiável de casa: nunca
+exponha o servidor ou o proxy à internet. O código de pareamento
+aparece na janela do console; rodando como serviço (sem console),
+ele vai para o log de saída do serviço (journal no Linux, log do
+serviço no Windows). Nada disso foi testado ainda numa instalação
+Windows real nem com um Xenia de verdade. Se falhar, anote o erro
+exato, o passo em que falhou e a saída do console do servidor; a
+tabela "If something fails" acima ajuda a diagnosticar.
