@@ -71,17 +71,15 @@ test("picker legend says LB/RB Browse (same action as the arrows), never Switch 
   assert.ok(!systems.includes("Switch"), "no separate Switch promise");
 });
 
-test("preview badge shows on the picker and the library, preview builds only (#32 Low5)", () => {
-  // Same small top-bar badge everywhere: text only, hidden by
-  // default in markup, unhidden only behind the isPreview guard,
-  // so production (real invoke) can never show it.
-  assert.ok(html.includes('<span id="preview-badge" hidden>Preview</span>'), "text-only badge, hidden by default");
-  assert.ok(js.includes("if (isPreview) previewBadge.hidden = false"), "preview-only guard kept");
-  // No CSS hides it on the systems picker any more; the in-menu
-  // hide (Settings/Profile) still applies.
-  assert.ok(!/#screen-systems:not\(\[hidden\]\)\) #preview-badge/.test(css), "picker no longer hides the badge");
-  assert.ok(css.includes('#app[data-in-menu] #preview-badge { display: none; }'), "menu still hides it");
-  assert.ok(css.includes("#top-right #preview-badge { font-size: calc(24 * var(--u));"), "small 24px top-bar badge");
+test("no preview badge remains in the shipped client (#66)", () => {
+  // The removed badge's id, built dynamically so this assertion
+  // itself leaves no reference to it in the client tree. The mock
+  // plumbing (isPreview / mock invoke) stays; only the marker goes.
+  const needle = ["preview", "badge"].join("-");
+  assert.ok(!html.includes(needle), "no badge markup");
+  assert.ok(!js.includes(needle), "no badge lookup or unhide");
+  assert.ok(!css.includes(needle), "no badge styles");
+  assert.ok(js.includes("const isPreview"), "mock-data plumbing kept");
 });
 
 test("picker state clearing and focus keeping go through the tested helpers (#32 Lows 1+3)", () => {

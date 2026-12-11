@@ -176,7 +176,6 @@ const noticeEl = document.getElementById("notice");
 const noticeTitleEl = document.getElementById("notice-title");
 const noticeTextEl = document.getElementById("notice-text");
 const noticeBtn = document.getElementById("notice-btn");
-const previewBadge = document.getElementById("preview-badge");
 const clockEl = document.getElementById("clock");
 const profileBtn = document.getElementById("profile-btn");
 const settingsBtn = document.getElementById("settings-btn");
@@ -2114,7 +2113,6 @@ window.addEventListener("focus", () => {
   musicGameSuspended = false;
   syncMusic();
 });
-if (isPreview) previewBadge.hidden = false;
 function updateClock() {
   const now = new Date();
   clockEl.textContent =
