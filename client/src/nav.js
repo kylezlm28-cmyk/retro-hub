@@ -113,6 +113,31 @@
     return best;
   }
 
+  // Screen state rules for the picker/library focus (issue #32),
+  // kept DOM-free so app.js applies exactly what the tests cover.
+  //
+  // Which system keeps the focus when the list refreshes: on the
+  // picker the focused system (sysIndex) wins — even if a library
+  // was opened before — while inside a library the open system
+  // (activeSystem) wins. Returns null when there is nothing to keep.
+  function keptSystemId(state) {
+    const { screen, systems, sysIndex, activeSystem } = state || {};
+    if (screen === "systems") {
+      const sys = (systems || [])[sysIndex];
+      return sys ? sys.id : null;
+    }
+    return activeSystem || null;
+  }
+
+  // Entering a screen: the picker owns no open library, so landing
+  // there clears the opened system and its games — whichever path
+  // got there (B/Esc, the top-bar Systems button, a stale-library
+  // fallback). Other screens leave the state untouched.
+  function clearedForScreen(state, name) {
+    if (name !== "systems") return { ...state };
+    return { ...state, activeSystem: null, currentGames: [] };
+  }
+
   const RetroNav = {
     clampIndex,
     move,
@@ -123,6 +148,8 @@
     edgePressed,
     groupSystems,
     lastPlayedSystemIndex,
+    keptSystemId,
+    clearedForScreen,
   };
 
   if (typeof module !== "undefined" && module.exports) {

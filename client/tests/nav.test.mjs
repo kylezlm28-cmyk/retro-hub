@@ -82,6 +82,47 @@ test("groupSystems shows only systems that have games, in known order", () => {
   assert.deepEqual(RetroNav.groupSystems(null, ["xbox360"], (g) => 0), []);
 });
 
+test("keptSystemId: on the picker the focused system wins over a stale open one (#29 Low1)", () => {
+  const systems = [{ id: "xbox360" }, { id: "snes" }, { id: "gba" }];
+  // Opened Xbox 360, went back, moved focus to SNES: a refresh must
+  // keep SNES, not jump back to the previously opened Xbox 360.
+  assert.equal(
+    RetroNav.keptSystemId({ screen: "systems", systems, sysIndex: 1, activeSystem: "xbox360" }),
+    "snes");
+  assert.equal(
+    RetroNav.keptSystemId({ screen: "systems", systems, sysIndex: 0, activeSystem: null }),
+    "xbox360");
+  // Inside a library the open system is the one to keep.
+  assert.equal(
+    RetroNav.keptSystemId({ screen: "library", systems, sysIndex: 1, activeSystem: "gba" }),
+    "gba");
+  assert.equal(
+    RetroNav.keptSystemId({ screen: "library", systems, sysIndex: 0, activeSystem: null }),
+    null);
+  // Nothing to keep: no systems, or the focus index is out of range.
+  assert.equal(
+    RetroNav.keptSystemId({ screen: "systems", systems: [], sysIndex: 0, activeSystem: "xbox360" }),
+    null);
+  assert.equal(
+    RetroNav.keptSystemId({ screen: "systems", systems, sysIndex: 9, activeSystem: null }),
+    null);
+});
+
+test("clearedForScreen clears the open library only when landing on the picker (#32 Low1)", () => {
+  const state = { activeSystem: "xbox360", currentGames: [{ id: 1 }, { id: 2 }], other: 7 };
+  assert.deepEqual(RetroNav.clearedForScreen(state, "systems"),
+    { activeSystem: null, currentGames: [], other: 7 });
+  // The quiet refresh-on-focus guard keys off currentGames.length:
+  // after clearing, it can no longer fetch/rerender from the picker.
+  assert.equal(RetroNav.clearedForScreen(state, "systems").currentGames.length, 0);
+  // Library and Settings keep the state as it was.
+  assert.deepEqual(RetroNav.clearedForScreen(state, "library"), state);
+  assert.deepEqual(RetroNav.clearedForScreen(state, "settings"), state);
+  // The input state is not mutated.
+  assert.equal(state.activeSystem, "xbox360");
+  assert.equal(state.currentGames.length, 2);
+});
+
 test("lastPlayedSystemIndex picks the most recently played system", () => {
   const playedAt = (g) => (g && g.last_played_unix) || 0;
   const systems = [
