@@ -56,12 +56,10 @@ pub fn status_kind(status: reqwest::StatusCode) -> &'static str {
 /// list/manifest/download paths. Never includes the token.
 pub fn describe_status(context: &str, status: reqwest::StatusCode) -> String {
     match status_kind(status) {
-        "unauthorized" => format!(
-            "{context}: the server rejected the token (401 unauthorized). Check that the token in Settings matches RETRO_HUB_TOKEN on the server."
-        ),
-        "unavailable" => format!(
-            "{context}: the server is not configured for downloads (503). Start retro-hub-server with RETRO_HUB_TOKEN set."
-        ),
+        "unauthorized" => {
+            format!("{context}: Pairing expired or invalid, pair again in Settings (401).")
+        }
+        "unavailable" => format!("{context}: Pairing is disabled on this server (503)."),
         "not_found" => format!("{context}: not found on the server (404)."),
         _ => format!("{context}: server answered {status}."),
     }
@@ -72,7 +70,7 @@ pub fn require_token(cfg: &ClientConfig) -> Result<(), String> {
     if cfg.has_token() {
         Ok(())
     } else {
-        Err("Token not set: enter the server token in Settings (the same value as RETRO_HUB_TOKEN on the server), save settings, then try again.".to_string())
+        Err("Not paired yet, pair with the server in Settings.".to_string())
     }
 }
 
@@ -298,13 +296,13 @@ pub fn normalize_pairing_code(input: &str) -> Result<String, String> {
 pub fn pair_status_message(status: reqwest::StatusCode) -> String {
     match status {
         reqwest::StatusCode::UNAUTHORIZED => {
-            "Pairing code rejected (401): wrong, expired, or already used. Restart the server to print a new code, then try again.".to_string()
+            "Pairing expired or invalid, pair again (401). Restart the server to print a new code, then try again.".to_string()
         }
         reqwest::StatusCode::TOO_MANY_REQUESTS => {
             "Too many wrong pairing codes: the server locked pairing for a few minutes. Wait, then try the code printed by the server.".to_string()
         }
         reqwest::StatusCode::SERVICE_UNAVAILABLE => {
-            "Pairing is disabled on this server (503): it was started with a RETRO_HUB_TOKEN. Paste that token into Settings instead of a pairing code.".to_string()
+            "Pairing is disabled on this server (503). Use Advanced sign-in in Settings if the server owner gave you a sign-in value.".to_string()
         }
         other => describe_status("Pairing failed", other),
     }
@@ -337,7 +335,7 @@ pub async fn pair_with_code(server_url: &str, code: &str) -> Result<String, Stri
         .await
         .map_err(|e| format!("cannot read pairing response: {e}"))?;
     if parsed.token.trim().is_empty() {
-        return Err("server answered pairing without a token".to_string());
+        return Err("server answered pairing without a sign-in value".to_string());
     }
     Ok(parsed.token)
 }
@@ -542,6 +540,11 @@ mod tests {
         assert!(pair_status_message(StatusCode::UNAUTHORIZED).contains("401"));
         assert!(pair_status_message(StatusCode::TOO_MANY_REQUESTS).contains("locked"));
         assert!(pair_status_message(StatusCode::SERVICE_UNAVAILABLE).contains("503"));
+        assert!(!pair_status_message(StatusCode::SERVICE_UNAVAILABLE)
+            .to_lowercase()
+            .contains("token"));
+        assert!(pair_status_message(StatusCode::UNAUTHORIZED)
+            .contains("Pairing expired or invalid, pair again"));
     }
 
     #[test]
@@ -556,12 +559,16 @@ mod tests {
         );
         let m401 = describe_status("Ctx", StatusCode::UNAUTHORIZED);
         assert!(
-            m401.contains("401") && m401.contains("RETRO_HUB_TOKEN"),
+            m401.contains("401")
+                && m401.contains("Pairing expired or invalid, pair again")
+                && !m401.to_lowercase().contains("token"),
             "{m401}"
         );
         let m503 = describe_status("Ctx", StatusCode::SERVICE_UNAVAILABLE);
         assert!(
-            m503.contains("503") && m503.contains("RETRO_HUB_TOKEN"),
+            m503.contains("503")
+                && m503.contains("Pairing is disabled on this server")
+                && !m503.to_lowercase().contains("token"),
             "{m503}"
         );
     }
@@ -570,8 +577,9 @@ mod tests {
     fn missing_token_is_named_not_silent() {
         let cfg = ClientConfig::default();
         let err = require_token(&cfg).expect_err("no token must fail");
-        assert!(err.starts_with("Token not set"), "{err}");
-        assert!(err.contains("Settings"), "{err}");
+        assert!(err.starts_with("Not paired yet"), "{err}");
+        assert!(err.contains("pair with the server in Settings"), "{err}");
+        assert!(!err.to_lowercase().contains("token"), "{err}");
         let cfg = ClientConfig {
             token: "secret".to_string(),
             ..ClientConfig::default()
