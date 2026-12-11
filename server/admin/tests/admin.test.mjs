@@ -1,0 +1,104 @@
+// Unit tests for the admin S1 pure helpers (server/admin/i18n.js
+// and server/admin/logic.js).
+// Run: node --test server/admin/tests/admin.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const I18n = require("../i18n.js");
+const Logic = require("../logic.js");
+
+test("pickLanguage prefers pt-BR from the browser list, en otherwise", () => {
+  assert.equal(I18n.pickLanguage(["pt-BR", "en"]), "pt-BR");
+  assert.equal(I18n.pickLanguage(["en-US", "pt-BR"]), "pt-BR");
+  assert.equal(I18n.pickLanguage(["pt"], ), "pt-BR");
+  assert.equal(I18n.pickLanguage(["en-US", "de"]), "en");
+  assert.equal(I18n.pickLanguage([]), "en");
+  assert.equal(I18n.pickLanguage(undefined), "en");
+  assert.equal(I18n.pickLanguage(["en"], "pt-BR"), "pt-BR", "explicit override wins");
+  assert.equal(I18n.pickLanguage(["pt-BR"], "en"), "en", "explicit override wins");
+});
+
+test("EN and pt-BR tables carry exactly the same keys, none empty", () => {
+  const en = Object.keys(I18n.STRINGS.en).sort();
+  const pt = Object.keys(I18n.STRINGS["pt-BR"]).sort();
+  assert.deepEqual(pt, en);
+  for (const lang of ["en", "pt-BR"]) {
+    for (const [key, value] of Object.entries(I18n.STRINGS[lang])) {
+      assert.ok(String(value).trim().length > 0, `${lang}.${key} is empty`);
+    }
+  }
+  // The strings S1 actually renders exist in both languages.
+  const { t } = I18n.createTranslator("pt-BR");
+  assert.equal(t("platforms.title"), "Plataformas");
+  assert.equal(t("cover.image"), "Imagem de capa");
+  assert.equal(I18n.createTranslator("en").t("platforms.title"), "Platforms");
+  assert.equal(I18n.createTranslator("fr").t("platforms.title"), "Platforms", "unknown lang falls back to en");
+});
+
+test("gamesCount and formatSize localize, pt-BR uses a decimal comma", () => {
+  assert.equal(I18n.gamesCount(0, "en"), "0 games");
+  assert.equal(I18n.gamesCount(1, "en"), "1 game");
+  assert.equal(I18n.gamesCount(1, "pt-BR"), "1 jogo");
+  assert.equal(I18n.gamesCount(42, "pt-BR"), "42 jogos");
+  assert.equal(I18n.formatSize(1536 * 1024 * 1024, "en"), "1.5 GB");
+  assert.equal(I18n.formatSize(1536 * 1024 * 1024, "pt-BR"), "1,5 GB");
+  assert.equal(I18n.formatSize(512, "en"), "512 B");
+});
+
+const SYSTEMS = [
+  { id: "xbox360", name: "Xbox 360" },
+  { id: "snes", name: "Super Nintendo" },
+  { id: "gba", name: "Game Boy Advance" },
+];
+const GAMES = [
+  { id: 1, system_id: "snes", title: "Aster Adventure", size_bytes: 4096, year: 1994 },
+  { id: 2, system_id: "snes", title: "Chrono-ish", size_bytes: 2048, year: 1995 },
+  { id: 3, system_id: "xbox360", title: "Halo-ish", size_bytes: 8192, year: null },
+];
+
+test("summarizeSystems counts games and bytes per system, zero when empty", () => {
+  const rows = Logic.summarizeSystems(SYSTEMS, GAMES);
+  assert.equal(rows.length, 3);
+  const snes = rows.find((r) => r.system.id === "snes");
+  assert.equal(snes.count, 2);
+  assert.equal(snes.bytes, 6144);
+  const gba = rows.find((r) => r.system.id === "gba");
+  assert.equal(gba.count, 0);
+  assert.equal(gba.bytes, 0);
+  assert.equal(Logic.totalBytes(GAMES), 14336);
+  assert.equal(Logic.totalBytes([]), 0);
+});
+
+test("filtering matches titles and system names, case-insensitively", () => {
+  assert.equal(Logic.filterByTitle(GAMES, "AST").length, 1);
+  assert.equal(Logic.filterByTitle(GAMES, " ").length, 3, "blank filter keeps all");
+  const rows = Logic.summarizeSystems(SYSTEMS, GAMES);
+  assert.equal(Logic.filterSystems(rows, "super").length, 1);
+  assert.equal(Logic.filterSystems(rows, "zzz").length, 0);
+});
+
+test("sorting games by name/year/size, missing year sorts as 0", () => {
+  const byName = Logic.sortGames(GAMES, "name", 1).map((g) => g.title);
+  assert.deepEqual(byName, ["Aster Adventure", "Chrono-ish", "Halo-ish"]);
+  const byYearDesc = Logic.sortGames(GAMES, "year", -1).map((g) => g.title);
+  assert.deepEqual(byYearDesc, ["Chrono-ish", "Aster Adventure", "Halo-ish"]);
+  const bySize = Logic.sortGames(GAMES, "size", 1).map((g) => g.title);
+  assert.deepEqual(bySize, ["Chrono-ish", "Aster Adventure", "Halo-ish"]);
+  // Inputs are not mutated.
+  assert.equal(GAMES[0].title, "Aster Adventure");
+});
+
+test("sorting platform summaries by name, games and size", () => {
+  const rows = Logic.summarizeSystems(SYSTEMS, GAMES);
+  assert.equal(Logic.sortSummaries(rows, "games")[0].system.id, "snes");
+  assert.equal(Logic.sortSummaries(rows, "size")[0].system.id, "xbox360");
+  assert.equal(Logic.sortSummaries(rows, "name")[0].system.id, "gba");
+});
+
+test("letterOf buckets titles for the letter rail", () => {
+  assert.equal(Logic.letterOf("Halo-ish"), "H");
+  assert.equal(Logic.letterOf("The Legend"), "L", "leading article is skipped");
+  assert.equal(Logic.letterOf("1942"), "#");
+});

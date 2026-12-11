@@ -1,3 +1,4 @@
+mod admin;
 mod db;
 mod download;
 mod metadata;
@@ -109,6 +110,16 @@ fn app(state: AppState) -> Router {
         .route("/api/games/{id}/download", get(download::download))
         .route("/api/games/{id}/image/{kind}", get(metadata::game_image))
         .route("/api/pair", post(pairing::pair))
+        // Embedded read-only admin UI (issue #36, S1): GET only,
+        // hash-routed so /admin serves every screen.
+        .route("/admin", get(admin::index))
+        .route("/admin/", get(admin::index))
+        .route("/admin/style.css", get(admin::style))
+        .route("/admin/i18n.js", get(admin::i18n_js))
+        .route("/admin/logic.js", get(admin::logic_js))
+        .route("/admin/app.js", get(admin::app_js))
+        .route("/admin/assets/{system}", get(admin::asset))
+        .route("/favicon.ico", get(admin::favicon))
         .with_state(state)
 }
 
@@ -201,6 +212,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(3000);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("retro-hub-server listening on http://127.0.0.1:{port}");
+    println!("web admin (read-only): http://127.0.0.1:{port}/admin");
     axum::serve(
         listener,
         app(AppState {
@@ -478,5 +490,164 @@ mod tests {
             .await
             .expect("body");
         assert_eq!(String::from_utf8_lossy(&bytes).trim(), "[]");
+    }
+
+    async fn get(app: Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec();
+        (status, headers, bytes)
+    }
+
+    /// S1 (issue #36): the embedded admin pages serve with a
+    /// same-origin CSP, known platform photos answer as PNG, and
+    /// unknown assets are 404 (never a filesystem lookup).
+    #[tokio::test]
+    async fn admin_pages_serve_embedded_with_self_csp() {
+        let app = test_app().await;
+        for (uri, content_type, needle) in [
+            ("/admin", "text/html", "id=\"app\""),
+            ("/admin/", "text/html", "/admin/app.js"),
+            ("/admin/style.css", "text/css", "--bg: #0e1315"),
+            ("/admin/i18n.js", "text/javascript", "pt-BR"),
+            ("/admin/logic.js", "text/javascript", "summarizeSystems"),
+            ("/admin/app.js", "text/javascript", "/api/systems"),
+        ] {
+            let (status, headers, bytes) = get(app.clone(), uri).await;
+            assert_eq!(status, StatusCode::OK, "uri {uri}");
+            let ct = headers.get(axum::http::header::CONTENT_TYPE).unwrap();
+            assert!(
+                ct.to_str().unwrap().contains(content_type),
+                "uri {uri}: {ct:?}"
+            );
+            let csp = headers
+                .get(axum::http::header::CONTENT_SECURITY_POLICY)
+                .expect("csp header")
+                .to_str()
+                .unwrap();
+            assert!(csp.contains("default-src 'self'"), "uri {uri}: {csp}");
+            assert!(csp.contains("script-src 'self'"), "uri {uri}: {csp}");
+            assert!(
+                String::from_utf8_lossy(&bytes).contains(needle),
+                "uri {uri} missing {needle:?}"
+            );
+        }
+        let (status, _, _) = get(app.clone(), "/favicon.ico").await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        // No inline script in the shell (CSP would block it anyway).
+        let (_, _, bytes) = get(app.clone(), "/admin").await;
+        assert!(!String::from_utf8_lossy(&bytes).contains("<script>"));
+        // No inline style attributes either: style-src 'self' has
+        // no 'unsafe-inline', so hues must come from style.css
+        // classes (regression: cover slots rendered invisible).
+        let (_, _, bytes) = get(app.clone(), "/admin/app.js").await;
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("style=\""),
+            "app.js must not use inline style attributes"
+        );
+
+        for system in ["xbox360", "snes", "gba"] {
+            let uri = format!("/admin/assets/{system}.png");
+            let (status, headers, bytes) = get(app.clone(), &uri).await;
+            assert_eq!(status, StatusCode::OK, "uri {uri}");
+            assert_eq!(
+                headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
+                "image/png"
+            );
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "uri {uri} is a PNG");
+        }
+        for uri in [
+            "/admin/assets/nes.png",
+            "/admin/assets/../style.css",
+            "/admin/nope.js",
+        ] {
+            let (status, _, _) = get(app.clone(), uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "uri {uri}");
+        }
+    }
+
+    /// S1 (issue #36): a seeded DB answers the endpoints the admin
+    /// renders from, and the admin surface has no write routes.
+    #[tokio::test]
+    async fn admin_seeded_library_endpoints_and_no_writes() {
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        for (system_id, title, rel_path, size) in [
+            ("snes", "Chrono-ish", "snes/Chrono.sfc", 2048_i64),
+            ("snes", "Aster Adventure", "snes/Aster.sfc", 4096),
+            ("xbox360", "Halo-ish", "xbox360/Halo.iso", 8192),
+        ] {
+            sqlx::query(
+                "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state)
+                 VALUES (?, ?, ?, 'file', ?, 0, NULL, 'deferred')",
+            )
+            .bind(system_id)
+            .bind(title)
+            .bind(rel_path)
+            .bind(size)
+            .execute(&pool)
+            .await
+            .expect("insert game");
+        }
+        let app = app(AppState {
+            pool: pool.clone(),
+            root: PathBuf::from("."),
+            token: None,
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+        });
+
+        let (status, _, bytes) = get(app.clone(), "/api/systems").await;
+        assert_eq!(status, StatusCode::OK);
+        let systems: Vec<SystemInfo> = serde_json::from_slice(&bytes).expect("systems json");
+        assert!(systems.iter().any(|s| s.id == "snes"));
+        assert!(systems.iter().any(|s| s.id == "xbox360"));
+
+        let (status, _, bytes) = get(app.clone(), "/api/games?system=snes").await;
+        assert_eq!(status, StatusCode::OK);
+        let games: Vec<Game> = serde_json::from_slice(&bytes).expect("games json");
+        assert_eq!(games.len(), 2);
+        assert!(games.iter().all(|g| g.system_id == "snes"));
+
+        let (status, _, bytes) = get(app.clone(), "/api/games").await;
+        assert_eq!(status, StatusCode::OK);
+        let games: Vec<Game> = serde_json::from_slice(&bytes).expect("games json");
+        assert_eq!(games.len(), 3);
+
+        // Read-only surface: writes are refused everywhere in S1.
+        for uri in ["/admin", "/admin/app.js", "/api/games", "/api/systems"] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(uri)
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(
+                response.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "POST {uri}"
+            );
+        }
+        let _ = pool;
     }
 }
