@@ -199,16 +199,36 @@ async fn install_xenia(app: AppHandle) -> Result<ConfigView, String> {
     Ok(view(&cfg, &root))
 }
 
-/// Play: fetch the manifest, download every file with resume into
-/// the cache, verify the SHA-256, evict old games past the cache
-/// limit, then launch Xenia with the game path.
+/// Play: fetch the manifest, resolve the system's emulator, then
+/// download every file with resume into the cache, verify the
+/// SHA-256, evict old games past the cache limit, and launch the
+/// game fullscreen under the client's emulator profile (#27).
+/// The manifest comes first so the system is known before any
+/// emulator work; the download/verify code itself is unchanged.
 #[tauri::command]
 async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
     let mut cfg = load_config(&app)?;
-    // Auto-install Xenia on first Play (or when the configured path
-    // no longer exists); a valid manual path in Settings still wins.
-    let xenia_exe = ensure_xenia(&app, &mut cfg).await?;
     let manifest = library::fetch_manifest(&cfg, game_id).await?;
+    let system_id = manifest.game.system_id.clone();
+    let emu_root = emulators_root(&app)?;
+    // Resolve (and, for Xenia, auto-install) the emulator before
+    // downloading the game, so a missing emulator fails fast with
+    // a plain message instead of after a multi-GB download.
+    let mut xenia_exe: Option<PathBuf> = None;
+    let mut retroarch_exe: Option<PathBuf> = None;
+    if system_id == "xbox360" {
+        // Auto-install Xenia on first Play (or when the configured
+        // path no longer exists); a valid manual path wins.
+        xenia_exe = Some(ensure_xenia(&app, &mut cfg).await?);
+    } else if launch::retroarch_core_for_system(&system_id).is_some() {
+        retroarch_exe = Some(launch::find_retroarch(&emu_root).ok_or_else(|| {
+            "RetroArch is not installed on this PC, so this system cannot be played yet".to_string()
+        })?);
+    } else {
+        return Err(format!(
+            "no emulator is configured for system {system_id} yet"
+        ));
+    }
     let root = cache_root(&app, &cfg)?;
     let paths = cache::manifest_paths(&root, &manifest)?;
     let total_bytes: u64 = manifest.files.iter().map(|f| f.size_bytes).sum();
@@ -272,8 +292,22 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
     }
 
     let target = launch::pick_launch_target(&manifest, &paths)?.clone();
-    let child = launch::launch(xenia_exe.as_path(), &target)?;
-    launch::register_running(game_id, child);
+    let profiles = emu_root.join("profiles");
+    if let Some(exe) = xenia_exe {
+        let profile = launch::write_xenia_profile(&profiles)?;
+        let child = launch::launch_xenia(exe.as_path(), &target, &profile)?;
+        let pid = child.id();
+        launch::register_running(game_id, child);
+        // Hold Back+Start on the pad to close Xenia cleanly and
+        // land back here (Xenia has no pad-quit of its own, #27).
+        launch::spawn_pad_exit_watcher(pid);
+    } else if let Some(exe) = retroarch_exe {
+        let profile = launch::write_retroarch_profile(&profiles)?;
+        let child = launch::launch_retroarch(exe.as_path(), &system_id, &target, &profile)?;
+        launch::register_running(game_id, child);
+    } else {
+        return Err("no emulator is configured for this game".to_string());
+    }
 
     Ok(PlayResult {
         title: manifest.game.title.clone(),
