@@ -84,6 +84,15 @@ impl From<GameRow> for Game {
             modified_unix: row.modified_unix,
             sha256: row.sha256,
             hash_state: HashState::from_db(&row.hash_state),
+            // Display metadata is not stored in the games table; the
+            // server merges it from the metadata store when listing.
+            genre: None,
+            year: None,
+            developer: None,
+            description: None,
+            cover: None,
+            art: None,
+            last_played_unix: None,
         }
     }
 }

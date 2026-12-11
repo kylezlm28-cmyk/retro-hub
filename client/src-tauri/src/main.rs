@@ -17,7 +17,6 @@ mod xenia;
 
 use std::path::{Path, PathBuf};
 
-use retro_hub_core::Game;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -160,10 +159,11 @@ async fn save_config(
 async fn list_games(
     app: AppHandle,
     system: Option<String>,
-) -> Result<Vec<Game>, library::ApiError> {
+) -> Result<Vec<library::ClientGame>, library::ApiError> {
     let cfg =
         ClientConfig::load(&config_path(&app).map_err(|m| library::api_error("server_error", m))?);
-    library::list_games(&cfg, system.as_deref()).await
+    let root = cache_root(&app, &cfg).map_err(|m| library::api_error("server_error", m))?;
+    library::list_games_for_ui(&cfg, system.as_deref(), &root).await
 }
 
 /// First-run pairing (issue #5 part 3): exchange the one-time code

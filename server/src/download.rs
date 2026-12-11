@@ -53,7 +53,7 @@ fn token_matches(expected: &str, supplied: &str) -> bool {
     diff == 0
 }
 
-fn require_token(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
+pub(crate) fn require_token(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
     let Some(expected) = &state.token else {
         return Err(err(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -406,6 +406,7 @@ mod tests {
             root,
             token: token.map(str::to_string),
             pairing: crate::pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(crate::metadata::MetadataStore::empty()),
         });
         (app, Fixture { tmp, pool, game_id })
     }

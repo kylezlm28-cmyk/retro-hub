@@ -118,6 +118,145 @@ pub async fn list_games(cfg: &ClientConfig, system: Option<&str>) -> Result<Vec<
         .map_err(|e| api_error("bad_response", format!("cannot read game list: {e}")))
 }
 
+/// One game as the UI receives it (issue #21): the server record
+/// (with optional metadata) plus `cached`, which is computed here
+/// from the local cache -- never stored on the server. The server's
+/// `cover`/`art` endpoint paths have already been replaced with
+/// `data:` URLs by the time a `ClientGame` exists, so the web view
+/// only ever sees `data:` images (the CSP allows `data:`/`blob:`).
+#[derive(Debug, Clone, Serialize)]
+pub struct ClientGame {
+    #[serde(flatten)]
+    pub game: Game,
+    pub cached: bool,
+}
+
+/// Largest cover/art the client will inline as a data URL.
+const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+const IMAGE_MIMES: [&str; 5] = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+];
+
+/// Only the server's own image endpoints may be fetched: a fixed
+/// `/api/games/{id}/image/{cover,art}` shape, no scheme, no query,
+/// no traversal. Anything else (a hostile or buggy server replying
+/// with an outside URL) is dropped, never followed.
+pub fn is_safe_image_path(path: &str) -> bool {
+    if path.contains(['?', '#', '\\', ':', '%']) || path.contains("..") || path.contains("//") {
+        return false;
+    }
+    let Some(rest) = path.strip_prefix("/api/games/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let Some(id) = parts.next() else { return false };
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    matches!(parts.next(), Some("image"))
+        && matches!(parts.next(), Some("cover" | "art"))
+        && parts.next().is_none()
+}
+
+/// `data:{mime};base64,...` for already-fetched image bytes.
+pub fn data_url(mime: &str, bytes: &[u8]) -> Option<String> {
+    if !IMAGE_MIMES.contains(&mime) || bytes.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    Some(format!("data:{mime};base64,{}", base64_encode(bytes)))
+}
+
+/// Minimal standard base64 (with padding); kept local so the client
+/// gains no new dependency or network surface.
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Fetch one cover/art through the paired (bearer) channel and
+/// inline it as a data URL. Any failure (missing art, oversized,
+/// wrong type, unreachable) yields `None`: the UI then shows its
+/// typeset fallback instead of failing the whole list.
+async fn fetch_image_data_url(cfg: &ClientConfig, server_path: &str) -> Option<String> {
+    if !is_safe_image_path(server_path) {
+        return None;
+    }
+    let client = client().ok()?;
+    let url = format!("{}{server_path}", cfg.server_url);
+    let response = authed(client.get(url), cfg).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let mime = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|m| IMAGE_MIMES.contains(&m.as_str()))?;
+    let bytes = response.bytes().await.ok()?;
+    data_url(&mime, &bytes)
+}
+
+/// The list the UI gets: server games + optional metadata, images
+/// inlined as data URLs, and `cached` from the local cache. Image
+/// failures degrade per game; list failures keep the exact
+/// `ApiError` kinds the UI already handles (issue #5 part 2).
+pub async fn list_games_for_ui(
+    cfg: &ClientConfig,
+    system: Option<&str>,
+    cache_root: &Path,
+) -> Result<Vec<ClientGame>, ApiError> {
+    let mut games = list_games(cfg, system).await?;
+    let cached_ids = crate::cache::cached_game_ids(cache_root);
+    for game in &mut games {
+        if let Some(path) = game.cover.clone() {
+            game.cover = fetch_image_data_url(cfg, &path).await;
+        }
+        if let Some(path) = game.art.clone() {
+            game.art = fetch_image_data_url(cfg, &path).await;
+        }
+    }
+    Ok(games
+        .into_iter()
+        .map(|game| ClientGame {
+            cached: cached_ids.contains(&game.id),
+            game,
+        })
+        .collect())
+}
+
 /// Pairing code as typed (`4821-7730`) -> bare digits for the wire.
 pub fn normalize_pairing_code(input: &str) -> Result<String, String> {
     let digits: String = input
@@ -413,6 +552,198 @@ mod tests {
             ..ClientConfig::default()
         };
         require_token(&cfg).expect("token set");
+    }
+
+    #[test]
+    fn base64_and_data_url_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"fake-jpeg"), "ZmFrZS1qcGVn");
+        assert_eq!(
+            data_url("image/jpeg", b"\xff\xd8\xff").expect("jpeg data url"),
+            "data:image/jpeg;base64,/9j/"
+        );
+        // Only image types inline; anything else is dropped.
+        assert_eq!(data_url("text/html", b"<script>"), None);
+        assert_eq!(
+            data_url("image/jpeg", &vec![0u8; MAX_IMAGE_BYTES + 1]),
+            None
+        );
+    }
+
+    #[test]
+    fn only_the_servers_own_image_paths_are_fetched() {
+        assert!(is_safe_image_path("/api/games/7/image/cover"));
+        assert!(is_safe_image_path("/api/games/7/image/art"));
+        for bad in [
+            "https://evil.example/cover.jpg",
+            "http://127.0.0.1:3000/api/games/7/image/cover",
+            "/api/games/7/image/cover?file=../secret",
+            "/api/games/../image/cover",
+            "/api/games/7/download?file=0",
+            "/api/games/7/image/banner",
+            "/api/games/x/image/cover",
+            "/api/games/7/image/cover/extra",
+            "covers/full.jpg",
+            "",
+        ] {
+            assert!(!is_safe_image_path(bad), "{bad:?} must be rejected");
+        }
+    }
+
+    fn bare_game(id: i64, title: &str) -> Game {
+        Game {
+            id,
+            system_id: "xbox360".to_string(),
+            title: title.to_string(),
+            rel_path: format!("xbox360/{title}.iso"),
+            kind: retro_hub_core::GameKind::File,
+            size_bytes: 10,
+            modified_unix: 0,
+            sha256: None,
+            hash_state: retro_hub_core::HashState::Done,
+            genre: None,
+            year: None,
+            developer: None,
+            description: None,
+            cover: None,
+            art: None,
+            last_played_unix: None,
+        }
+    }
+
+    /// Loopback stand-in for the server API: serves the game list,
+    /// one JPEG cover, a 404 art, and records every request line.
+    async fn serve_list_and_images(
+        games_json: String,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let handle = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for _ in 0..3 {
+                let (mut socket, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 8192];
+                let mut request = Vec::new();
+                loop {
+                    let n = socket.read(&mut buf).await.expect("read");
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                    if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&request).into_owned();
+                seen.push(text.clone());
+                let (status, content_type, body): (&str, &str, Vec<u8>) =
+                    if text.contains("GET /api/games?") || text.contains("GET /api/games ") {
+                        ("200 OK", "application/json", games_json.as_bytes().to_vec())
+                    } else if text.contains("/image/cover") {
+                        ("200 OK", "image/jpeg", vec![0xff, 0xd8, 0xff])
+                    } else {
+                        ("404 Not Found", "text/plain", b"not found".to_vec())
+                    };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.expect("write");
+                socket.write_all(&body).await.expect("write body");
+            }
+            seen
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn ui_list_inlines_images_marks_cached_and_drops_hostile_paths() {
+        let mut full = bare_game(7, "Full");
+        full.genre = Some("Shooter".to_string());
+        full.year = Some(2007);
+        full.developer = Some("Example Studio".to_string());
+        full.description = Some("One short sentence.".to_string());
+        full.cover = Some("/api/games/7/image/cover".to_string());
+        full.art = Some("/api/games/7/image/art".to_string());
+        full.last_played_unix = Some(1_700_000_100);
+        let bare = bare_game(8, "Bare");
+        let mut hostile = bare_game(9, "Hostile");
+        hostile.cover = Some("https://evil.example/steal.jpg".to_string());
+        let games_json = serde_json::to_string(&vec![full, bare, hostile]).expect("games json");
+
+        // Local cache: only game 7 is downloaded (marker + content).
+        let root = std::env::temp_dir().join(format!("retro-hub-ui-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cached_dir = root.join("7");
+        std::fs::create_dir_all(&cached_dir).expect("cache dir");
+        std::fs::write(cached_dir.join("disc.iso"), b"0123456789").expect("disc");
+        std::fs::write(cached_dir.join(".last_used"), "10").expect("marker");
+
+        let (base, server) = serve_list_and_images(games_json).await;
+        let cfg = ClientConfig {
+            server_url: base,
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        };
+        let games = list_games_for_ui(&cfg, Some("xbox360"), &root)
+            .await
+            .expect("ui list");
+        let requests = server.await.expect("server");
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(games.len(), 3);
+        let full = &games[0];
+        assert!(full.cached, "game 7 has a marked cache folder with content");
+        assert_eq!(full.game.genre.as_deref(), Some("Shooter"));
+        assert_eq!(full.game.year, Some(2007));
+        // CSP delivery: a data: URL (allowed by img-src data:), never
+        // the server path and never an http URL.
+        assert_eq!(
+            full.game.cover.as_deref(),
+            Some("data:image/jpeg;base64,/9j/")
+        );
+        assert_eq!(full.game.art, None, "404 art falls back to no art");
+
+        let bare = &games[1];
+        assert!(!bare.cached, "game 8 was never downloaded");
+        assert_eq!(bare.game.genre, None);
+        assert_eq!(bare.game.cover, None);
+
+        let hostile = &games[2];
+        assert!(!hostile.cached);
+        assert_eq!(
+            hostile.game.cover, None,
+            "outside URL is dropped, not fetched"
+        );
+
+        // Flat JSON the UI reads: cached sits beside the game fields.
+        let json = serde_json::to_string(&games[0]).expect("client game json");
+        assert!(json.contains("\"cached\":true"), "{json}");
+        assert!(json.contains("\"genre\":\"Shooter\""), "{json}");
+        assert!(json.contains("data:image/jpeg;base64,/9j/"), "{json}");
+
+        // Exactly 3 requests (list + cover + art): the hostile cover
+        // was never fetched, and the image fetch carried the token.
+        assert_eq!(requests.len(), 3, "requests: {requests:?}");
+        assert!(
+            requests.iter().all(|r| !r.contains("evil.example")),
+            "no request to the hostile URL: {requests:?}"
+        );
+        let image_request = requests
+            .iter()
+            .find(|r| r.contains("/image/cover"))
+            .expect("cover request");
+        assert!(
+            image_request
+                .to_lowercase()
+                .contains("authorization: bearer secret"),
+            "image fetch uses the paired channel: {image_request}"
+        );
     }
 
     #[test]

@@ -39,6 +39,31 @@ pub struct Game {
     pub modified_unix: i64,
     pub sha256: Option<String>,
     pub hash_state: HashState,
+    /// Optional display metadata (issue #21 phase 1). All of these
+    /// are `None` for games without metadata and are then omitted
+    /// from the JSON, so old payloads and old clients are unaffected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub developer: Option<String>,
+    /// One short sentence about the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Portrait box art. On the server this is an internal image
+    /// endpoint path (`/api/games/{id}/image/cover`); the client
+    /// replaces it with a `data:` URL before the UI ever sees it.
+    /// Never a server `http://` URL: the client CSP forbids those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    /// Landscape background art; same rules as `cover`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
+    /// When the game was last played, on the server's clock. Low
+    /// priority: the client also tracks this locally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_played_unix: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,10 +159,66 @@ mod tests {
             modified_unix: 1_700_000_000,
             sha256: None,
             hash_state: HashState::Deferred,
+            genre: None,
+            year: None,
+            developer: None,
+            description: None,
+            cover: None,
+            art: None,
+            last_played_unix: None,
         };
         let json = serde_json::to_string(&game).expect("serialize");
         let back: Game = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, game);
         assert!(json.contains("\"deferred\""), "json: {json}");
+        // No metadata: the new fields are omitted entirely, so the
+        // payload is byte-compatible with the pre-#21 shape.
+        for field in [
+            "genre",
+            "year",
+            "developer",
+            "description",
+            "\"cover\"",
+            "\"art\"",
+            "last_played_unix",
+            "cached",
+        ] {
+            assert!(
+                !json.contains(field),
+                "no-metadata json leaked {field}: {json}"
+            );
+        }
+    }
+
+    #[test]
+    fn game_with_full_metadata_roundtrips_and_old_json_defaults_to_none() {
+        let json = r#"{"id":7,"system_id":"xbox360","title":"Example Game","rel_path":"xbox360/example.iso","kind":"file","size_bytes":123,"modified_unix":1700000000,"sha256":null,"hash_state":"done"}"#;
+        let old: Game = serde_json::from_str(json).expect("old payload");
+        assert_eq!(old.genre, None);
+        assert_eq!(old.cover, None);
+        assert_eq!(old.last_played_unix, None);
+
+        let mut full = old.clone();
+        full.genre = Some("Shooter".to_string());
+        full.year = Some(2007);
+        full.developer = Some("Example Studio".to_string());
+        full.description = Some("One short sentence.".to_string());
+        full.cover = Some("/api/games/7/image/cover".to_string());
+        full.art = Some("/api/games/7/image/art".to_string());
+        full.last_played_unix = Some(1_700_000_100);
+        let encoded = serde_json::to_string(&full).expect("serialize");
+        for field in [
+            "\"genre\":\"Shooter\"",
+            "\"year\":2007",
+            "\"developer\":\"Example Studio\"",
+            "\"description\":\"One short sentence.\"",
+            "\"cover\":\"/api/games/7/image/cover\"",
+            "\"art\":\"/api/games/7/image/art\"",
+            "\"last_played_unix\":1700000100",
+        ] {
+            assert!(encoded.contains(field), "missing {field}: {encoded}");
+        }
+        let back: Game = serde_json::from_str(&encoded).expect("deserialize");
+        assert_eq!(back, full);
     }
 }

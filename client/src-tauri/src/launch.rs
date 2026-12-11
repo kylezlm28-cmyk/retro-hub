@@ -87,6 +87,13 @@ mod tests {
                 modified_unix: 0,
                 sha256: None,
                 hash_state: HashState::Deferred,
+                genre: None,
+                year: None,
+                developer: None,
+                description: None,
+                cover: None,
+                art: None,
+                last_played_unix: None,
             },
             files: names
                 .iter()
