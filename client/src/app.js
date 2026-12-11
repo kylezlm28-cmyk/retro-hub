@@ -838,7 +838,7 @@ function renderShelf(games) {
 }
 
 function paintBackdrop() {
-  const plain = () => setBackdrop(hexToRgb(SETTINGS_COLOR), null, "plain");
+  const plain = () => { setBackdrop(hexToRgb(SETTINGS_COLOR), null, "plain"); syncMusic(); };
   if (currentScreen === "settings") {
     setBackdrop(hexToRgb(MENU_ROOMS[menuCategory]), null, "menu");
   } else if (noticeActive) {
@@ -860,6 +860,8 @@ function paintBackdrop() {
     }
     // Cover still loading: keep the current color, its load event paints.
   }
+  // Every backdrop repaint is a room/screen change: follow it with music.
+  syncMusic();
 }
 
 let rowScroll = 0;
@@ -1300,6 +1302,9 @@ const avatars = [
 const colors = [["Blue", "#3f6fd1"], ["Violet", "#7c51ad"], ["Teal", "#267c72"],
   ["Amber", "#a45527"], ["Moss", "#426b32"], ["Berry", "#a33a61"]];
 const savedProfile = Object.assign({ name: "Player 1", color: 0, avatar: 0 }, readStore("retro-hub.profile", {}));
+// Room music settings ride along with the profile (issue #28):
+// on at a moderate volume unless the stored profile says otherwise.
+Object.assign(savedProfile, RetroNav.normalizeMusicSettings(savedProfile));
 const draftProfile = { ...savedProfile };
 let menuCategory = "server";
 let menuOrigin = null;
@@ -1358,6 +1363,110 @@ function makeOptions(group, name, choices, glyph) {
   });
 }
 
+// ---- Background music (issue #28) ----
+//
+// One looping CC0 track per system room (RetroNav.MUSIC_TRACKS,
+// files in audio/). Two <audio> elements trade places for the
+// ~600 ms crossfade when the room changes. Nothing plays before
+// the first input (autoplay policy) and nothing plays while a
+// game is launching or running: play() suspends the music, a
+// failed launch brings it back, and refocusing the client window
+// after a game brings it back too. While Settings is open the
+// draft values preview live; leaving without saving restores the
+// saved ones (syncMusic reads savedProfile off the home screens).
+const MUSIC_CROSSFADE_MS = 600;
+const musicEls = [field("music-a"), field("music-b")];
+let musicActiveEl = musicEls[0];
+let musicTrack = null; // system id loaded on musicActiveEl
+let musicUnlocked = false;
+let musicGameSuspended = false;
+let musicRoom = null; // last home room; Settings keeps playing it
+
+function musicSettingsNow() {
+  return currentScreen === "settings" ? draftProfile : savedProfile;
+}
+
+function musicRoomNow() {
+  if (currentScreen === "library") return activeSystem;
+  if (currentScreen === "systems") {
+    const sys = systems[sysIndex];
+    return sys ? sys.id : null;
+  }
+  return musicRoom;
+}
+
+function fadeMusicTo(el, target, done) {
+  if (el._musicFade) cancelAnimationFrame(el._musicFade);
+  const from = el.volume;
+  const started = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, (now - started) / MUSIC_CROSSFADE_MS);
+    el.volume = Math.max(0, Math.min(1, from + (target - from) * t));
+    if (t < 1) el._musicFade = requestAnimationFrame(step);
+    else { el._musicFade = null; if (done) done(); }
+  };
+  el._musicFade = requestAnimationFrame(step);
+}
+
+function playMusicEl(el) {
+  // A rejected play() (autoplay policy, missing file) just stays
+  // paused; the next syncMusic() retries when something can change.
+  const pending = el.play();
+  if (pending && pending.catch) pending.catch(() => {});
+}
+
+function syncMusic() {
+  const room = musicRoomNow();
+  if (room) musicRoom = room;
+  const gain = RetroNav.musicGain(musicSettingsNow());
+  const want = musicUnlocked && !musicGameSuspended && gain > 0
+    && RetroNav.musicTrackFor(room) ? room : null;
+  if (want === musicTrack) {
+    if (want) {
+      // Retry play() on every sync (L2), but only re-ramp the volume
+      // when it is not already at the target (sync runs per input).
+      if (musicActiveEl.paused) playMusicEl(musicActiveEl);
+      if (Math.abs(musicActiveEl.volume - gain) > 0.01) fadeMusicTo(musicActiveEl, gain);
+    }
+    return;
+  }
+  const outgoing = musicActiveEl;
+  if (want) {
+    const incoming = outgoing === musicEls[0] ? musicEls[1] : musicEls[0];
+    incoming.src = RetroNav.musicTrackFor(want);
+    incoming.volume = 0;
+    playMusicEl(incoming);
+    fadeMusicTo(incoming, gain);
+    musicActiveEl = incoming;
+  }
+  musicTrack = want;
+  if (outgoing.src) fadeMusicTo(outgoing, 0, () => outgoing.pause());
+}
+
+function unlockMusic() {
+  // No early return (#33 L2): a gamepad press unlocks the flag but
+  // is not a trusted autostart gesture everywhere, so every trusted
+  // input (keydown/pointerdown, and pad input via pollGamepad)
+  // re-runs syncMusic and retries play() until it actually starts.
+  musicUnlocked = true;
+  syncMusic();
+}
+window.addEventListener("keydown", unlockMusic);
+window.addEventListener("pointerdown", unlockMusic);
+
+field("music-toggle").addEventListener("click", () => {
+  draftProfile.musicOn = !draftProfile.musicOn;
+  syncRows();
+  setDirty(hasConfigDraft() || hasProfileDraft());
+  syncMusic();
+});
+field("music-volume-btn").addEventListener("click", () => {
+  draftProfile.musicVolume = RetroNav.nextVolumeStep(draftProfile.musicVolume);
+  syncRows();
+  setDirty(hasConfigDraft() || hasProfileDraft());
+  syncMusic();
+});
+
 function setDirty(value, text = value ? "Unsaved" : "Saved") {
   saveState.textContent = text;
   saveState.dataset.good = text === "Saved" ? "true" : "false";
@@ -1370,7 +1479,9 @@ function hasConfigDraft() {
 function hasProfileDraft() {
   return profileInput.value.trim() !== savedProfile.name
     || draftProfile.color !== savedProfile.color
-    || draftProfile.avatar !== savedProfile.avatar;
+    || draftProfile.avatar !== savedProfile.avatar
+    || draftProfile.musicOn !== savedProfile.musicOn
+    || draftProfile.musicVolume !== savedProfile.musicVolume;
 }
 
 function formatCache(value) {
@@ -1388,7 +1499,9 @@ function syncRows() {
     token: field("token").value ? "••••••••" : isPaired ? "Saved" : "Optional",
     "xenia-path": path ? path.split(/[\\/]/).at(-1) : "Automatic",
     "cache-limit": formatCache(field("cache-limit").value),
-    "profile-input": profileInput.value.trim() || "Player 1"
+    "profile-input": profileInput.value.trim() || "Player 1",
+    "music-on": draftProfile.musicOn ? "On" : "Off",
+    "music-volume": draftProfile.musicVolume + "%"
   };
   menu.querySelectorAll("[data-value]").forEach(el => { el.textContent = values[el.dataset.value]; });
   drawProfile();
@@ -1434,6 +1547,10 @@ function setCategory(category, animate = true) {
 function openMenu(mode = "settings") {
   if (busy) return;
   if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement : null;
+  // Music drafts start from the saved values each time the menu opens.
+  draftProfile.musicOn = savedProfile.musicOn;
+  draftProfile.musicVolume = savedProfile.musicVolume;
+  syncRows(); // rows must show the reset draft, not a stale unsaved one (#33 L1)
   menuMode = mode;
   menu.dataset.menuMode = mode;
   menuTitle.textContent = mode === "profile" ? "Profile" : "Settings";
@@ -1552,6 +1669,7 @@ function saveSettings(event) {
     draftProfile.name = profileInput.value.trim().slice(0, 16) || "Player 1";
     Object.assign(savedProfile, draftProfile);
     writeStore("retro-hub.profile", savedProfile);
+    syncMusic();
     syncRows();
     const hasOtherDrafts = menuMode === "profile" && hasConfigDraft();
     if (!hasOtherDrafts) formInputs.forEach(el => delete el.dataset.changed);
@@ -1806,6 +1924,9 @@ function pollGamepad() {
     if (p && p.connected) { pad = p; break; }
   }
   if (!pad) return;
+  // First pad input counts as the gesture that unlocks room music.
+  if (!musicUnlocked && (pad.buttons.some((b) => RetroNav.buttonPressed(b))
+    || Math.abs(pad.axes[0] || 0) > 0.5 || Math.abs(pad.axes[1] || 0) > 0.5)) unlockMusic();
   const dirs = [
     [14, "left"], [15, "right"], [12, "up"], [13, "down"],
   ];
@@ -1879,6 +2000,11 @@ async function play(gameId, title) {
   job = { id: gameId, title, pct: 0, text: "Getting ready" };
   setStatus("");
   renderPlayState(true);
+  // Launching a game silences the room; it stays silent while the
+  // emulator runs and returns when the client window is refocused
+  // (or right away when the launch fails, in the catch below).
+  musicGameSuspended = true;
+  syncMusic();
   try {
     const result = await invoke("play_game", { gameId });
     startedId = gameId;
@@ -1891,6 +2017,8 @@ async function play(gameId, title) {
     setStatus(started);
     setTimeout(() => { if (statusEl.textContent === started) setStatus(""); }, 8000);
   } catch (e) {
+    musicGameSuspended = false;
+    syncMusic();
     playError = { id: gameId, text: "Could not start: " + e };
     const focused = currentGames[focusedIndex];
     if (currentScreen !== "library" || !focused || focused.id !== gameId) {
@@ -1928,6 +2056,12 @@ profileBtn.addEventListener("click", () => openMenu("profile"));
 backBtn.addEventListener("click", goBack);
 systemBtn.addEventListener("click", () => { if (!busy) navigate("systems", "back"); });
 window.addEventListener("focus", refreshQuietly);
+// Back in the client window after a game: bring the room music back.
+window.addEventListener("focus", () => {
+  if (!musicGameSuspended) return;
+  musicGameSuspended = false;
+  syncMusic();
+});
 if (isPreview) previewBadge.hidden = false;
 function updateClock() {
   const now = new Date();

@@ -14,6 +14,9 @@ cp src/*.html src/*.js src/*.css preview-dist/
 # Shipped controller cutouts (also in the app bundle, from 'self').
 mkdir preview-dist/controllers
 cp src/controllers/*.png preview-dist/controllers/
+# Shipped room-music tracks (also in the app bundle, from 'self').
+mkdir preview-dist/audio
+cp src/audio/*.ogg src/audio/LICENSES.txt src/audio/manifest.json preview-dist/audio/
 # Third-party boxarts for design mockups only: preview, never the app bundle.
 mkdir preview-dist/covers
 cp preview-covers/*.png preview-covers/*.jpg preview-dist/covers/

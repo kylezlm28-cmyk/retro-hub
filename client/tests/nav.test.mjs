@@ -95,6 +95,93 @@ test("lastPlayedSystemIndex picks the most recently played system", () => {
   assert.equal(RetroNav.lastPlayedSystemIndex(never, playedAt), 0);
 });
 
+test("musicTrackFor maps each of the 9 rooms to its own bundled file", () => {
+  // Keyed by the client system id (app.js SYSTEM_INFO). The Mega
+  // Drive room id is "genesis" even though its file kept the
+  // master's megadrive.ogg name (PR #33 review, M1).
+  const expected = {
+    nes: "audio/nes.ogg",
+    snes: "audio/snes.ogg",
+    gba: "audio/gba.ogg",
+    n64: "audio/n64.ogg",
+    gamecube: "audio/gamecube.ogg",
+    ps1: "audio/ps1.ogg",
+    ps2: "audio/ps2.ogg",
+    xbox360: "audio/xbox360.ogg",
+    genesis: "audio/megadrive.ogg",
+  };
+  for (const [id, file] of Object.entries(expected)) {
+    assert.equal(RetroNav.musicTrackFor(id), file, id + " -> " + file);
+  }
+  assert.equal(new Set(Object.values(expected)).size, 9, "no two rooms share a track");
+});
+
+test("every system id the client knows has a track (regression: genesis was silent)", () => {
+  // Mirrors the SYSTEM_INFO keys in app.js. If a system is added
+  // there, this list must gain it too — with a track or an explicit
+  // silent expectation below.
+  const knownIds = ["xbox360", "snes", "gba", "ps1", "ps2", "n64", "genesis", "nes", "gamecube"];
+  for (const id of knownIds) {
+    assert.ok(RetroNav.musicTrackFor(id), id + " must not stay silent by accident");
+  }
+  assert.equal(RetroNav.musicTrackFor("genesis"), "audio/megadrive.ogg");
+  // Explicit silent expectations: ids outside the known list.
+  for (const id of ["atari2600", "megadrive", "sega-genesis"]) {
+    assert.equal(RetroNav.musicTrackFor(id), null, id + " stays silent on purpose");
+  }
+});
+
+test("musicTrackFor stays silent for systems without a track", () => {
+  assert.equal(RetroNav.musicTrackFor("atari2600"), null);
+  assert.equal(RetroNav.musicTrackFor(""), null);
+  assert.equal(RetroNav.musicTrackFor(null), null);
+  assert.equal(RetroNav.musicTrackFor(undefined), null);
+});
+
+test("normalizeMusicSettings defaults, clamps and survives garbage", () => {
+  assert.deepEqual(RetroNav.normalizeMusicSettings({}), { musicOn: true, musicVolume: 50 });
+  assert.deepEqual(RetroNav.normalizeMusicSettings(null), { musicOn: true, musicVolume: 50 });
+  assert.deepEqual(RetroNav.normalizeMusicSettings("junk"), { musicOn: true, musicVolume: 50 });
+  assert.deepEqual(
+    RetroNav.normalizeMusicSettings({ musicOn: false, musicVolume: 75 }),
+    { musicOn: false, musicVolume: 75 });
+  assert.deepEqual(
+    RetroNav.normalizeMusicSettings({ musicOn: "off", musicVolume: 250 }),
+    { musicOn: true, musicVolume: 100 });
+  assert.deepEqual(
+    RetroNav.normalizeMusicSettings({ musicVolume: -10 }),
+    { musicOn: true, musicVolume: 0 });
+  assert.deepEqual(
+    RetroNav.normalizeMusicSettings({ musicVolume: 33.6 }),
+    { musicOn: true, musicVolume: 34 });
+});
+
+test("music settings round-trip through the profile store shape", () => {
+  // What app.js saves: normalize -> JSON (localStorage) -> normalize.
+  const saved = RetroNav.normalizeMusicSettings({ musicOn: false, musicVolume: 25 });
+  const restored = RetroNav.normalizeMusicSettings(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(restored, { musicOn: false, musicVolume: 25 });
+  assert.equal(RetroNav.musicGain(restored), 0, "off means silent whichever the volume");
+});
+
+test("nextVolumeStep steps through the scale and wraps", () => {
+  assert.equal(RetroNav.nextVolumeStep(0), 25);
+  assert.equal(RetroNav.nextVolumeStep(25), 50);
+  assert.equal(RetroNav.nextVolumeStep(50), 75);
+  assert.equal(RetroNav.nextVolumeStep(75), 100);
+  assert.equal(RetroNav.nextVolumeStep(100), 0, "past the top wraps to the first step");
+  assert.equal(RetroNav.nextVolumeStep(33), 50, "off-step values snap up");
+  assert.equal(RetroNav.nextVolumeStep(-5), 0);
+});
+
+test("musicGain is the volume percentage, or 0 when off", () => {
+  assert.equal(RetroNav.musicGain({ musicOn: true, musicVolume: 50 }), 0.5);
+  assert.equal(RetroNav.musicGain({ musicOn: true, musicVolume: 100 }), 1);
+  assert.equal(RetroNav.musicGain({ musicOn: true, musicVolume: 0 }), 0);
+  assert.equal(RetroNav.musicGain({ musicOn: false, musicVolume: 80 }), 0);
+  assert.equal(RetroNav.musicGain({}), 0.5, "defaults: on at 50");
+});
+
 test("gamepad edge detection and stick hysteresis", () => {
   const up = (idxs) => idxs.map((i) => ({ pressed: i }));
   assert.equal(RetroNav.edgePressed(up([0]), up([0, 1]), 1), true);
