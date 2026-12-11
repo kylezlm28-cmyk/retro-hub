@@ -355,10 +355,11 @@ fn backup_local(
     let dir = backup_root.join(game_id.to_string()).join(stamp);
     let mut copied = 0;
     for (name, path) in candidate_files(retroarch_dir, target) {
-        if path.is_file() {
-            if fs::create_dir_all(&dir).is_ok() && fs::copy(&path, dir.join(&name)).is_ok() {
-                copied += 1;
-            }
+        if path.is_file()
+            && fs::create_dir_all(&dir).is_ok()
+            && fs::copy(&path, dir.join(&name)).is_ok()
+        {
+            copied += 1;
         }
     }
     copied
