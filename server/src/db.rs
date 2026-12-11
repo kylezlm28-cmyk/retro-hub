@@ -51,11 +51,25 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
              sha1 TEXT,
              size_bytes INTEGER NOT NULL,
              modified_unix INTEGER NOT NULL,
-             fetched_unix INTEGER NOT NULL
+             fetched_unix INTEGER NOT NULL,
+             dat_fingerprint TEXT NOT NULL DEFAULT '',
+             cover_pending INTEGER NOT NULL DEFAULT 0
          )",
     )
     .execute(pool)
     .await?;
+    // Databases created before those columns existed: add them
+    // in place (duplicate-column errors mean already migrated).
+    for alter in [
+        "ALTER TABLE metadata_cache ADD COLUMN dat_fingerprint TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE metadata_cache ADD COLUMN cover_pending INTEGER NOT NULL DEFAULT 0",
+    ] {
+        if let Err(e) = sqlx::query(alter).execute(pool).await {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e);
+            }
+        }
+    }
     for system in SYSTEMS {
         sqlx::query("INSERT OR IGNORE INTO systems (id, name) VALUES (?, ?)")
             .bind(system.id)

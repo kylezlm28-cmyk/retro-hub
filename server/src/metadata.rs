@@ -261,6 +261,10 @@ async fn serve_image(
     if let Ok(value) = axum::http::HeaderValue::from_str("private, max-age=3600") {
         response.headers_mut().insert(header::CACHE_CONTROL, value);
     }
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
     response
 }
 

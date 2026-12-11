@@ -26,13 +26,19 @@
 //! are cached in the `metadata_cache` table keyed by `rel_path`
 //! plus the file's size/mtime, so a changed file re-matches.
 //!
-//! Outbound safety: every fetch is size-capped before anything is
-//! written (`MAX_IMAGE_BYTES`, the #21 cap), cover bytes must sniff
-//! as a real image, cover files live under one server-owned dir
-//! named by hash (never by user input), and ROM files are only
-//! ever read. Transient failures (offline, 5xx, timeout) cache
-//! nothing so a later listing retries; a definitive miss (DAT no
-//! hit + Hasheous 404) caches a miss row.
+//! Outbound safety: every fetch is streamed with a hard byte cap
+//! (`MAX_IMAGE_BYTES` for covers, `MAX_JSON_BYTES` for Hasheous),
+//! never buffered whole first; redirects are not followed. Cover
+//! bytes must sniff as a real image, cover files live under one
+//! server-owned dir named by hash (never by user input), and ROM
+//! files are only ever read. Transient failures (offline, 5xx,
+//! timeout, oversized body) cache nothing so a later listing
+//! retries; a definitive miss (DAT no hit + Hasheous 404) caches a
+//! miss row. A hit whose cover fetch fails transiently keeps its
+//! row but stays `cover_pending`, so warming retries the cover
+//! after `COVER_RETRY_SECS` instead of treating it as final.
+//! Cache rows also carry the DAT fingerprint: adding or updating a
+//! DAT invalidates rows matched under the old fingerprint.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -57,6 +63,12 @@ const MAX_DAT_BYTES: u64 = 64 * 1024 * 1024;
 /// row keeps the text metadata, loses the file) past this size.
 pub const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Hard cap for one Hasheous JSON reply, enforced while streaming.
+const MAX_JSON_BYTES: u64 = 256 * 1024;
+/// A pending cover is retried at most this often (seconds): the
+/// row is fresh for text metadata, but `needs_warm` asks again
+/// once the last cover attempt is this old.
+const COVER_RETRY_SECS: i64 = 3600;
 const USER_AGENT: &str = "RetroHub/0.1 (self-hosted local server; keyless metadata opt-in)";
 const HASHEOUS_LOOKUP: &str = "https://hasheous.org/api/v1/Lookup/ByHash";
 const THUMBNAILS_BASE: &str = "https://raw.githubusercontent.com/libretro-thumbnails";
@@ -175,6 +187,13 @@ pub fn parse_dat(text: &str, source: &str) -> Vec<DatEntry> {
     let mut cursor = 0;
     while let Some(rel) = text[cursor..].find("<game") {
         let start = cursor + rel;
+        // Exact element only: `<game ` or `<game>`, never
+        // `<gameboy ...>` or similar lookalikes.
+        let next = text[start + 5..].chars().next();
+        if !matches!(next, Some(' ' | '\t' | '\r' | '\n' | '>')) {
+            cursor = start + 5;
+            continue;
+        }
         let Some(tag_end) = text[start..].find('>') else {
             break;
         };
@@ -248,9 +267,59 @@ fn dat_source_label(file_name: &str) -> String {
 #[derive(Debug, Default, Clone)]
 pub struct DatIndex {
     entries: Vec<DatEntry>,
+    /// Hash of the DAT files (names+sizes+mtimes) and entries this
+    /// index was built from; `""` when no DAT is loaded at all, so
+    /// Hasheous-only rows stay valid and any DAT change (add,
+    /// update, remove) mismatches rows cached under another set.
+    fingerprint: String,
+}
+
+fn fingerprint_parts(parts: &[String]) -> String {
+    if parts.is_empty() {
+        return String::new();
+    }
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(part.as_bytes());
+        hasher.update(b"\n");
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 impl DatIndex {
+    #[cfg(test)]
+    pub fn from_entries(entries: Vec<DatEntry>) -> Self {
+        let parts: Vec<String> = entries
+            .iter()
+            .map(|e| {
+                format!(
+                    "{}|{}|{}|{}|{}|{}|{:?}|{}",
+                    e.source,
+                    e.game_name,
+                    e.rom_name,
+                    e.description.as_deref().unwrap_or(""),
+                    e.crc.as_deref().unwrap_or(""),
+                    e.md5.as_deref().unwrap_or(""),
+                    e.size,
+                    e.sha1.as_deref().unwrap_or("")
+                )
+            })
+            .collect();
+        let fingerprint = fingerprint_parts(&parts);
+        DatIndex {
+            entries,
+            fingerprint,
+        }
+    }
+
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
     pub fn load_dir(dir: &Path) -> Self {
         let mut files: Vec<PathBuf> = Vec::new();
         if let Ok(rd) = std::fs::read_dir(dir) {
@@ -267,14 +336,23 @@ impl DatIndex {
         }
         files.sort();
         let mut entries = Vec::new();
+        let mut file_parts: Vec<String> = Vec::new();
         for path in files {
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let label = dat_source_label(&name);
-            match std::fs::metadata(&path) {
-                Ok(m) if m.len() > MAX_DAT_BYTES => {
+            let meta = std::fs::metadata(&path);
+            if let Ok(m) = &meta {
+                let mtime = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                file_parts.push(format!("{}|{}|{mtime}", path.display(), m.len()));
+                if m.len() > MAX_DAT_BYTES {
                     eprintln!(
                         "keyless metadata: DAT {} too large ({} bytes), skipped",
                         path.display(),
@@ -282,14 +360,33 @@ impl DatIndex {
                     );
                     continue;
                 }
-                _ => {}
             }
             match std::fs::read_to_string(&path) {
                 Ok(text) => entries.extend(parse_dat(&text, &label)),
                 Err(e) => eprintln!("keyless metadata: cannot read DAT {}: {e}", path.display()),
             }
         }
-        DatIndex { entries }
+        // File identity first (an update changes size/mtime even
+        // when entries coincide), then one part per parsed entry.
+        let mut parts = file_parts;
+        for e in &entries {
+            parts.push(format!(
+                "{}|{}|{}|{}|{}|{}|{:?}|{}",
+                e.source,
+                e.game_name,
+                e.rom_name,
+                e.description.as_deref().unwrap_or(""),
+                e.crc.as_deref().unwrap_or(""),
+                e.md5.as_deref().unwrap_or(""),
+                e.size,
+                e.sha1.as_deref().unwrap_or("")
+            ));
+        }
+        let fingerprint = fingerprint_parts(&parts);
+        DatIndex {
+            entries,
+            fingerprint,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -446,6 +543,44 @@ fn parse_hasheous(json: &serde_json::Value) -> Result<HasheousHit, ()> {
     })
 }
 
+/// Shared outbound client settings: short timeout and redirects
+/// never followed (a 3xx is surfaced to the caller as a transient
+/// outcome, so hashes/names never leak to a redirect target).
+fn outbound_client() -> Result<reqwest::Client, ()> {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| ())
+}
+
+/// Read a response body as a stream, aborting as soon as more than
+/// `max` bytes arrive. A chunked or lying-`Content-Length` body
+/// can therefore never buffer unbounded data in memory. `Err(())`
+/// covers both transport errors and cap violations (transient).
+async fn read_capped(mut response: reqwest::Response, max: u64) -> Result<Vec<u8>, ()> {
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let chunk = response.chunk().await.map_err(|_| ())?;
+        let Some(chunk) = chunk else { break };
+        if out.len() as u64 + chunk.len() as u64 > max {
+            return Err(());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// Send one request and stream its body under `max`; returns the
+/// status plus the capped bytes.
+async fn send_capped(request: reqwest::RequestBuilder, max: u64) -> Result<(u16, Vec<u8>), ()> {
+    let response = request.send().await.map_err(|_| ())?;
+    let status = response.status().as_u16();
+    let bytes = read_capped(response, max).await?;
+    Ok((status, bytes))
+}
+
 static LAST_HASHEOUS: Mutex<Option<Instant>> = Mutex::new(None);
 
 async fn fetch_hasheous(hashes: &FileHashes) -> HasheousOutcome {
@@ -462,25 +597,22 @@ async fn fetch_hasheous(hashes: &FileHashes) -> HasheousOutcome {
     if wait > Duration::ZERO {
         tokio::time::sleep(wait).await;
     }
-    let client = match reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-    {
+    let client = match outbound_client() {
         Ok(c) => c,
-        Err(_) => return HasheousOutcome::Transient,
+        Err(()) => return HasheousOutcome::Transient,
     };
     let body = serde_json::json!({
         "crc": hashes.crc, "md5": hashes.md5,
         "sha1": hashes.sha1, "sha256": hashes.sha256,
     });
-    let response = match client.post(HASHEOUS_LOOKUP).json(&body).send().await {
-        Ok(r) => r,
-        Err(_) => return HasheousOutcome::Transient,
-    };
-    match response.status().as_u16() {
+    let (status, bytes) =
+        match send_capped(client.post(HASHEOUS_LOOKUP).json(&body), MAX_JSON_BYTES).await {
+            Ok(pair) => pair,
+            Err(()) => return HasheousOutcome::Transient,
+        };
+    match status {
         404 => HasheousOutcome::NoHit,
-        s if (200..300).contains(&s) => match response.json::<serde_json::Value>().await {
+        s if (200..300).contains(&s) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
             Ok(json) => match parse_hasheous(&json) {
                 Ok(hit) => HasheousOutcome::Hit(Box::new(hit)),
                 Err(()) => HasheousOutcome::Transient,
@@ -517,34 +649,22 @@ async fn fetch_thumbnail(system_id: &str, canonical_name: &str) -> ThumbOutcome 
     let Some(url) = thumbnail_url(system_id, canonical_name) else {
         return ThumbOutcome::NoHit;
     };
-    let client = match reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-    {
+    fetch_thumbnail_url(&url).await
+}
+
+async fn fetch_thumbnail_url(url: &str) -> ThumbOutcome {
+    let client = match outbound_client() {
         Ok(c) => c,
-        Err(_) => return ThumbOutcome::Transient,
+        Err(()) => return ThumbOutcome::Transient,
     };
-    let response = match client.get(&url).send().await {
-        Ok(r) => r,
-        Err(_) => return ThumbOutcome::Transient,
+    let (status, bytes) = match send_capped(client.get(url), crate::metadata::MAX_IMAGE_BYTES).await
+    {
+        Ok(pair) => pair,
+        Err(()) => return ThumbOutcome::Transient,
     };
-    match response.status().as_u16() {
+    match status {
         404 => ThumbOutcome::NoHit,
-        s if (200..300).contains(&s) => {
-            if response
-                .content_length()
-                .is_some_and(|n| n > crate::metadata::MAX_IMAGE_BYTES)
-            {
-                return ThumbOutcome::Transient;
-            }
-            match response.bytes().await {
-                Ok(bytes) if bytes.len() as u64 <= crate::metadata::MAX_IMAGE_BYTES => {
-                    ThumbOutcome::Found(bytes.to_vec())
-                }
-                _ => ThumbOutcome::Transient,
-            }
-        }
+        s if (200..300).contains(&s) => ThumbOutcome::Found(bytes),
         _ => ThumbOutcome::Transient,
     }
 }
@@ -626,6 +746,19 @@ pub struct CacheRow {
     pub size_bytes: i64,
     pub modified_unix: i64,
     pub fetched_unix: i64,
+    /// DAT set this row was matched under (`""` = no DATs loaded).
+    pub dat_fingerprint: String,
+    /// 1 while a cover attempt still owes a retry (transient
+    /// fetch, non-image bytes, or a failed store). The text
+    /// metadata is final; only the cover retries, after the TTL.
+    pub cover_pending: i64,
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 impl CacheRow {
@@ -633,10 +766,19 @@ impl CacheRow {
         self.canonical_name.is_none()
     }
 
-    /// A row decides this exact file (size + mtime); a changed
-    /// file re-matches on the next listing.
-    fn fresh_for(&self, game: &Game) -> bool {
-        self.size_bytes == game.size_bytes as i64 && self.modified_unix == game.modified_unix
+    /// A row decides this exact file (size + mtime) under this
+    /// exact DAT set; a changed file or DAT re-matches on the
+    /// next listing.
+    fn fresh_for(&self, game: &Game, dat_fingerprint: &str) -> bool {
+        self.size_bytes == game.size_bytes as i64
+            && self.modified_unix == game.modified_unix
+            && self.dat_fingerprint == dat_fingerprint
+    }
+
+    /// A pending cover becomes retryable once its last attempt
+    /// is older than the backoff window.
+    fn cover_retry_due(&self) -> bool {
+        self.cover_pending != 0 && now_unix().saturating_sub(self.fetched_unix) >= COVER_RETRY_SECS
     }
 }
 
@@ -651,8 +793,9 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
     sqlx::query(
         "INSERT INTO metadata_cache
              (rel_path, canonical_name, source, genre, year, developer, description,
-              cover_file, crc, md5, sha1, size_bytes, modified_unix, fetched_unix)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              cover_file, crc, md5, sha1, size_bytes, modified_unix, fetched_unix,
+              dat_fingerprint, cover_pending)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(rel_path) DO UPDATE SET
              canonical_name = excluded.canonical_name,
              source = excluded.source,
@@ -666,7 +809,9 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
              sha1 = excluded.sha1,
              size_bytes = excluded.size_bytes,
              modified_unix = excluded.modified_unix,
-             fetched_unix = excluded.fetched_unix",
+             fetched_unix = excluded.fetched_unix,
+             dat_fingerprint = excluded.dat_fingerprint,
+             cover_pending = excluded.cover_pending",
     )
     .bind(&row.rel_path)
     .bind(&row.canonical_name)
@@ -682,6 +827,8 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
     .bind(row.size_bytes)
     .bind(row.modified_unix)
     .bind(row.fetched_unix)
+    .bind(&row.dat_fingerprint)
+    .bind(row.cover_pending)
     .execute(pool)
     .await?;
     Ok(())
@@ -760,7 +907,7 @@ impl KeylessMatcher {
         let Some(row) = rows.get(&game.rel_path) else {
             return;
         };
-        if row.is_miss() || !row.fresh_for(game) {
+        if row.is_miss() || !row.fresh_for(game, self.dats.fingerprint()) {
             return;
         }
         if game.genre.is_none() {
@@ -795,11 +942,32 @@ impl KeylessMatcher {
         }
     }
 
-    /// Whether warming should try this game: matching enabled, the
-    /// game already carries a (sidecar) cover or this exact file
-    /// already has a fresh cache row (hit or miss).
+    /// Whether warming should try this game: matching enabled, no
+    /// cover yet, and either no fresh cache row for this exact
+    /// file under the current DAT set, or a cover still pending
+    /// past its retry window.
     pub fn needs_warm(&self, game: &Game, row: Option<&CacheRow>) -> bool {
-        self.enabled && game.cover.is_none() && row.is_none_or(|r| !r.fresh_for(game))
+        self.enabled
+            && game.cover.is_none()
+            && row
+                .is_none_or(|r| !r.fresh_for(game, self.dats.fingerprint()) || r.cover_retry_due())
+    }
+
+    /// Startup housekeeping: drop leftover `*.tmp` cover writes
+    /// and enforce the cover-store cap once.
+    pub async fn init_store(&self, pool: &SqlitePool) {
+        if !self.enabled {
+            return;
+        }
+        if let Ok(rd) = std::fs::read_dir(&self.covers_dir) {
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "tmp") {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
     }
 
     /// Resolve the serveable cover file for `rel_path` (admin and
@@ -868,6 +1036,10 @@ impl KeylessMatcher {
         for item in &items {
             self.match_one(pool, root, item, hasheous, thumbnail).await;
         }
+        // One eviction pass per batch, so covers also get
+        // reclaimed when the last write in the batch left the
+        // store over the cap (per-cover passes run during warm).
+        let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
         *self.warming.lock().expect("warming lock") = false;
     }
 
@@ -913,10 +1085,7 @@ impl KeylessMatcher {
             None
         };
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
+        let now = now_unix();
         let mut row = CacheRow {
             rel_path: item.rel_path.clone(),
             canonical_name: None,
@@ -932,6 +1101,8 @@ impl KeylessMatcher {
             size_bytes: item.size_bytes as i64,
             modified_unix: item.modified_unix,
             fetched_unix: now,
+            dat_fingerprint: self.dats.fingerprint().to_string(),
+            cover_pending: 0,
         };
 
         // 1. Local DAT identity (hash, then exact ROM filename).
@@ -980,7 +1151,14 @@ impl KeylessMatcher {
         row.canonical_name = Some(canonical_name.clone());
 
         // 3. Cover fallback by canonical name, capped + sniffed.
+        // No stored cover after an attempt (transient fetch,
+        // non-image bytes, failed store, or a 404) stays pending:
+        // the row keeps the text metadata, and warming retries
+        // the cover after COVER_RETRY_SECS instead of caching the
+        // missing cover as final. Systems with no thumbnail repo
+        // never attempt a cover, so they are never pending.
         if thumbnail_repo(&item.system_id).is_some() {
+            row.cover_pending = 1;
             if let ThumbOutcome::Found(bytes) =
                 thumbnail(item.system_id.clone(), canonical_name.clone()).await
             {
@@ -989,6 +1167,7 @@ impl KeylessMatcher {
                         let file_name = cover_file_name(&item.rel_path, ext);
                         if self.store_cover(&file_name, &bytes) {
                             row.cover_file = Some(file_name);
+                            row.cover_pending = 0;
                         }
                     }
                 }
@@ -1060,9 +1239,7 @@ mod tests {
 
     #[test]
     fn dat_lookup_by_hash_or_rom_name() {
-        let index = DatIndex {
-            entries: parse_dat(DAT, "No-Intro DAT"),
-        };
+        let index = DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT"));
         let hashes = FileHashes {
             crc: "352441C2".to_string(),
             md5: "deadbeef".to_string(),
@@ -1211,9 +1388,7 @@ mod tests {
         std::fs::write(root.join("snes/Mystery.sfc"), b"zzz").expect("rom2");
         std::fs::write(root.join("snes/Flaky.sfc"), b"yyy").expect("rom3");
         let covers = root.join("covers");
-        let dats = DatIndex {
-            entries: parse_dat(DAT, "No-Intro DAT"),
-        };
+        let dats = DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT"));
         let matcher = KeylessMatcher::with_dats(covers.clone(), dats);
         let pool = memory_pool().await;
 
@@ -1338,7 +1513,21 @@ mod tests {
         std::fs::create_dir_all(&covers).expect("mkdir");
         std::fs::write(covers.join("a.png"), vec![0u8; 100]).expect("a");
         std::fs::write(covers.join("b.png"), vec![0u8; 100]).expect("b");
-        // Age b.png into the past relative to a.png.
+        // Age a.png one hour into the past; b.png stays newest, so
+        // oldest-first eviction must take a.png and keep b.png.
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(covers.join("a.png"))
+            .expect("open a")
+            .set_modified(old)
+            .expect("age a.png");
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(covers.join("b.png"))
+            .expect("open b")
+            .set_modified(std::time::SystemTime::now())
+            .expect("stamp b.png");
         let pool = memory_pool().await;
         upsert_row(
             &pool,
@@ -1357,6 +1546,8 @@ mod tests {
                 size_bytes: 1,
                 modified_unix: 1,
                 fetched_unix: 1,
+                dat_fingerprint: String::new(),
+                cover_pending: 0,
             },
         )
         .await
@@ -1378,17 +1569,246 @@ mod tests {
                 size_bytes: 1,
                 modified_unix: 1,
                 fetched_unix: 1,
+                dat_fingerprint: String::new(),
+                cover_pending: 0,
             },
         )
         .await
         .expect("row b");
         let evicted = enforce_cache_cap(&pool, &covers, 150).await.expect("cap");
-        assert_eq!(evicted.len(), 1, "one file over the 150-byte cap");
+        assert_eq!(evicted, vec!["a.png".to_string()], "oldest cover evicted");
+        assert!(!covers.join("a.png").exists(), "a.png file removed");
+        assert!(covers.join("b.png").exists(), "newest cover kept");
+        let remaining: u64 = std::fs::read_dir(&covers)
+            .expect("covers")
+            .flatten()
+            .map(|e| e.metadata().expect("meta").len())
+            .sum();
+        assert!(remaining <= 150, "store within cap after eviction");
         let rows = load_rows(&pool).await.expect("rows");
-        let cleared = ["a.png", "b.png"]
-            .iter()
-            .any(|f| rows.values().any(|r| r.cover_file.as_deref() == Some(*f)));
-        assert!(cleared, "the oldest cover's row lost its file");
+        assert_eq!(
+            rows["snes/a.sfc"].cover_file, None,
+            "evicted row lost its cover file"
+        );
+        assert_eq!(
+            rows["snes/b.sfc"].cover_file.as_deref(),
+            Some("b.png"),
+            "kept row keeps its cover file"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dat_scanner_ignores_gameboy_lookalikes() {
+        let text = r#"<datafile><gameboy name="FakeGame"><rom name="Fake (USA).sfc" crc="00000001"/></gameboy><game name="Real"><rom name="Real (USA).sfc" crc="00000002"/></game></datafile>"#;
+        let entries = parse_dat(text, "No-Intro DAT");
+        assert_eq!(entries.len(), 1, "only the exact <game> element parses");
+        assert_eq!(entries[0].rom_name, "Real (USA).sfc");
+    }
+
+    /// Serve one HTTP response on a loopback port; returns its URL.
+    async fn serve_once(response: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let mut req: Vec<u8> = Vec::new();
+                loop {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = sock.write_all(&response).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        format!("http://{addr}/x")
+    }
+
+    fn chunked_response(body: &[u8], chunk: usize) -> Vec<u8> {
+        let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        for part in body.chunks(chunk) {
+            out.extend_from_slice(format!("{:x}\r\n", part.len()).as_bytes());
+            out.extend_from_slice(part);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\n\r\n");
+        out
+    }
+
+    #[tokio::test]
+    async fn streamed_cap_aborts_chunked_oversized_and_redirect_not_followed() {
+        let client = outbound_client().expect("client");
+        // Small chunked body streams through whole.
+        let small = b"\x89PNG\r\n\x1a\nfake-png-bytes";
+        let url = serve_once(chunked_response(small, 4)).await;
+        let response = client.get(&url).send().await.expect("small send");
+        let bytes = read_capped(response, 1024).await.expect("small body");
+        assert_eq!(bytes, small);
+        // Chunked body with no Content-Length, far past the cap:
+        // aborted mid-stream instead of buffered whole.
+        let big = vec![b'a'; 200_000];
+        let url = serve_once(chunked_response(&big, 8192)).await;
+        let (status, result) = {
+            let request = client.get(&url);
+            match send_capped(request, 64 * 1024).await {
+                Ok((s, _)) => (s, false),
+                Err(()) => (0, true),
+            }
+        };
+        assert!(
+            result || status == 0,
+            "oversized chunked body aborted at cap"
+        );
+        // Redirects are not followed: the 302 itself is the reply
+        // (following it would dial the unroutable port and error).
+        let url = serve_once(
+            b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/never\r\nContent-Length: 0\r\n\r\n"
+                .to_vec(),
+        )
+        .await;
+        let (status, _) = send_capped(client.get(&url), 1024)
+            .await
+            .expect("redirect surfaces, not followed");
+        assert_eq!(status, 302);
+    }
+
+    #[tokio::test]
+    async fn warm_transient_thumbnail_stays_pending_and_retries_after_backoff() {
+        let root = tmpdir("pending");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes/Chrono Trigger (USA).sfc"), b"abc").expect("rom");
+        let covers = root.join("covers");
+        let matcher = KeylessMatcher::with_dats(
+            covers.clone(),
+            DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT")),
+        );
+        let pool = memory_pool().await;
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let thumb_calls = AtomicUsize::new(0);
+        async fn warm_once(
+            matcher: &KeylessMatcher,
+            pool: &SqlitePool,
+            root: &Path,
+            thumb_calls: &AtomicUsize,
+            png: &[u8],
+        ) {
+            matcher
+                .warm_with(
+                    pool,
+                    root,
+                    vec![item(root, "snes/Chrono Trigger (USA).sfc")],
+                    &|_h: FileHashes| async { HasheousOutcome::NoHit },
+                    &|_s: String, _n: String| {
+                        let calls = thumb_calls;
+                        let png = png.to_vec();
+                        async move {
+                            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                                ThumbOutcome::Transient
+                            } else {
+                                ThumbOutcome::Found(png)
+                            }
+                        }
+                    },
+                )
+                .await;
+        }
+        warm_once(&matcher, &pool, &root, &thumb_calls, &png).await;
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get("snes/Chrono Trigger (USA).sfc").expect("row");
+        assert_eq!(
+            row.canonical_name.as_deref(),
+            Some("Chrono Trigger (USA).sfc")
+        );
+        assert_eq!(row.cover_file, None);
+        assert_eq!(
+            row.cover_pending, 1,
+            "transient cover stays pending, not final"
+        );
+        let mut game = bare_game("snes/Chrono Trigger (USA).sfc", 3, 1700000000);
+        assert!(
+            !matcher.needs_warm(&game, rows.get(&game.rel_path)),
+            "fresh pending cover backs off instead of retrying every listing"
+        );
+        // Age the attempt past the retry window: warm asks again,
+        // and the now-healthy thumbnail lands the cover.
+        sqlx::query("UPDATE metadata_cache SET fetched_unix = 0")
+            .execute(&pool)
+            .await
+            .expect("age attempt");
+        let rows = load_rows(&pool).await.expect("rows aged");
+        assert!(
+            matcher.needs_warm(&game, rows.get(&game.rel_path)),
+            "pending cover retryable after the backoff window"
+        );
+        warm_once(&matcher, &pool, &root, &thumb_calls, &png).await;
+        let rows = load_rows(&pool).await.expect("rows after retry");
+        let row = rows
+            .get("snes/Chrono Trigger (USA).sfc")
+            .expect("row after");
+        assert_eq!(row.cover_pending, 0, "stored cover clears pending");
+        let cover_file = row.cover_file.clone().expect("cover stored on retry");
+        assert!(covers.join(&cover_file).exists());
+        game.cover = None;
+        assert!(!matcher.needs_warm(&game, rows.get(&game.rel_path)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn dat_fingerprint_change_invalidates_cached_rows() {
+        let root = tmpdir("fingerprint");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes/Mystery.sfc"), b"zzz").expect("rom");
+        let pool = memory_pool().await;
+        let matcher1 = KeylessMatcher::with_dats(
+            root.join("covers"),
+            DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT")),
+        );
+        matcher1
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, "snes/Mystery.sfc")],
+                &|_h: FileHashes| async { HasheousOutcome::NoHit },
+                &|_s: String, _n: String| async { ThumbOutcome::NoHit },
+            )
+            .await;
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get("snes/Mystery.sfc").expect("miss row");
+        assert_eq!(row.dat_fingerprint, matcher1.dats.fingerprint());
+        let game = bare_game("snes/Mystery.sfc", 3, 1700000000);
+        assert!(
+            !matcher1.needs_warm(&game, Some(row)),
+            "same DAT set: cached miss stays fresh"
+        );
+        // Same DAT content rebuilt: deterministic fingerprint.
+        let matcher_same = KeylessMatcher::with_dats(
+            root.join("covers"),
+            DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT")),
+        );
+        assert_eq!(matcher_same.dats.fingerprint(), matcher1.dats.fingerprint());
+        assert!(!matcher_same.needs_warm(&game, Some(row)));
+        // A different DAT set invalidates the row.
+        let other = r#"<datafile><game name="Other"><rom name="Other (USA).sfc" crc="00000009"/></game></datafile>"#;
+        let matcher2 = KeylessMatcher::with_dats(
+            root.join("covers"),
+            DatIndex::from_entries(parse_dat(other, "No-Intro DAT")),
+        );
+        assert_ne!(matcher2.dats.fingerprint(), matcher1.dats.fingerprint());
+        assert!(
+            matcher2.needs_warm(&game, Some(row)),
+            "changed DAT set: cached miss re-matches"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

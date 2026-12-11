@@ -294,6 +294,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| metadata_dir.join("dats"));
     let covers_dir = metadata_dir.join("online-cache").join("covers");
     let keyless = keyless::KeylessMatcher::new(keyless_enabled, &dat_dir, covers_dir);
+    // Startup housekeeping: clear leftover temp cover writes and
+    // enforce the cover-store cap once.
+    keyless.init_store(&pool).await;
     if keyless_enabled {
         println!(
             "keyless metadata: DAT identity + Hasheous + libretro-thumbnails enabled (DAT dir {})",
@@ -859,6 +862,12 @@ mod tests {
         assert_eq!(
             headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
             "image/png"
+        );
+        assert_eq!(
+            headers
+                .get(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
         );
         assert_eq!(&bytes[..], png);
         // Paired-client image: still token-gated.
