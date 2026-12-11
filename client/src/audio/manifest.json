@@ -10,6 +10,6 @@
     "ps1": { "file": "ps1.ogg", "title": "Space City", "author": "mintodog", "source": "https://opengameart.org/content/space-city" },
     "ps2": { "file": "ps2.ogg", "title": "Fantasy Orchestral Theme", "author": "joth", "source": "https://opengameart.org/content/fantasy-orchestral-theme" },
     "xbox360": { "file": "xbox360.ogg", "title": "Cyber Runner Music", "author": "ansimuz", "source": "https://opengameart.org/content/cyber-runner-music" },
-    "megadrive": { "file": "megadrive.ogg", "title": "time_for_cake", "author": "Safety Stoat Studios", "source": "https://safetystoatstudios.itch.io/free-vgms" }
+    "genesis": { "file": "megadrive.ogg", "title": "time_for_cake", "author": "Safety Stoat Studios", "source": "https://safetystoatstudios.itch.io/free-vgms" }
   }
 }

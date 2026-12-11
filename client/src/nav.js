@@ -126,7 +126,9 @@
     ps1: "audio/ps1.ogg",
     ps2: "audio/ps2.ogg",
     xbox360: "audio/xbox360.ogg",
-    megadrive: "audio/megadrive.ogg",
+    // The client system id is "genesis" (app.js SYSTEM_INFO), even
+    // though the shipped file kept the master's megadrive name.
+    genesis: "audio/megadrive.ogg",
   };
 
   function musicTrackFor(systemId) {

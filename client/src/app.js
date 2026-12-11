@@ -1423,8 +1423,10 @@ function syncMusic() {
     && RetroNav.musicTrackFor(room) ? room : null;
   if (want === musicTrack) {
     if (want) {
+      // Retry play() on every sync (L2), but only re-ramp the volume
+      // when it is not already at the target (sync runs per input).
       if (musicActiveEl.paused) playMusicEl(musicActiveEl);
-      fadeMusicTo(musicActiveEl, gain);
+      if (Math.abs(musicActiveEl.volume - gain) > 0.01) fadeMusicTo(musicActiveEl, gain);
     }
     return;
   }
@@ -1442,7 +1444,10 @@ function syncMusic() {
 }
 
 function unlockMusic() {
-  if (musicUnlocked) return;
+  // No early return (#33 L2): a gamepad press unlocks the flag but
+  // is not a trusted autostart gesture everywhere, so every trusted
+  // input (keydown/pointerdown, and pad input via pollGamepad)
+  // re-runs syncMusic and retries play() until it actually starts.
   musicUnlocked = true;
   syncMusic();
 }
@@ -1545,6 +1550,7 @@ function openMenu(mode = "settings") {
   // Music drafts start from the saved values each time the menu opens.
   draftProfile.musicOn = savedProfile.musicOn;
   draftProfile.musicVolume = savedProfile.musicVolume;
+  syncRows(); // rows must show the reset draft, not a stale unsaved one (#33 L1)
   menuMode = mode;
   menu.dataset.menuMode = mode;
   menuTitle.textContent = mode === "profile" ? "Profile" : "Settings";

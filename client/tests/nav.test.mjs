@@ -96,11 +96,39 @@ test("lastPlayedSystemIndex picks the most recently played system", () => {
 });
 
 test("musicTrackFor maps each of the 9 rooms to its own bundled file", () => {
-  const ids = ["nes", "snes", "gba", "n64", "gamecube", "ps1", "ps2", "xbox360", "megadrive"];
-  const files = ids.map((id) => RetroNav.musicTrackFor(id));
-  assert.deepEqual(files, ids.map((id) => "audio/" + id + ".ogg"));
-  assert.equal(new Set(files).size, 9, "no two rooms share a track");
-  for (const f of files) assert.ok(f.startsWith("audio/"), "served from 'self' only: " + f);
+  // Keyed by the client system id (app.js SYSTEM_INFO). The Mega
+  // Drive room id is "genesis" even though its file kept the
+  // master's megadrive.ogg name (PR #33 review, M1).
+  const expected = {
+    nes: "audio/nes.ogg",
+    snes: "audio/snes.ogg",
+    gba: "audio/gba.ogg",
+    n64: "audio/n64.ogg",
+    gamecube: "audio/gamecube.ogg",
+    ps1: "audio/ps1.ogg",
+    ps2: "audio/ps2.ogg",
+    xbox360: "audio/xbox360.ogg",
+    genesis: "audio/megadrive.ogg",
+  };
+  for (const [id, file] of Object.entries(expected)) {
+    assert.equal(RetroNav.musicTrackFor(id), file, id + " -> " + file);
+  }
+  assert.equal(new Set(Object.values(expected)).size, 9, "no two rooms share a track");
+});
+
+test("every system id the client knows has a track (regression: genesis was silent)", () => {
+  // Mirrors the SYSTEM_INFO keys in app.js. If a system is added
+  // there, this list must gain it too — with a track or an explicit
+  // silent expectation below.
+  const knownIds = ["xbox360", "snes", "gba", "ps1", "ps2", "n64", "genesis", "nes", "gamecube"];
+  for (const id of knownIds) {
+    assert.ok(RetroNav.musicTrackFor(id), id + " must not stay silent by accident");
+  }
+  assert.equal(RetroNav.musicTrackFor("genesis"), "audio/megadrive.ogg");
+  // Explicit silent expectations: ids outside the known list.
+  for (const id of ["atari2600", "megadrive", "sega-genesis"]) {
+    assert.equal(RetroNav.musicTrackFor(id), null, id + " stays silent on purpose");
+  }
 });
 
 test("musicTrackFor stays silent for systems without a track", () => {

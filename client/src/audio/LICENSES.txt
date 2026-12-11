@@ -20,7 +20,7 @@ gamecube   gamecube.ogg  "Item Shop" — controllerhead                    https
 ps1        ps1.ogg       "Space City" — mintodog                         https://opengameart.org/content/space-city
 ps2        ps2.ogg       "Fantasy Orchestral Theme" — joth                https://opengameart.org/content/fantasy-orchestral-theme
 xbox360    xbox360.ogg   "Cyber Runner Music" — ansimuz                  https://opengameart.org/content/cyber-runner-music
-megadrive  megadrive.ogg "time_for_cake" — Safety Stoat Studios          https://safetystoatstudios.itch.io/free-vgms
+genesis    megadrive.ogg "time_for_cake" — Safety Stoat Studios          https://safetystoatstudios.itch.io/free-vgms
 
 License for all of the above: CC0 1.0 Universal
 (https://creativecommons.org/publicdomain/zero/1.0/).
