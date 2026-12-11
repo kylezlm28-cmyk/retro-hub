@@ -134,10 +134,12 @@ pub struct ClientGame {
 /// Largest cover/art the client will inline as a data URL.
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Data URLs already fetched, keyed by server URL + image path
-/// (see `image_cache_key`), so a Refresh does not refetch covers
-/// that are already loaded. Bounded loosely: cleared when full,
-/// and cleared outright on config save / pairing (issue #23).
+/// Data URLs already fetched, keyed by server URL + image path +
+/// the game's updated-marker fingerprint (see `image_cache_key`),
+/// so a Refresh does not refetch covers that are already loaded,
+/// but a changed game on the same URL does. Bounded loosely:
+/// cleared when full, and cleared outright on config save /
+/// pairing (issues #23, #59).
 static IMAGE_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, String>>,
 > = std::sync::OnceLock::new();
@@ -147,12 +149,32 @@ fn image_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
 }
 
 /// Cache key for one image: the serving server plus the endpoint
-/// path (which embeds the game id). Keying by path alone served a
-/// stale image after the configured server changed, the database
-/// was reset (ids reused), or a cover file was replaced at the
-/// same path on a different server (issue #23).
-fn image_cache_key(cfg: &ClientConfig, server_path: &str) -> String {
-    format!("{}|{server_path}", cfg.server_url)
+/// path (which embeds the game id) plus the game's fingerprint.
+/// Keying by path alone served a stale image after the configured
+/// server changed, the database was reset (ids reused), or a cover
+/// file was replaced at the same path on a different server
+/// (issue #23). The fingerprint additionally covers a DB reset or
+/// replacement on the *same* URL: the reported game changed, so
+/// its key changes and the image is refetched (issue #59).
+fn image_cache_key(cfg: &ClientConfig, server_path: &str, fingerprint: &str) -> String {
+    format!("{}|{server_path}|{fingerprint}", cfg.server_url)
+}
+
+/// The changed-game marker folded into every image key for one
+/// game: its updated/hash fields plus identity and size, i.e.
+/// everything list_games reports that would differ after a scan,
+/// a DB reset, or a re-hash. An unchanged listing reproduces the
+/// same fingerprint, so Refresh still hits the cache.
+fn game_image_fingerprint(game: &Game) -> String {
+    format!(
+        "{}:{}:{:?}:{}:{}:{}",
+        game.modified_unix,
+        game.sha256.as_deref().unwrap_or(""),
+        game.hash_state,
+        game.rel_path,
+        game.title,
+        game.size_bytes
+    )
 }
 
 /// Drop every inlined image. Called when the config is saved or a
@@ -249,11 +271,15 @@ async fn read_capped(mut response: reqwest::Response, max: usize) -> Option<Vec<
 /// inline it as a data URL. Any failure (missing art, oversized,
 /// wrong type, unreachable) yields `None`: the UI then shows its
 /// typeset fallback instead of failing the whole list.
-async fn fetch_image_data_url(cfg: &ClientConfig, server_path: &str) -> Option<String> {
+async fn fetch_image_data_url(
+    cfg: &ClientConfig,
+    server_path: &str,
+    fingerprint: &str,
+) -> Option<String> {
     if !is_safe_image_path(server_path) {
         return None;
     }
-    let cache_key = image_cache_key(cfg, server_path);
+    let cache_key = image_cache_key(cfg, server_path, fingerprint);
     if let Some(hit) = image_cache()
         .lock()
         .expect("image cache lock")
@@ -310,11 +336,14 @@ pub async fn list_games_for_ui(
     let mut games = list_games(cfg, system).await?;
     let cached_ids = crate::cache::cached_game_ids(cache_root);
     for game in &mut games {
+        // Fingerprint before cover/art are replaced with data URLs
+        // (#59): a changed entry on the same URL misses the cache.
+        let fingerprint = game_image_fingerprint(game);
         if let Some(path) = game.cover.clone() {
-            game.cover = fetch_image_data_url(cfg, &path).await;
+            game.cover = fetch_image_data_url(cfg, &path, &fingerprint).await;
         }
         if let Some(path) = game.art.clone() {
-            game.art = fetch_image_data_url(cfg, &path).await;
+            game.art = fetch_image_data_url(cfg, &path, &fingerprint).await;
         }
     }
     Ok(games
@@ -959,8 +988,14 @@ mod tests {
         let one = cfg_for("http://127.0.0.1:1111".to_string());
         let two = cfg_for("http://127.0.0.1:2222".to_string());
         assert_ne!(
-            image_cache_key(&one, "/api/games/43/image/cover"),
-            image_cache_key(&two, "/api/games/43/image/cover"),
+            image_cache_key(&one, "/api/games/43/image/cover", "fp"),
+            image_cache_key(&two, "/api/games/43/image/cover", "fp"),
+        );
+        // Same server, same path, changed game fingerprint: the key
+        // must differ too, or a same-URL DB reset serves stale art.
+        assert_ne!(
+            image_cache_key(&one, "/api/games/43/image/cover", "before"),
+            image_cache_key(&one, "/api/games/43/image/cover", "after"),
         );
 
         let root = std::env::temp_dir().join(format!("retro-hub-ui-key-{}", std::process::id()));
@@ -1009,6 +1044,130 @@ mod tests {
                 .count(),
             2,
             "cover fetched once per server, and again after the clear: {seen_two:?}"
+        );
+    }
+
+    /// Issue #59: same server URL, same image path, but the listed
+    /// game changed (DB reset / re-scan): the cover must be
+    /// refetched. Removing the fingerprint from the cache key
+    /// serves the first cover again and fails this test.
+    #[tokio::test]
+    async fn image_cache_same_url_changed_game_refetches_cover() {
+        let _serial = image_cache_serial().lock().await;
+        clear_image_cache();
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let mut before = bare_game(44, "Before");
+        before.cover = Some("/api/games/44/image/cover".to_string());
+        let mut after = before.clone();
+        after.modified_unix = 1_700_000_000;
+        after.sha256 = Some("0".repeat(64));
+        let json_before = serde_json::to_string(&vec![before]).expect("json before");
+        let json_after = serde_json::to_string(&vec![after]).expect("json after");
+        let cover_before: Vec<u8> = vec![0xff, 0xd8, 0xff];
+        let cover_after: Vec<u8> = vec![0xff, 0xd8, 0x00];
+        let expect_before = data_url("image/jpeg", &cover_before).expect("before cover data url");
+        let expect_after = data_url("image/jpeg", &cover_after).expect("after cover data url");
+        assert_ne!(expect_before, expect_after);
+
+        // Stateful loopback server: lists switch from the before
+        // entry to the after entry, covers switch with them.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let lists = Arc::new(AtomicUsize::new(0));
+        let covers = Arc::new(AtomicUsize::new(0));
+        let seen_lists = Arc::clone(&lists);
+        let seen_covers = Arc::clone(&covers);
+        let (json_before, json_after) = (json_before.clone(), json_after.clone());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = match listener.accept().await {
+                    Ok(pair) => pair,
+                    Err(_) => return,
+                };
+                let mut buf = vec![0u8; 8192];
+                let mut request = Vec::new();
+                while let Ok(n) = socket.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                    if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let (content_type, body): (&str, Vec<u8>) = if text.contains("/image/cover") {
+                    let n = seen_covers.fetch_add(1, Ordering::SeqCst);
+                    (
+                        "image/jpeg",
+                        if n == 0 {
+                            vec![0xff, 0xd8, 0xff]
+                        } else {
+                            vec![0xff, 0xd8, 0x00]
+                        },
+                    )
+                } else {
+                    let n = seen_lists.fetch_add(1, Ordering::SeqCst);
+                    (
+                        "application/json",
+                        if n == 0 {
+                            json_before.as_bytes().to_vec()
+                        } else {
+                            json_after.as_bytes().to_vec()
+                        },
+                    )
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            }
+        });
+
+        let root =
+            std::env::temp_dir().join(format!("retro-hub-ui-same-url-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("cache dir");
+        let cfg = ClientConfig {
+            server_url: format!("http://{addr}"),
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        };
+
+        let first = list_games_for_ui(&cfg, None, &root)
+            .await
+            .expect("list before");
+        assert_eq!(first[0].game.cover.as_deref(), Some(expect_before.as_str()));
+        // Same URL, same path: the game entry changed, so the
+        // cover is refetched and the new bytes are inlined.
+        let second = list_games_for_ui(&cfg, None, &root)
+            .await
+            .expect("list after");
+        assert_eq!(
+            second[0].game.cover.as_deref(),
+            Some(expect_after.as_str()),
+            "changed game on the same URL must not serve the cached cover"
+        );
+        // Unchanged third listing: cache hit again, no third fetch.
+        let third = list_games_for_ui(&cfg, None, &root)
+            .await
+            .expect("list after again");
+        assert_eq!(third[0].game.cover.as_deref(), Some(expect_after.as_str()));
+
+        let (list_count, cover_count) =
+            (lists.load(Ordering::SeqCst), covers.load(Ordering::SeqCst));
+        server.abort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(list_count, 3, "three listings");
+        assert_eq!(
+            cover_count, 2,
+            "cover fetched for before + after, then served from cache"
         );
     }
 
