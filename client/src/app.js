@@ -19,15 +19,35 @@ const isPreview = !realInvoke;
 // preview build ships a few third-party boxarts under covers/ for
 // design mockups only (client/preview-covers/, copied by
 // build-preview.sh, never part of the app bundle).
+// `cached` is optional too: true/false when the backend knows whether
+// the game is already on this PC. Absent = the line stays silent.
+// `art` (wide picture), `genre`, `year`, `developer`, `description` and
+// `last_played_unix` are optional as well: what is missing is not shown.
 const MOCK_GAMES = [
-  { id: 1, title: "Halo 3", system_id: "xbox360", size_bytes: 7300000000, hash_state: "done" },
-  { id: 2, title: "Bayonetta", system_id: "xbox360", size_bytes: 6900000000, hash_state: "done", cover: "covers/bayonetta.png" },
-  { id: 3, title: "Portal 2", system_id: "xbox360", size_bytes: 6500000000, hash_state: "deferred", cover: "covers/portal-2.png" },
-  { id: 4, title: "Dead Rising", system_id: "xbox360", size_bytes: 5800000000, hash_state: "done", cover: "covers/dead-rising.png" },
-  { id: 5, title: "Fable II", system_id: "xbox360", size_bytes: 6200000000, hash_state: "deferred" },
-  { id: 6, title: "Catherine", system_id: "xbox360", size_bytes: 7600000000, hash_state: "done", cover: "covers/catherine.png" },
-  { id: 7, title: "Dead or Alive 5", system_id: "xbox360", size_bytes: 6800000000, hash_state: "done", cover: "covers/doa5.png" },
-  { id: 8, title: "Final Fantasy XIII", system_id: "xbox360", size_bytes: 11000000000, hash_state: "done", cover: "covers/ffxiii.png" },
+  { id: 1, title: "Halo 3", system_id: "xbox360", size_bytes: 7300000000, hash_state: "done", cached: true,
+    genre: "Shooter", year: 2007, developer: "Bungie", last_played_unix: Math.floor(Date.now() / 1000) - 172800,
+    description: "Master Chief returns to Earth to stop the Covenant and end the war." },
+  { id: 2, title: "Bayonetta", system_id: "xbox360", size_bytes: 6900000000, hash_state: "done", cached: true, cover: "covers/bayonetta.png",
+    genre: "Action", year: 2009, developer: "PlatinumGames", art: "covers/bayonetta-art.jpg", last_played_unix: Math.floor(Date.now() / 1000) - 18000,
+    description: "A witch with guns on her heels fights angels to recover her lost memory." },
+  { id: 3, title: "Portal 2", system_id: "xbox360", size_bytes: 6500000000, hash_state: "deferred", cached: false, cover: "covers/portal-2.png",
+    genre: "Puzzle", year: 2011, developer: "Valve", art: "covers/portal-2-art.jpg",
+    description: "Bend space with a portal gun to escape the ruins of Aperture Science, alone or with a friend." },
+  { id: 4, title: "Dead Rising", system_id: "xbox360", size_bytes: 5800000000, hash_state: "done", cached: false, cover: "covers/dead-rising.png",
+    genre: "Action", year: 2006, developer: "Capcom", art: "covers/dead-rising-art.jpg",
+    description: "A photojournalist has 72 hours to survive a shopping mall full of zombies." },
+  { id: 5, title: "Fable II", system_id: "xbox360", size_bytes: 6200000000, hash_state: "deferred", cached: false,
+    genre: "Role-playing", year: 2008, developer: "Lionhead Studios",
+    description: "Grow from a street child into the hero, or the villain, of Albion." },
+  { id: 6, title: "Catherine", system_id: "xbox360", size_bytes: 7600000000, hash_state: "done", cached: false, cover: "covers/catherine.png",
+    genre: "Puzzle", year: 2011, developer: "Atlus", art: "covers/catherine-art.jpg",
+    description: "Climb collapsing towers by night, and sort out your love life by day." },
+  { id: 7, title: "Dead or Alive 5", system_id: "xbox360", size_bytes: 6800000000, hash_state: "done", cached: true, cover: "covers/doa5.png",
+    genre: "Fighting", year: 2012, developer: "Team Ninja", art: "covers/doa5-art.jpg", last_played_unix: Math.floor(Date.now() / 1000) - 777600,
+    description: "Fast martial arts bouts in arenas that fall apart around the fighters." },
+  { id: 8, title: "Final Fantasy XIII", system_id: "xbox360", size_bytes: 11000000000, hash_state: "done", cached: false, cover: "covers/ffxiii.png",
+    genre: "Role-playing", year: 2010, developer: "Square Enix", art: "covers/ffxiii-art.jpg",
+    description: "Lightning and five strangers turn against the gods who marked them." },
 ];
 const mockConfig = {
   serverUrl: "http://127.0.0.1:3000",
@@ -68,18 +88,16 @@ async function mockInvoke(cmd, args) {
       return { ...mockConfig };
     case "play_game": {
       const game = MOCK_GAMES.find((g) => g.id === args.gameId) || MOCK_GAMES[0];
-      for (let p = 0; p <= 100; p += 34) {
-        mockEmit("xenia-progress", { downloadedBytes: (4975811 * p) / 100, totalBytes: 4975811 });
-        await sleep(100);
-      }
       const total = game.size_bytes;
-      for (let p = 0; p <= 100; p += 20) {
+      for (let p = 0; p <= 100 && !game.cached; p += 4) {
         mockEmit("download-progress", {
           gameId: game.id, fileName: game.title + ".iso", fileIndex: 0, fileCount: 1,
           downloadedBytes: (total * p) / 100, totalBytes: total,
         });
         await sleep(160);
       }
+      await sleep(900);
+      game.cached = true;
       return {
         title: game.title,
         launchedPath: "C:\\Preview\\cache\\" + game.id + "\\default.xex",
@@ -99,45 +117,41 @@ const invoke = isPreview ? mockInvoke : realInvoke;
 const listen = isPreview ? mockListen : realListen;
 
 const gamesList = document.getElementById("games");
-const gamesEmpty = document.getElementById("games-empty");
-const stateEl = document.getElementById("state-message");
 const statusEl = document.getElementById("status");
-const bgLayers = [document.getElementById("bg-a"), document.getElementById("bg-b")];
-const railEl = document.getElementById("rail");
-const pillFill = document.getElementById("pill-fill");
-const pillLabel = document.getElementById("pill-label");
-const bgWatermarkEl = document.getElementById("bg-watermark");
-const hubCoverEl = document.getElementById("hub-cover");
-const hubCardEl = document.getElementById("hub-card");
-const hubCardMarkEl = document.getElementById("hub-card-mark");
-const hubCardTitleEl = document.getElementById("hub-card-title");
-const bgVeilEl = document.getElementById("bg-veil");
-let bgArt = "";
-// Each backdrop layer holds one <img> for the cover art (an <img>
-// loads everywhere the tile covers do; a CSS url() may not).
-bgLayers.forEach((layer) => {
-  const img = document.createElement("img");
-  img.alt = "";
-  layer.appendChild(img);
-});
+const bgEl = document.getElementById("bg");
+const shelfEl = document.getElementById("shelf");
+const detailText = document.getElementById("detail-text");
+const factsEl = document.getElementById("facts");
+const jobEl = document.getElementById("job");
+const jobText = document.getElementById("job-text");
+const jobFill = document.querySelector("#job-bar span");
+const noticeEl = document.getElementById("notice");
+const noticeTitleEl = document.getElementById("notice-title");
+const noticeTextEl = document.getElementById("notice-text");
+const noticeBtn = document.getElementById("notice-btn");
 const previewBadge = document.getElementById("preview-badge");
 const clockEl = document.getElementById("clock");
+const profileBtn = document.getElementById("profile-btn");
 const settingsBtn = document.getElementById("settings-btn");
-const playPill = document.getElementById("play-btn");
-const hintsLibrary = document.getElementById("hints-library");
-const hintsSettings = document.getElementById("hints-settings");
+const backBtn = document.getElementById("back-btn");
 const detailTitle = document.getElementById("detail-title");
-const detailMeta = document.getElementById("detail-meta");
-const chipSystemEl = document.getElementById("chip-system");
-const chipSizeEl = document.getElementById("chip-size");
-const railCountEl = document.getElementById("rail-count");
-const progressLabel = document.getElementById("progress-label");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
+const profileScreen = document.getElementById("screen-profile");
 const installXeniaBtn = document.getElementById("install-xenia");
 const pairBtn = document.getElementById("pair");
 
 let playing = false;
+// The game being prepared: { id, title, pct, text }. Progress belongs
+// to it, not to whatever box has the focus. null when idle.
+let job = null;
+// Last play failure, shown under that game's title: { id, text }.
+let playError = null;
+// The game this session last started: certainly on this PC, even when
+// the backend does not report `cached`.
+let startedId = null;
+// What the notice button (and A / Enter) does while a notice is up.
+let noticeAction = null;
 let hasToken = false;
 let currentGames = [];
 let focusedIndex = -1;
@@ -148,26 +162,38 @@ let currentScreen = "library";
 const TILE_COLORS = ["#3b5fa8", "#7b4a9e", "#1f7a6c", "#a85d34", "#4b7a38", "#9c3a58"];
 const SETTINGS_COLOR = "#1b2a4a";
 
-// Crossfade the full-screen backdrop to a new tint: the hidden
-// layer takes the color, then the layers swap opacity.
-let bgFront = 0;
-let bgColor = "";
-// The tile color is blended into the near-black base (about a
-// quarter strength) so the backdrop stays deep and dark, only
-// tinted by the focused game.
-const BASE_RGB = [8, 14, 30];
+// Backdrop: the game's hue at one fixed, dark lightness, so white text
+// reads on every game and the room still changes color.
 function hexToRgb(hex) {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 }
-function tint(rgb, amount) {
-  const out = rgb.map((v, k) => Math.round(BASE_RGB[k] + (v - BASE_RGB[k]) * amount));
-  return "rgb(" + out.join(",") + ")";
+function roomColor(rgb, light) {
+  const [r, g, b] = rgb.map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) / 2;
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = ((g - b) / d + 6) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+  }
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  const s = Math.min(0.68, sat * 2.2);
+  const c = (1 - Math.abs(2 * light - 1)) * s;
+  const ch = (n) => {
+    const k = (n + h * 2) % 12;
+    return Math.round(255 * (light - (c / 2) * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return [ch(0), ch(8), ch(4)];
 }
 
-// Dominant color of a local cover: shrink to 24x24 on a canvas and
-// average the pixels, weighting colorful ones so a white or black
-// border does not win. Same-origin files only; any failure (tainted
-// canvas, decode error) returns null and the palette color is used.
+// Strongest hue of a local cover: shrink to 24x24 on a canvas, sort the
+// pixels into 12 hue groups and average the group with the most color.
+// (A plain average turns a blue and orange cover grey.) Same-origin
+// files only; any failure (tainted canvas, decode error) returns null
+// and the palette color is used.
 function dominantRgb(img) {
   try {
     const size = 24;
@@ -177,87 +203,130 @@ function dominantRgb(img) {
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(img, 0, 0, size, size);
     const data = ctx.getImageData(0, 0, size, size).data;
-    let r = 0, g = 0, b = 0, weight = 0;
+    const groups = Array.from({ length: 12 }, () => [0, 0, 0, 0]);
     for (let i = 0; i < data.length; i += 4) {
-      const max = Math.max(data[i], data[i + 1], data[i + 2]);
-      const min = Math.min(data[i], data[i + 1], data[i + 2]);
-      const w = (max - min) / 255 + 0.03;
-      r += data[i] * w; g += data[i + 1] * w; b += data[i + 2] * w; weight += w;
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      const d = Math.max(r, g, b) - Math.min(r, g, b);
+      if (d === 0) continue;
+      const max = Math.max(r, g, b);
+      const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      const group = groups[Math.round(h * 2) % 12];
+      group[0] += r * d; group[1] += g * d; group[2] += b * d; group[3] += d;
     }
-    return [r / weight, g / weight, b / weight].map(Math.round);
+    const best = groups.reduce((a, b) => (b[3] > a[3] ? b : a));
+    if (best[3] === 0) return [128, 128, 128];
+    return best.slice(0, 3).map((v) => Math.round(v / best[3]));
   } catch (e) {
     return null;
   }
 }
-function gameRgb(game) {
-  return game._rgb || hexToRgb(TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)]);
+function tileColor(game) {
+  return TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
 }
-function setBackdrop(rgb, cover) {
-  const color = tint(rgb, 0.3);
-  const art = cover || "";
-  if (color === bgColor && art === bgArt) return;
-  bgColor = color;
-  bgArt = art;
-  const next = 1 - bgFront;
-  bgLayers[next].style.backgroundColor = color;
-  const artImg = bgLayers[next].firstElementChild;
-  if (art) {
-    if (artImg.getAttribute("src") !== art) artImg.src = art;
-  } else {
-    artImg.removeAttribute("src");
+
+// Each change adds one opaque layer (room color plus the cover art over
+// it, if any) that fades in above the ones on screen; the layers below
+// go away when it is done. Quick moves neither flash nor dip to black.
+let bgKey = "";
+let bgTimer = 0;
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+function setBackdrop(rgb, art, kind, word) {
+  const color = "rgb(" + roomColor(rgb, 0.19).join(",") + ")";
+  const shade = roomColor(rgb, 0.05).join(",");
+  const key = color + (art || "") + kind + (word || "");
+  if (key === bgKey) return;
+  bgKey = key;
+  clearTimeout(bgTimer);
+  // Running along the shelf: wait for the focus to rest, so blurred
+  // layers do not pile up.
+  if (bgEl.firstChild) bgTimer = setTimeout(showBackdrop, 120, color, shade, art, kind, word);
+  else showBackdrop(color, shade, art, kind, word);
+}
+
+// kind: "wide" (made for the screen), "cover" (a small box scan, so it
+// is blurred) or "plain" (color only).
+function showBackdrop(color, shade, art, kind, word) {
+  const layer = document.createElement("div");
+  layer.className = "bg-layer " + kind;
+  layer.style.setProperty("--shade", shade);
+  if (word) {
+    const el = document.createElement("span");
+    el.className = "bg-word";
+    el.textContent = word;
+    layer.appendChild(el);
   }
-  bgLayers[next].classList.toggle("art", !!art);
-  bgVeilEl.classList.toggle("on", !!art);
-  bgLayers[next].classList.add("on");
-  bgLayers[bgFront].classList.remove("on");
-  bgFront = next;
+  layer.style.backgroundColor = color;
+  if (art) {
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = art;
+    layer.appendChild(img);
+  }
+  bgEl.appendChild(layer);
+  const dropOlder = () => {
+    while (layer.previousSibling) layer.previousSibling.remove();
+  };
+  if (reducedMotion.matches) {
+    dropOlder();
+  } else {
+    layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, easing: "ease-out" })
+      .onfinish = dropOlder;
+  }
 }
 
 function setStatus(text) {
   statusEl.textContent = text;
 }
 
-/// Prominent state box above the game list (issue #5 part 2):
-/// token missing, server unreachable, 401, 503, empty library.
-/// Text only; hidden when everything is fine.
-function showState(text) {
-  stateEl.textContent = text;
-  stateEl.hidden = false;
+// Full-screen state in place of the shelf (issue #5 part 2): token
+// missing, server unreachable, 401, 503, empty library, first load.
+// Always says what to do, and its one button does it.
+function showNotice(title, text, label, action) {
+  noticeTitleEl.textContent = title;
+  noticeTextEl.textContent = text;
+  noticeBtn.textContent = label || "";
+  noticeBtn.hidden = !label;
+  noticeAction = action || null;
+  noticeEl.hidden = false;
+  shelfEl.hidden = true;
+  paintBackdrop();
 }
-function clearState() {
-  stateEl.textContent = "";
-  stateEl.hidden = true;
+function clearNotice() {
+  noticeAction = null;
+  noticeEl.hidden = true;
+  shelfEl.hidden = false;
+  paintBackdrop();
 }
+const openSettings = () => showScreen("settings");
 
-const TOKEN_MISSING_TEXT =
-  "Token not set. Easiest: look at the server window for its " +
-  "one-time pairing code, type the Server URL and that code in " +
-  "Settings below, and press Pair with server. (Or paste a token " +
-  "there if your server uses RETRO_HUB_TOKEN.) Without a token, " +
-  "Play and downloads fail with 401/503.";
+function showTokenMissing() {
+  showNotice(
+    "Connect to your server",
+    "The server window shows a one-time pairing code. Open Settings, type the " +
+    "server URL and that code, then choose Pair with server.",
+    "Open Settings",
+    openSettings
+  );
+}
 
 const EMPTY_LIBRARY_TEXT =
-  "The library is empty: the server found no games. On the " +
-  "server PC, put an Xbox 360 game in one of these layouts " +
+  "On the server PC, put an Xbox 360 game in one of these places " +
   "inside the library folder, then restart the server:\n" +
-  "  library\\xbox360\\MyGame.iso\n" +
-  "  library\\xbox360\\MyGame\\default.xex\n" +
-  "  library\\xbox360\\MyGame.data\\Data0000 (GOD package)";
+  "library\\xbox360\\MyGame.iso\n" +
+  "library\\xbox360\\MyGame\\default.xex\n" +
+  "library\\xbox360\\MyGame.data\\Data0000 (GOD package)";
 
-function stateTextForError(e, fallback) {
+function showLoadError(e) {
   const kind = e && typeof e === "object" ? e.kind : null;
-  const message = e && typeof e === "object" && e.message ? String(e.message) : null;
-  if (message) return message;
-  switch (kind) {
-    case "token_missing": return TOKEN_MISSING_TEXT;
-    case "unauthorized":
-      return "The server rejected the token (401). Check the token in Settings matches RETRO_HUB_TOKEN on the server.";
-    case "unavailable":
-      return "The server is not configured for downloads (503). Start retro-hub-server with RETRO_HUB_TOKEN set.";
-    case "unreachable":
-      return "Cannot reach the server. Is retro-hub-server running? For a first test on one PC, the Server URL is http://127.0.0.1:3000.";
-    default:
-      return fallback + ": " + e;
+  const message = e && typeof e === "object" && e.message ? String(e.message) : String(e);
+  if (kind === "token_missing") {
+    showTokenMissing();
+  } else if (kind === "unauthorized") {
+    showNotice("The server rejected the token", message, "Open Settings", openSettings);
+  } else if (kind === "unreachable") {
+    showNotice("Cannot reach the server", message.replace(/^Cannot reach the server at /i, "Tried "), "Try again", refreshGames);
+  } else {
+    showNotice("Could not load the library", message, "Try again", refreshGames);
   }
 }
 
@@ -297,160 +366,245 @@ async function loadConfig() {
     document.getElementById("xenia-path").value = cfg.xeniaPath;
     document.getElementById("cache-limit").value = cfg.cacheLimitMb;
     renderCacheInfo(cfg);
-    if (!cfg.hasToken) {
-      showState(TOKEN_MISSING_TEXT);
-    }
+    if (!cfg.hasToken) showTokenMissing();
   } catch (e) {
-    setStatus("Could not read settings: " + e);
+    showNotice("Could not read settings", String(e), "Open Settings", openSettings);
   }
+}
+
+// When each game was last started from this PC: { id: unix seconds }.
+// Local only, like the profile. Storage may be off: then it is empty.
+function readStore(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (e) { return fallback; }
+}
+function writeStore(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* not saved */ }
+}
+const lastPlayed = readStore("retro-hub.played", {});
+
+function playedText(game) {
+  const at = lastPlayed[game.id] || game.last_played_unix;
+  if (!at) return "Never";
+  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const when = new Date(at * 1000);
+  const days = Math.round((day(new Date()) - day(when)) / 86400000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 30) return days + " days ago";
+  return when.toLocaleDateString("en", { month: "short", year: "numeric" });
+}
+
+// Type size of a typeset cover, in design pixels: the longest word fits
+// the 400-wide text area and the whole title fits its height.
+function faceSize(title) {
+  const longest = Math.max(1, ...title.split(/\s+/).map((w) => w.length));
+  let size = Math.min(64, 250 / (longest * 0.64));
+  while (size > 24 && Math.ceil((title.length * size * 0.64) / 225) * size * 1.04 > 250) size -= 2;
+  return Math.max(24, Math.round(size));
+}
+
+function boxFace(game) {
+  const face = document.createElement("div");
+  face.className = "box-face";
+  face.style.backgroundColor = tileColor(game);
+  face.style.setProperty("--fs", faceSize(game.title));
+  const system = document.createElement("span");
+  system.className = "box-system";
+  system.textContent = systemName(game.system_id);
+  const title = document.createElement("span");
+  title.className = "box-title";
+  title.textContent = game.title;
+  face.append(system, title);
+  return face;
 }
 
 function renderGames(games) {
+  const keepId = currentGames[focusedIndex] && currentGames[focusedIndex].id;
+  // Like a console home: what was played last comes first, the rest
+  // keeps the server's order. Sorted only here, never under the player.
+  const playedAt = (game) => lastPlayed[game.id] || game.last_played_unix || 0;
+  games = games.slice().sort((a, b) => playedAt(b) - playedAt(a));
   currentGames = games;
   gamesList.replaceChildren();
   games.forEach((game, idx) => {
-    const row = document.createElement("li");
-    const tile = document.createElement("div");
-    tile.className = "tile";
-    const fallbackColor = TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
-    if (!game.cover) tile.style.backgroundColor = fallbackColor;
-    tile.setAttribute("aria-label", game.title);
+    const box = document.createElement("li");
+    box.className = "box";
+    box.setAttribute("role", "option");
+    box.setAttribute("aria-label", game.title);
 
     if (game.cover) {
-      // Cover art fills the tile; if the file fails to load, drop the
-      // image and show the typeset fallback instead.
-      tile.classList.add("has-cover");
       const img = document.createElement("img");
-      img.className = "tile-cover";
       img.alt = "";
       img.decoding = "async";
       img.addEventListener("load", () => {
-        game._rgb = dominantRgb(img);
-        if (game._rgb && currentGames[focusedIndex] === game) setBackdrop(game._rgb);
+        game._rgb = dominantRgb(img) || hexToRgb(tileColor(game));
+        if (currentGames[focusedIndex] === game) paintBackdrop();
       });
+      // The file failed to load: show the typeset cover instead.
       img.addEventListener("error", () => {
         game.cover = null;
-        tile.style.backgroundColor = fallbackColor;
-        tile.classList.remove("has-cover");
-        img.remove();
-        if (currentGames[focusedIndex] === game) selectGame(focusedIndex);
+        img.replaceWith(boxFace(game));
+        if (currentGames[focusedIndex] === game) paintBackdrop();
       });
       img.src = game.cover;
-      tile.appendChild(img);
+      box.appendChild(img);
+    } else {
+      box.appendChild(boxFace(game));
     }
 
-    const mark = document.createElement("span");
-    mark.className = "tile-mark";
-    mark.textContent = RetroNav.initials(game.title);
-    tile.appendChild(mark);
+    if (game.art) new Image().src = game.art;
 
-    const title = document.createElement("span");
-    title.className = "tile-title";
-    title.textContent = game.title;
-    tile.appendChild(title);
+    const progress = document.createElement("div");
+    progress.className = "box-progress";
+    progress.appendChild(document.createElement("span"));
+    box.appendChild(progress);
 
-    tile.addEventListener("click", () => {
+    box.addEventListener("click", () => {
       if (idx === focusedIndex) playCurrent();
       else selectGame(idx);
     });
-    row.appendChild(tile);
-    gamesList.appendChild(row);
+    gamesList.appendChild(box);
   });
-  focusedIndex = RetroNav.clampIndex(focusedIndex < 0 ? 0 : focusedIndex, games.length);
-  selectGame(focusedIndex);
+  // A refresh keeps the same game in focus, also when the list changed.
+  const kept = games.findIndex((g) => g.id === keepId);
+  selectGame(kept >= 0 ? kept : Math.max(0, focusedIndex));
 }
 
-// Right side of the hub: the cover when there is one, else a typeset
-// card in the tile color (same size, so nothing jumps). null hides both.
-function setHubArt(game) {
-  const cover = game && game.cover;
-  hubCoverEl.hidden = !cover;
-  hubCardEl.hidden = !game || !!cover;
-  bgWatermarkEl.textContent = "";
-  if (!game) return;
-  if (cover) {
-    if (hubCoverEl.getAttribute("src") !== cover) hubCoverEl.src = cover;
-  } else {
-    hubCardEl.style.backgroundColor =
-      TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
-    hubCardMarkEl.textContent = RetroNav.initials(game.title);
-    hubCardTitleEl.textContent = game.title;
+function paintBackdrop() {
+  const game = currentGames[focusedIndex];
+  if (currentScreen !== "library" || !noticeEl.hidden || !game) {
+    setBackdrop(hexToRgb(SETTINGS_COLOR), null, "plain");
+  } else if (!game.cover) {
+    setBackdrop(hexToRgb(tileColor(game)), game.art, game.art ? "wide" : "plain",
+      game.art ? "" : systemName(game.system_id));
+  } else if (game._rgb) {
+    setBackdrop(game._rgb, game.art || game.cover, game.art ? "wide" : "cover");
   }
+  // Cover still loading: keep the current color, its load event paints.
 }
 
+// Shelf geometry in design pixels: the focused box is 278 wide, the
+// others 74% of that. The row only slides when the focus would leave
+// the screen, and then keeps the next box in view.
+const BOX = 278;
+const SMALL = 0.74;
+const STEP = BOX * SMALL + 22;
+const ROW = 1728;
+let rowScroll = 0;
 function selectGame(index) {
   focusedIndex = RetroNav.clampIndex(index, currentGames.length);
-  const tiles = gamesList.querySelectorAll(".tile");
-  tiles.forEach((tile, i) => tile.classList.toggle("focused", i === focusedIndex));
+  const count = currentGames.length;
+  const left = focusedIndex * STEP;
+  const peek = focusedIndex < count - 1 ? STEP : 0;
+  rowScroll = Math.min(rowScroll, Math.max(0, left - STEP));
+  rowScroll = Math.max(rowScroll, left + BOX + peek - ROW);
+  rowScroll = Math.max(0, Math.min(rowScroll, (count - 1) * STEP + BOX - ROW));
+  Array.from(gamesList.children).forEach((box, i) => {
+    const x = i * STEP + (i > focusedIndex ? BOX * (1 - SMALL) : 0) - rowScroll;
+    box.style.transform =
+      "translateX(calc(" + x + " * var(--u))) scale(" + (i === focusedIndex ? 1 : SMALL) + ")";
+    box.classList.toggle("focused", i === focusedIndex);
+    box.classList.toggle("far", x < -900 || x > 2900);
+    box.setAttribute("aria-selected", i === focusedIndex ? "true" : "false");
+  });
   const game = currentGames[focusedIndex];
-  if (game) {
-    detailTitle.textContent = game.title;
-    // retro-hub-core serializes Game with snake_case field names.
-    detailMeta.textContent = systemName(game.system_id) + " · " + formatSize(game.size_bytes);
-    chipSystemEl.textContent = systemName(game.system_id);
-    chipSizeEl.textContent = formatSize(game.size_bytes);
-    railCountEl.textContent = focusedIndex + 1 + " of " + currentGames.length;
-    setBackdrop(gameRgb(game), game.cover);
-    setHubArt(game);
-    positionRail(tiles[focusedIndex]);
+  detailTitle.textContent = game ? game.title : "";
+  detailTitle.classList.toggle("long", !!game && game.title.length > 24);
+  paintBackdrop();
+  renderPlayState();
+}
+
+function factsOf(game) {
+  const here = game.cached === true || game.id === startedId;
+  const size = formatSize(game.size_bytes);
+  return [
+    ["System", systemName(game.system_id)],
+    ["Genre", game.genre],
+    ["Released", game.year],
+    ["Developer", game.developer],
+    ["Last played", playedText(game)],
+    [here ? "On this PC" : game.cached === false ? "To download" : "Size", size],
+  ].filter((fact) => fact[1]);
+}
+
+function renderFacts(game) {
+  factsEl.replaceChildren(...(game ? factsOf(game) : []).map(([name, value]) => {
+    const item = document.createElement("div");
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = name;
+    dd.textContent = value;
+    item.append(dt, dd);
+    return item;
+  }));
+}
+
+// Everything that depends on the running job, for the focused game and
+// for the box that is downloading. Called on focus and on progress.
+function renderPlayState() {
+  const game = currentGames[focusedIndex];
+  const mine = !!job && !!game && job.id === game.id;
+  const failed = !job && !!playError && !!game && playError.id === game.id;
+  detailText.textContent = failed ? playError.text : (game && game.description) || "";
+  detailText.classList.toggle("error", failed);
+  jobEl.hidden = !mine;
+  factsEl.hidden = mine;
+  if (mine) {
+    jobText.textContent = job.text;
+    jobFill.style.transform = "scaleX(" + job.pct / 100 + ")";
   } else {
-    detailTitle.textContent = "No game selected";
-    detailMeta.textContent = "";
-    chipSystemEl.textContent = "";
-    chipSizeEl.textContent = "";
-    railCountEl.textContent = "";
-    setHubArt(null);
-    setBackdrop(hexToRgb(SETTINGS_COLOR));
-    gamesList.style.transform = "translateX(0)";
+    renderFacts(game);
   }
+  Array.from(gamesList.children).forEach((box, i) => {
+    const loading = !!job && currentGames[i].id === job.id;
+    box.classList.toggle("loading", loading);
+    if (loading) {
+      box.querySelector(".box-progress span").style.transform = "scaleX(" + job.pct / 100 + ")";
+    }
+  });
 }
 
-// Keep the focused tile resting on the same left edge as the title
-// above it: the track slides under it, never past either end, so
-// no dead space opens on the right. Transform only.
-function positionRail(focusedTile) {
-  if (!focusedTile) return;
-  const anchor = 116 * (railEl.clientWidth / 1920);
-  const natural = focusedTile.offsetLeft;
-  const maxShift = Math.max(0, gamesList.scrollWidth - railEl.clientWidth);
-  const shift = Math.max(0, Math.min(maxShift, natural - anchor));
-  gamesList.style.transform = "translateX(" + -shift + "px)";
-}
-window.addEventListener("resize", () => selectGame(focusedIndex));
-
-async function refreshGames() {
-  if (!requireTauri()) return;
-  if (!hasToken) {
-    currentGames = [];
-    focusedIndex = -1;
-    gamesList.replaceChildren();
-    selectGame(-1);
-    gamesEmpty.hidden = false;
-    gamesEmpty.textContent = "No games loaded yet.";
-    showState(TOKEN_MISSING_TEXT);
-    setStatus("Token not set: pair with the server in Settings, then Refresh.");
-    return;
-  }
-  clearState();
-  setStatus("Loading library from the server...");
+// The library refreshes by itself when the player comes back to the
+// app, so there is no Refresh button (Y and R still work). Quiet: no
+// message, and a failure or an unchanged list leaves the shelf alone.
+let lastList = "";
+let lastRefresh = 0;
+async function refreshQuietly() {
+  if (playing || !hasToken || !currentGames.length || Date.now() - lastRefresh < 30000) return;
+  lastRefresh = Date.now();
   try {
     const games = await invoke("list_games", { system: null });
+    if (playing || !games.length || JSON.stringify(games) === lastList) return;
+    lastList = JSON.stringify(games);
     renderGames(games);
-    gamesEmpty.hidden = games.length > 0;
-    if (games.length === 0) {
-      gamesEmpty.textContent = "The server library is empty.";
-      showState(EMPTY_LIBRARY_TEXT);
-    }
-    // Success needs no status line; the rail is the proof.
+  } catch (e) { /* the next refresh or Play reports it */ }
+}
+
+// Resolves true when the library loaded (also when it is empty).
+async function refreshGames() {
+  if (!requireTauri()) return false;
+  if (!hasToken) {
+    renderGames([]);
+    showTokenMissing();
+    return false;
+  }
+  if (currentGames.length) setStatus("Loading the library");
+  else showNotice("Loading the library", "");
+  try {
+    const games = await invoke("list_games", { system: null });
+    lastList = JSON.stringify(games);
+    lastRefresh = Date.now();
+    renderGames(games);
+    if (games.length) clearNotice();
+    else showNotice("No games yet", EMPTY_LIBRARY_TEXT, "Refresh", refreshGames);
+    // Success needs no status line; the shelf is the proof.
     setStatus("");
+    return true;
   } catch (e) {
-    currentGames = [];
-    focusedIndex = -1;
-    gamesList.replaceChildren();
-    selectGame(-1);
-    const text = stateTextForError(e, "Could not load the library");
-    showState(text);
-    setStatus(text);
+    renderGames([]);
+    showLoadError(e);
+    setStatus("");
+    return false;
   }
 }
 
@@ -631,24 +785,68 @@ function oskAction(kind) {
 function showScreen(name) {
   closeOsk();
   currentScreen = name;
-  libraryScreen.hidden = name !== "library";
+  const library = name === "library";
+  libraryScreen.hidden = !library;
   settingsScreen.hidden = name !== "settings";
-  hintsLibrary.hidden = name !== "library";
-  hintsSettings.hidden = name !== "settings";
-  if (name === "settings") {
-    setBackdrop(hexToRgb(SETTINGS_COLOR));
-    setHubArt(null);
-  }
-  if (name === "settings") {
-    const first = settingsScreen.querySelector("input");
-    if (first) first.focus();
-  } else {
+  profileScreen.hidden = name !== "profile";
+  profileBtn.hidden = !library;
+  settingsBtn.hidden = !library;
+  backBtn.hidden = library;
+  setStatus("");
+  if (library) {
+    if (document.activeElement) document.activeElement.blur();
     selectGame(focusedIndex);
+  } else {
+    paintBackdrop();
+    const first = (name === "settings" ? settingsScreen : profileScreen).querySelector("input");
+    if (first) first.focus();
   }
 }
 
+// The icons above the shelf. While one has the focus the shelf keeps
+// its place but loses its outline (CSS).
+const topItems = [profileBtn, settingsBtn];
+const topIndex = () => topItems.indexOf(document.activeElement);
+
+// --- Profile: a name and a color, kept on this PC (no account) ---
+
+const PROFILE_COLORS = ["#3f6fd1", "#8a55b5", "#1f8a78", "#c2682f", "#5a8f3e", "#b8436a"];
+const profile = Object.assign({ name: "Player 1", color: 0 }, readStore("retro-hub.profile", {}));
+const profileInput = document.getElementById("profile-input");
+const profileColors = document.getElementById("profile-colors");
+function renderProfile() {
+  const name = profile.name || "Player 1";
+  document.getElementById("profile-name").textContent = name;
+  profileBtn.setAttribute("aria-label", "Profile: " + name);
+  const color = PROFILE_COLORS[profile.color] || PROFILE_COLORS[0];
+  document.querySelectorAll(".avatar").forEach((el) => { el.style.backgroundColor = color; });
+  Array.from(profileColors.children).forEach((el, i) =>
+    el.setAttribute("aria-pressed", i === profile.color ? "true" : "false"));
+}
+PROFILE_COLORS.forEach((color, i) => {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "swatch";
+  btn.style.backgroundColor = color;
+  btn.setAttribute("aria-label", "Color " + (i + 1));
+  btn.addEventListener("click", () => {
+    profile.color = i;
+    writeStore("retro-hub.profile", profile);
+    renderProfile();
+  });
+  profileColors.appendChild(btn);
+});
+profileInput.value = profile.name;
+profileInput.addEventListener("input", () => {
+  profile.name = profileInput.value.trim().slice(0, 16);
+  writeStore("retro-hub.profile", profile);
+  renderProfile();
+});
+renderProfile();
+
 function settingsFocusables() {
-  return Array.from(settingsScreen.querySelectorAll("input, button")).filter(
+  const screen = currentScreen === "profile" ? profileScreen : settingsScreen;
+  return Array.from(screen.querySelectorAll("input, button")).filter(
     (el) => !el.disabled && el.offsetParent !== null
   );
 }
@@ -661,16 +859,42 @@ function moveSettingsFocus(delta) {
   items[next].focus();
 }
 
+// Up and down walk the fields; the color row is one stop, walked with
+// left and right.
+function movePanel(dir) {
+  const at = document.activeElement;
+  const swatches = Array.from(profileColors.children);
+  const i = swatches.indexOf(at);
+  if (dir === "left" || dir === "right") {
+    if (i >= 0) swatches[RetroNav.clampIndex(i + (dir === "left" ? -1 : 1), swatches.length)].focus();
+  } else if (currentScreen === "profile") {
+    if (dir === "down") swatches[i >= 0 ? i : profile.color].focus();
+    else profileInput.focus();
+  } else {
+    moveSettingsFocus(dir === "up" ? -1 : 1);
+  }
+}
+
 function handleDirection(dir) {
   if (osk.open) {
     oskMove(dir);
     return;
   }
-  if (currentScreen === "settings") {
-    if (dir === "up") moveSettingsFocus(-1);
-    else if (dir === "down") moveSettingsFocus(1);
+  if (currentScreen !== "library") {
+    movePanel(dir);
     return;
   }
+  const top = topIndex();
+  if (top >= 0) {
+    if (dir === "down") topItems[top].blur();
+    else if (dir !== "up") topItems[RetroNav.clampIndex(top + (dir === "left" ? -1 : 1), topItems.length)].focus();
+    return;
+  }
+  if (dir === "up") {
+    topItems[0].focus();
+    return;
+  }
+  if (dir === "down" || !noticeEl.hidden) return;
   selectGame(RetroNav.move(focusedIndex, dir, currentGames.length));
 }
 
@@ -679,14 +903,15 @@ function activateFocused() {
     oskPressFocused();
     return;
   }
-  if (currentScreen === "settings") {
+  if (currentScreen !== "library") {
     const el = document.activeElement;
     if (el && el.tagName === "INPUT") openOsk(el);
     else if (el && el.tagName === "BUTTON") el.click();
     else moveSettingsFocus(1);
     return;
   }
-  playCurrent();
+  if (topIndex() >= 0) document.activeElement.click();
+  else playCurrent();
 }
 
 function goBack() {
@@ -694,12 +919,17 @@ function goBack() {
     oskAction("back");
     return;
   }
-  if (currentScreen === "settings") showScreen("library");
+  if (currentScreen !== "library") showScreen("library");
+  else if (topIndex() >= 0) document.activeElement.blur();
 }
 
 function playCurrent() {
+  if (!noticeEl.hidden) {
+    if (noticeAction) noticeAction();
+    return;
+  }
   const game = currentGames[focusedIndex];
-  if (game && !playing) play(game.id, game.title, null);
+  if (game && !playing) play(game.id, game.title);
 }
 
 document.addEventListener("keydown", (event) => {
@@ -719,16 +949,14 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
-  if (currentScreen === "settings") {
+  if (currentScreen !== "library") {
+    const sideways = event.key === "ArrowLeft" || event.key === "ArrowRight";
     if (event.key === "Escape") {
       event.preventDefault();
       goBack();
-    } else if (event.key === "ArrowDown") {
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp" || (sideways && tag !== "INPUT")) {
       event.preventDefault();
-      moveSettingsFocus(1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      moveSettingsFocus(-1);
+      movePanel(event.key.slice(5).toLowerCase());
     }
     return;
   }
@@ -741,11 +969,13 @@ document.addEventListener("keydown", (event) => {
   } else if (event.key === "Enter") {
     event.preventDefault();
     playCurrent();
+  } else if (event.key === "Escape") {
+    goBack();
   } else if (event.key === "Tab") {
     event.preventDefault();
     showScreen("settings");
   } else if (event.key === "r" || event.key === "R") {
-    refreshGames();
+    if (!playing) refreshGames();
   }
 });
 
@@ -766,11 +996,11 @@ function pollGamepad() {
     [14, "left"], [15, "right"], [12, "up"], [13, "down"],
   ];
   for (const [button, dir] of dirs) {
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, button) && !playing) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, button)) {
       handleDirection(dir);
     }
   }
-  if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 0) && !playing) {
+  if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 0)) {
     activateFocused();
   }
   if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 1)) {
@@ -802,77 +1032,64 @@ function pollGamepad() {
     down: RetroNav.axisActive(ay, padAxisState.down) && ay > 0,
   };
   for (const dir of Object.keys(signed)) {
-    if (signed[dir] && !padAxisState[dir] && !playing) handleDirection(dir);
+    if (signed[dir] && !padAxisState[dir]) handleDirection(dir);
     padAxisState[dir] = signed[dir];
   }
 }
 
-// Progress lives inside the Play pill: a fill grows left to right.
-function setPillProgress(pct) {
-  pillFill.style.transform = "scaleX(" + Math.max(0, Math.min(100, pct)) / 100 + ")";
-  playPill.setAttribute("aria-busy", pct > 0 ? "true" : "false");
+function setJob(pct, text) {
+  if (!job) return;
+  job.pct = Math.max(0, Math.min(100, pct));
+  job.text = text;
+  renderPlayState();
 }
 
-async function play(gameId, title, playBtn) {
+async function play(gameId, title) {
   if (playing) return;
   playing = true;
-  if (playBtn) playBtn.disabled = true;
-  playPill.disabled = true;
-  pillLabel.textContent = "Preparing…";
-  setPillProgress(0);
-  progressLabel.hidden = false;
-  progressLabel.textContent = "Getting " + title + " ready (Xenia Canary downloads first if needed)";
-  setStatus("Preparing " + title + " (downloading Xenia Canary first if needed)...");
+  playError = null;
+  job = { id: gameId, title, pct: 0, text: "Getting ready" };
+  setStatus("");
+  renderPlayState();
   try {
     const result = await invoke("play_game", { gameId });
-    setStatus(
-      "Launched " + result.title + (result.verified ? " (hash verified)" : "") + ": " + result.launchedPath
-    );
+    startedId = gameId;
+    lastPlayed[gameId] = Math.floor(Date.now() / 1000);
+    writeStore("retro-hub.played", lastPlayed);
+    const game = currentGames.find((g) => g.id === gameId);
+    if (game && game.cached === false) game.cached = true;
+    const started = "Started " + result.title;
+    setStatus(started);
+    setTimeout(() => { if (statusEl.textContent === started) setStatus(""); }, 8000);
   } catch (e) {
-    setStatus("Play failed: " + e);
+    playError = { id: gameId, text: "Could not start: " + e };
+    const focused = currentGames[focusedIndex];
+    if (currentScreen !== "library" || !focused || focused.id !== gameId) {
+      setStatus("Could not start " + title);
+    }
   } finally {
     playing = false;
-    if (playBtn) playBtn.disabled = false;
-    playPill.disabled = false;
-    pillLabel.textContent = "Play";
-    setPillProgress(0);
-    progressLabel.hidden = true;
+    job = null;
+    renderPlayState();
   }
 }
 
 if (listen) {
   listen("xenia-progress", (event) => {
     const p = event.payload;
-    progressLabel.hidden = false;
-    if (p.totalBytes > 0) {
-      const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
-      setPillProgress(pct);
-      pillLabel.textContent = pct + "%";
-      progressLabel.textContent = "Downloading Xenia Canary";
-      setStatus(
-        "Downloading Xenia Canary (automatic, checksum-verified) - " +
-        pct + "% (" + formatSize(p.downloadedBytes) + " / " + formatSize(p.totalBytes) + ")"
-      );
-    } else {
-      progressLabel.textContent = "Downloading Xenia Canary";
-      setStatus("Downloading Xenia Canary (" + formatSize(p.downloadedBytes) + ")...");
-    }
+    const pct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
+    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "");
+    if (job) setJob(pct, "Downloading the Xenia emulator, " + size);
+    else setStatus("Downloading the Xenia emulator, " + size);
   }).catch(() => {});
 
   listen("download-progress", (event) => {
     const p = event.payload;
-    if (p.totalBytes > 0) {
-      const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
-      setPillProgress(pct);
-      progressLabel.hidden = false;
-      pillLabel.textContent = pct + "%";
-      progressLabel.textContent =
-        "Downloading " + p.fileName + " (file " + (p.fileIndex + 1) + "/" + p.fileCount + ")";
-      setStatus(
-        "Downloading " + p.fileName + " (file " + (p.fileIndex + 1) + "/" + p.fileCount +
-        ") - " + pct + "% (" + formatSize(p.downloadedBytes) + " / " + formatSize(p.totalBytes) + ")"
-      );
-    }
+    if (!job || p.gameId !== job.id || !(p.totalBytes > 0)) return;
+    const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
+    setJob(pct, pct < 100
+      ? "Downloading, " + formatSize(p.downloadedBytes) + " of " + formatSize(p.totalBytes)
+      : "Checking the files");
   }).catch(() => {});
 }
 
@@ -891,12 +1108,12 @@ document.getElementById("settings").addEventListener("submit", async (ev) => {
     document.getElementById("token").value = "";
     hasToken = !!cfg.hasToken;
     renderCacheInfo(cfg);
-    if (cfg.hasToken) {
-      clearState();
-    } else {
-      showState(TOKEN_MISSING_TEXT);
+    setStatus("Settings saved");
+    // Nothing on the shelf yet: the new settings may be what it needed.
+    if (!currentGames.length) {
+      await refreshGames();
+      setStatus("Settings saved");
     }
-    setStatus("Settings saved.");
   } catch (e) {
     setStatus("Could not save settings: " + e);
   }
@@ -913,9 +1130,8 @@ pairBtn.addEventListener("click", async () => {
     document.getElementById("pair-code").value = "";
     hasToken = !!cfg.hasToken;
     renderCacheInfo(cfg);
-    clearState();
-    setStatus("Paired: token saved (it is never shown). Loading the library...");
-    await refreshGames();
+    const loaded = await refreshGames();
+    setStatus(loaded ? "Paired. Your library is ready." : "Paired, but the library did not load.");
   } catch (e) {
     setStatus("Pairing failed: " + e);
   } finally {
@@ -938,8 +1154,11 @@ installXeniaBtn.addEventListener("click", async () => {
   }
 });
 
-playPill.addEventListener("click", playCurrent);
-settingsBtn.addEventListener("click", () => showScreen("settings"));
+noticeBtn.addEventListener("click", playCurrent);
+settingsBtn.addEventListener("click", openSettings);
+profileBtn.addEventListener("click", () => showScreen("profile"));
+backBtn.addEventListener("click", goBack);
+window.addEventListener("focus", refreshQuietly);
 if (isPreview) previewBadge.hidden = false;
 function updateClock() {
   const now = new Date();

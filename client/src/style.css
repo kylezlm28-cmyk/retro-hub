@@ -1,22 +1,22 @@
-/* Console home-screen look (issue #18, PS5-style, original work).
+/* Console home screen (issue #18, original work).
    Designed on a 1920x1080 canvas: every size is N * --u, where
    --u is one design pixel, so the layout scales with the window
    (TV, 1440p, 4K) without media-query jumps.
-   Flat colors only: a deep near-black blue base, tinted by the
-   focused game's color through two crossfading layers. One row
-   of rounded tiles, a hub (title, meta, Play pill) under it.
+   One idea: the focused game owns the screen. Its art fills it, the
+   facts sit on the left, the boxes stand on a shelf below.
    Motion is transform/opacity only and off under
-   prefers-reduced-motion. No glow, no logos, no gradients. */
+   prefers-reduced-motion. No glow, no logos; the only gradient is the
+   shade that keeps text readable over art. */
 
 :root {
   --u: min(calc(100vw / 1920), calc(100vh / 1080));
-  --base: #060a14;
-  --ink: #f4f6fb;
-  --ink-2: #d5dbe8;
-  --ink-3: #c0c8d9;
-  --accent: #9db8ff;
+  --base: #0b0d12;
+  --ink: #ffffff;
+  --ink-2: rgba(255, 255, 255, 0.76);
+  --line: rgba(255, 255, 255, 0.24);
+  --slide: 300ms cubic-bezier(0.2, 0.7, 0.2, 1);
   color-scheme: dark;
-  font-family: system-ui, "Segoe UI", sans-serif;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Noto Sans", "Noto Sans CJK JP", system-ui, sans-serif;
   background: var(--base);
   color: var(--ink);
 }
@@ -35,436 +35,449 @@ body {
 
 /* ---------- Backdrop ---------- */
 
-/* Two color layers swap opacity so a new game color crossfades
-   instead of snapping. The shade is one flat dark veil that keeps
-   the tint deep and the text readable. */
+/* Layers are opaque and stack while they crossfade (app.js). */
 .bg-layer {
   position: fixed;
   inset: 0;
-  z-index: 0;
+  overflow: hidden;
   background-color: #1b2a4a;
-  opacity: 0;
-  transition: opacity 450ms ease-out;
 }
 
-/* A game with art: the cover fills the screen, blurred and pushed
-   out past the edges so the blur has no transparent rim. */
 .bg-layer img {
-  display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 30%;
 }
 
-.bg-layer:not(.art) img {
-  display: none;
+/* A box scan is small and upright: blur hides the upscaling. Pushed
+   past the edges so the blur has no pale rim. */
+.bg-layer.cover img {
+  inset: calc(var(--u) * -48);
+  width: calc(100% + var(--u) * 96);
+  height: calc(100% + var(--u) * 96);
+  object-position: 50% 62%;
+  filter: blur(calc(var(--u) * 14)) brightness(0.6);
 }
 
-.bg-layer.art {
-  inset: calc(var(--u) * -40);
-  filter: blur(calc(var(--u) * 12));
-}
-
-.bg-layer.on {
-  opacity: 1;
-}
-
-#bg-shade {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background: rgba(5, 8, 16, 0.12);
-}
-
-/* Flat dark veil that only shows over cover art: keeps the title,
-   tiles and prompts readable on any picture. */
-#bg-veil {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background: rgba(5, 8, 16, 0.72);
-  opacity: 0;
-  transition: opacity 450ms ease-out;
-}
-
-#bg-veil.on {
-  opacity: 1;
-}
-
-/* Initials of the focused game, large, as the placeholder for
-   key art (real art arrives with metadata, issue #6). */
-#bg-watermark {
-  position: fixed;
-  right: calc(var(--u) * 80);
-  bottom: calc(var(--u) * 120);
-  z-index: 0;
-  font-size: calc(var(--u) * 480);
-  line-height: 0.8;
-  font-weight: 800;
+/* No art at all: the system's name, large and faint. */
+.bg-word {
+  position: absolute;
+  right: calc(var(--u) * 84);
+  top: calc(var(--u) * 150);
+  font-size: calc(var(--u) * 210);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
   color: rgba(255, 255, 255, 0.07);
-  user-select: none;
-  pointer-events: none;
-  transition: opacity 250ms ease-out;
+}
+
+/* Shade in the game's own hue: solid behind the text on the left and
+   under the shelf, gone where the art is. */
+.bg-layer.wide::after,
+.bg-layer.cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, rgba(var(--shade), 0.94) 0%, rgba(var(--shade), 0.8) 40%, rgba(var(--shade), 0.5) 58%, rgba(var(--shade), 0) 80%),
+    linear-gradient(to top, rgba(var(--shade), 0.92) 0%, rgba(var(--shade), 0.6) 26%, rgba(var(--shade), 0) 52%),
+    linear-gradient(to bottom, rgba(var(--shade), 0.7) 0%, rgba(var(--shade), 0) 16%),
+    rgba(var(--shade), 0.15);
 }
 
 /* ---------- Frame ---------- */
 
+/* The 16:9 canvas, centered; the shelf itself runs past its sides. */
 #app {
-  position: relative;
-  z-index: 1;
-  height: 100vh;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  padding: calc(var(--u) * 40) calc(var(--u) * 96) calc(var(--u) * 36);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--u) * 1920);
+  height: calc(var(--u) * 1080);
+  transform: translate(-50%, -50%);
 }
 
 .screen {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+  position: absolute;
+  inset: 0;
 }
 
-.topbar {
+#topbar {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--u) * 96);
+  right: calc(var(--u) * 96);
+  top: calc(var(--u) * 48);
+  height: calc(var(--u) * 64);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: calc(var(--u) * 64);
 }
 
-.top-right {
-  margin-left: auto;
+#top-right {
   display: flex;
   align-items: center;
-  gap: calc(var(--u) * 28);
+  gap: calc(var(--u) * 32);
+  margin-left: auto;
+  font-size: calc(var(--u) * 26);
+}
+
+#clock {
+  font-size: calc(var(--u) * 34);
+  font-variant-numeric: tabular-nums;
+}
+
+#preview-badge,
+#status {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+#status {
+  max-width: calc(var(--u) * 900);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#status:not(:empty) + #preview-badge {
+  display: none;
+}
+
+.top-btn {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 20);
+  height: calc(var(--u) * 64);
+  padding: 0 calc(var(--u) * 28) 0 0;
+  border: none;
+  border-radius: calc(var(--u) * 32);
+  background: none;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: calc(var(--u) * 30);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.top-btn.icon {
+  width: calc(var(--u) * 64);
+  padding: 0;
+  justify-content: center;
+}
+
+#back-btn {
+  margin-left: calc(var(--u) * -22);
+}
+
+.top-btn svg {
+  width: calc(var(--u) * 38);
+  height: calc(var(--u) * 38);
+}
+
+.avatar {
+  flex: none;
+  display: flex;
+  width: calc(var(--u) * 64);
+  height: calc(var(--u) * 64);
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.avatar svg {
+  width: 100%;
+  height: 100%;
+  fill: #ffffff;
+}
+
+.stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- Shelf ---------- */
+
+#games {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Every box is laid out at the focused size and scaled down from its
+   bottom left corner, so they all stand on the same line. app.js sets
+   the transform. */
+.box {
+  position: absolute;
+  left: calc(var(--u) * 96);
+  top: calc(var(--u) * 654);
+  width: calc(var(--u) * 278);
+  height: calc(var(--u) * 341);
+  overflow: hidden;
+  background: #22262f;
+  cursor: pointer;
+  transform-origin: 0 100%;
+  transition: transform var(--slide);
+}
+
+.box.far {
+  visibility: hidden;
+}
+
+.box.focused {
+  z-index: 1;
+  outline: calc(var(--u) * 5) solid #ffffff;
+  outline-offset: calc(var(--u) * 6);
+  /* A dark gap and rim, so the white frame also shows on white art. */
+  box-shadow: 0 0 0 calc(var(--u) * 13) rgba(0, 0, 0, 0.7);
+}
+
+/* The focus is up on the icons. */
+#topbar:focus-within ~ #screen-library .box.focused {
+  outline-color: transparent;
+  box-shadow: none;
+}
+
+/* Anchored to the bottom and 3% taller than the box: hides the colored
+   platform strip most scans have along the top edge. */
+.box img {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 103%;
+  object-fit: cover;
+  object-position: 50% 100%;
+}
+
+/* A game without art gets a plain typeset cover. --fs comes from the
+   title length (app.js) so long names still fit. */
+.box-face {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: calc(var(--u) * 24);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.box-system {
+  font-size: calc(var(--u) * 24);
+}
+
+.box-title {
+  font-size: calc(var(--fs, 42) * var(--u));
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.box-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--u) * 12);
+  background: rgba(0, 0, 0, 0.7);
+  visibility: hidden;
+}
+
+.box.loading:not(.focused):not(.far) .box-progress {
+  visibility: visible;
+}
+
+.box-progress span {
+  display: block;
+  height: 100%;
+  background: #ffffff;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+#shelf-line {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--u) * 1006);
+  width: 100vw;
+  height: calc(var(--u) * 3);
+  transform: translateX(-50%);
+  background: var(--line);
+}
+
+/* Grows upward from a fixed base, so the facts never move. */
+#info {
+  position: absolute;
+  left: calc(var(--u) * 96);
+  bottom: calc(var(--u) * 478);
+  width: calc(var(--u) * 1200);
+}
+
+#detail-title {
+  margin: 0;
+  /* Room for g, p and y: overflow clips at the padding edge. */
+  padding-bottom: calc(var(--u) * 20);
+  font-size: calc(var(--u) * 104);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+#detail-title.long {
+  font-size: calc(var(--u) * 68);
+}
+
+#detail-text,
+#job-text {
+  margin: 0;
+  width: calc(var(--u) * 860);
+  font-size: calc(var(--u) * 32);
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-wrap: balance;
+}
+
+#detail-text:empty {
+  display: none;
+}
+
+#detail-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+#detail-text.error {
+  color: var(--ink);
+}
+
+#facts {
+  display: flex;
+  gap: calc(var(--u) * 52);
+  margin: calc(var(--u) * 36) 0 0;
+  height: calc(var(--u) * 76);
+}
+
+#facts dt {
+  font-size: calc(var(--u) * 24);
+  line-height: 1.4;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+#facts dd {
+  margin: 0;
+  font-size: calc(var(--u) * 30);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+#job {
+  margin-top: calc(var(--u) * 36);
+  height: calc(var(--u) * 76);
+}
+
+#job-text {
+  margin: 0;
   font-size: calc(var(--u) * 30);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 
-.icon-btn {
-  width: calc(var(--u) * 60);
-  height: calc(var(--u) * 60);
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  border-radius: 50%;
-  color: var(--ink);
-  cursor: pointer;
+#job-bar {
+  margin-top: calc(var(--u) * 14);
+  width: calc(var(--u) * 860);
+  height: calc(var(--u) * 8);
+  background: var(--line);
 }
 
-.icon-btn svg {
-  width: calc(var(--u) * 34);
-  height: calc(var(--u) * 34);
-}
-
-#preview-badge {
-  font-size: calc(var(--u) * 24);
-  letter-spacing: 0.08em;
-  border: 1px solid #d8b13c;
-  color: #f0d48a;
-  border-radius: 999px;
-  padding: calc(var(--u) * 6) calc(var(--u) * 16);
-}
-
-/* ---------- Tile rail ---------- */
-
-/* The rail clips; the track inside moves with translateX (set
-   from app.js) so the focused tile rests at the left third. The
-   vertical padding leaves room for the lifted, scaled tile. */
-#rail-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: calc(var(--u) * 28);
-  font-weight: 650;
-  color: var(--ink-2);
-  letter-spacing: 0.02em;
-}
-
-#rail {
-  margin: 0 calc(var(--u) * -96);
-  padding: calc(var(--u) * 40) 0 calc(var(--u) * 36);
-  overflow: hidden;
-}
-
-.tiles {
-  list-style: none;
-  margin: 0;
-  padding: 0 calc(var(--u) * 116);
-  display: flex;
-  flex-direction: row;
-  gap: calc(var(--u) * 36);
-  width: max-content;
-  transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-
-.tile {
-  flex: 0 0 auto;
-  position: relative;
-  width: calc(var(--u) * 240);
-  height: calc(var(--u) * 240);
-  box-sizing: border-box;
-  border: calc(var(--u) * 4) solid transparent;
-  border-radius: calc(var(--u) * 22);
-  padding: calc(var(--u) * 20) calc(var(--u) * 22);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-start;
-  overflow: hidden;
-  color: var(--ink);
-  cursor: pointer;
-  opacity: 0.72;
-  transform: scale(1);
-  transition: transform 220ms ease-out, opacity 220ms ease-out;
-}
-
-.tile.focused {
-  opacity: 1;
-  border-color: #ffffff;
-  transform: translateY(calc(var(--u) * -8)) scale(1.16);
-}
-
-/* Cover art: fills the tile, cropped to the square like a console
-   tile; the title is baked into the art, so the typeset text hides. */
-.tile-cover {
-  position: absolute;
-  inset: 0;
-  width: 100%;
+#job-bar span {
+  display: block;
   height: 100%;
-  object-fit: cover;
-  object-position: center 25%;
+  background: #ffffff;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
 }
 
-.tile.has-cover {
-  border-width: 0;
-  background-color: #0c1222;
-}
-
-.tile.has-cover.focused {
-  border-width: 0;
-  outline: calc(var(--u) * 4) solid #ffffff;
-  outline-offset: 0;
-}
-
-.tile.has-cover .tile-mark,
-.tile.has-cover .tile-title {
-  display: none;
-}
-
-/* Same slot for a game without art: a typeset card in the tile color,
-   so the layout does not jump when the focus moves between games. */
-#hub-card {
-  position: absolute;
-  right: calc(var(--u) * 24);
-  top: calc(var(--u) * 24);
-  bottom: calc(var(--u) * 24);
-  z-index: 0;
-  width: calc(var(--u) * 340);
-  box-sizing: border-box;
-  padding: calc(var(--u) * 36);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  border-radius: calc(var(--u) * 22);
-  pointer-events: none;
-}
-
-#hub-card-mark {
-  font-size: calc(var(--u) * 190);
-  line-height: 0.9;
-  font-weight: 800;
-  color: rgba(255, 255, 255, 0.32);
-}
-
-#hub-card-title {
-  font-size: calc(var(--u) * 44);
-  line-height: 1.15;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-/* Large cover on the right of the hub (replaces the initials). */
-#hub-cover {
-  position: absolute;
-  right: calc(var(--u) * 24);
-  top: calc(var(--u) * 24);
-  z-index: 0;
-  height: calc(100% - var(--u) * 48);
-  width: auto;
-  border-radius: calc(var(--u) * 22);
-  pointer-events: none;
-}
-
-.tile-mark {
-  font-size: calc(var(--u) * 84);
-  font-weight: 800;
-  line-height: 1;
-  color: rgba(255, 255, 255, 0.28);
-}
-
-.tile-title {
-  font-size: calc(var(--u) * 26);
-  font-weight: 650;
-  line-height: 1.18;
-  max-height: calc(var(--u) * 62);
-  overflow: hidden;
-}
-
-/* ---------- Hub ---------- */
-
-#hub {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  position: relative;
-  margin: calc(var(--u) * 16) 0 calc(var(--u) * 24);
-  padding: 0 calc(var(--u) * 480) 0 calc(var(--u) * 56);
-  border-radius: calc(var(--u) * 28);
-  background: rgba(255, 255, 255, 0.07);
-}
-
-.chips {
-  display: flex;
-  gap: calc(var(--u) * 16);
-  margin: 0 0 calc(var(--u) * 28);
-}
-
-.chip {
-  font-size: calc(var(--u) * 28);
-  font-weight: 650;
-  color: var(--ink);
-  padding: calc(var(--u) * 8) calc(var(--u) * 22);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.chip:empty {
-  display: none;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-#detail-title {
-  font-size: calc(var(--u) * 120);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  line-height: 1.04;
-  font-weight: 750;
-  margin: 0 0 calc(var(--u) * 44);
-  letter-spacing: -0.01em;
-}
-
-#detail-meta {
-  font-size: calc(var(--u) * 34);
-  color: var(--ink-2);
-  margin: 0 0 calc(var(--u) * 44);
-  min-height: calc(var(--u) * 40);
-}
-
-.hub-actions {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--u) * 32);
-}
-
-/* The Play pill is the default focus of the library, so it is
-   always drawn white. While preparing/downloading, #pill-fill
-   grows inside it (scaleX) and its label shows the percent. */
-.pill {
-  position: relative;
-  overflow: hidden;
-  min-width: calc(var(--u) * 300);
-  height: calc(var(--u) * 92);
-  padding: 0 calc(var(--u) * 64);
+/* The one button of a notice (Open Settings, Try again). */
+.notice-btn {
+  height: calc(var(--u) * 76);
+  padding: 0 calc(var(--u) * 44);
   border: none;
-  border-radius: 999px;
-  background: var(--ink);
-  color: #0a0f1c;
-  font-size: calc(var(--u) * 38);
-  font-weight: 750;
+  border-radius: calc(var(--u) * 38);
+  background: #ffffff;
+  color: #0b0d12;
+  font-family: inherit;
+  font-size: calc(var(--u) * 32);
+  font-weight: 600;
   cursor: pointer;
 }
 
-.pill:disabled {
-  cursor: default;
-}
+/* ---------- Nothing to play ---------- */
 
-#pill-fill {
+#notice {
   position: absolute;
-  inset: 0;
-  background: var(--accent);
-  transform: scaleX(0);
-  transform-origin: left center;
-  transition: transform 160ms linear;
+  left: calc(var(--u) * 96);
+  top: calc(var(--u) * 250);
+  width: calc(var(--u) * 1240);
 }
 
-#pill-label {
-  position: relative;
+#notice-title {
+  margin: 0 0 calc(var(--u) * 28);
+  font-size: calc(var(--u) * 96);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
 }
 
-#progress-label {
-  margin: 0;
-  font-size: calc(var(--u) * 26);
+#notice-text {
+  margin: 0 0 calc(var(--u) * 56);
+  font-size: calc(var(--u) * 34);
+  line-height: 1.45;
   color: var(--ink-2);
-}
-
-#games-empty {
-  font-size: calc(var(--u) * 30);
-  color: var(--ink-2);
-  margin: calc(var(--u) * 24) 0 0;
-}
-
-#state-message {
-  max-width: calc(var(--u) * 1280);
-  box-sizing: border-box;
-  margin: calc(var(--u) * 24) 0 0;
-  padding: calc(var(--u) * 24) calc(var(--u) * 32);
-  border: 2px solid #c46a6a;
-  border-radius: calc(var(--u) * 22);
-  background: rgba(44, 18, 22, 0.9);
-  font-size: calc(var(--u) * 28);
-  line-height: 1.35;
   white-space: pre-line;
 }
 
 /* ---------- Settings ---------- */
 
 .screen-title {
-  font-size: calc(var(--u) * 84);
-  line-height: 1;
-  font-weight: 750;
-  margin: calc(var(--u) * 20) 0 calc(var(--u) * 24);
+  position: absolute;
+  left: calc(var(--u) * 96);
+  top: calc(var(--u) * 128);
+  margin: 0;
+  font-size: calc(var(--u) * 64);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
 }
 
 #settings {
+  position: absolute;
+  left: calc(var(--u) * 96);
+  right: calc(var(--u) * 96);
+  top: calc(var(--u) * 240);
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: calc(var(--u) * 32);
-  align-items: stretch;
+  gap: calc(var(--u) * 96);
 }
 
 .card {
-  box-sizing: border-box;
-  padding: calc(var(--u) * 28) calc(var(--u) * 40) calc(var(--u) * 30);
-  border-radius: calc(var(--u) * 28);
-  background: rgba(255, 255, 255, 0.07);
+  padding-top: calc(var(--u) * 24);
+  border-top: calc(var(--u) * 3) solid var(--line);
 }
 
 .card h3 {
@@ -473,14 +486,16 @@ body {
   font-weight: 700;
 }
 
-#settings label {
+#settings label,
+#profile label {
   display: block;
   margin: calc(var(--u) * 18) 0 0;
   font-size: calc(var(--u) * 26);
   color: var(--ink-2);
 }
 
-#settings input {
+#settings input,
+#profile input {
   display: block;
   width: 100%;
   box-sizing: border-box;
@@ -492,11 +507,10 @@ body {
   color: var(--ink);
   background: rgba(5, 8, 16, 0.7);
   border: 2px solid rgba(255, 255, 255, 0.18);
-  border-radius: calc(var(--u) * 16);
 }
 
 #settings input::placeholder {
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .btn {
@@ -510,13 +524,13 @@ body {
   color: var(--ink);
   background: rgba(255, 255, 255, 0.12);
   border: none;
-  border-radius: 999px;
+  border-radius: calc(var(--u) * 34);
   cursor: pointer;
 }
 
 .btn-primary {
   background: var(--ink);
-  color: #0a0f1c;
+  color: #0b0d12;
 }
 
 .btn:disabled {
@@ -527,88 +541,97 @@ body {
   margin: calc(var(--u) * 14) 0 0;
   font-size: calc(var(--u) * 26);
   line-height: 1.35;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 /* Focus: one clean white outline, same on every control. */
-.pill:focus-visible,
-.icon-btn:focus-visible,
+.notice-btn:focus-visible,
 .btn:focus-visible,
+.top-btn:focus,
+.swatch:focus,
+#profile input:focus-visible,
 #settings input:focus-visible {
   outline: calc(var(--u) * 4) solid #ffffff;
   outline-offset: calc(var(--u) * 4);
 }
 
-.btn-primary:focus-visible {
-  outline-color: var(--accent);
+/* ---------- Profile ---------- */
+
+#profile {
+  position: absolute;
+  left: calc(var(--u) * 96);
+  top: calc(var(--u) * 272);
+  display: grid;
+  grid-template-columns: auto calc(var(--u) * 760);
+  gap: calc(var(--u) * 96);
 }
 
-/* ---------- Bottom bar ---------- */
-
-.statusbar {
-  margin-top: auto;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: calc(var(--u) * 32);
+.avatar.big {
+  width: calc(var(--u) * 320);
+  height: calc(var(--u) * 320);
 }
 
-#status {
-  margin: 0;
+.field-name {
+  margin: calc(var(--u) * 40) 0 calc(var(--u) * 16);
   font-size: calc(var(--u) * 26);
-  color: var(--ink-3);
-  max-width: calc(var(--u) * 1100);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--ink-2);
 }
 
-.hints {
-  text-align: right;
+#profile-colors {
+  display: flex;
+  gap: calc(var(--u) * 24);
+  margin-bottom: calc(var(--u) * 40);
 }
+
+.swatch {
+  width: calc(var(--u) * 72);
+  height: calc(var(--u) * 72);
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.swatch[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 calc(var(--u) * 6) #ffffff;
+}
+
+/* ---------- Keyboard hints ---------- */
 
 .promptline {
   display: inline-flex;
-  gap: calc(var(--u) * 32);
-  font-size: calc(var(--u) * 26);
-  color: var(--ink-2);
+  flex: none;
+  gap: calc(var(--u) * 36);
 }
 
 .prompt {
   display: inline-flex;
   align-items: center;
-  gap: calc(var(--u) * 10);
+  gap: calc(var(--u) * 12);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
 }
 
 .key {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(var(--u) * 42);
-  height: calc(var(--u) * 42);
+  min-width: calc(var(--u) * 40);
+  height: calc(var(--u) * 40);
   box-sizing: border-box;
-  border: 2px solid var(--ink-2);
-  border-radius: 50%;
+  padding: 0 calc(var(--u) * 10);
+  border-radius: calc(var(--u) * 20);
+  background: #ffffff;
+  color: #0b0d12;
   font-size: calc(var(--u) * 22);
   font-weight: 700;
-  color: var(--ink);
-}
-
-.key-wide {
-  width: auto;
-  padding: 0 calc(var(--u) * 14);
-  border-radius: 999px;
-  font-size: calc(var(--u) * 20);
-  letter-spacing: 0.06em;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tiles,
-  .tile,
-  .bg-layer,
-  #bg-veil,
-  #bg-watermark,
-  #pill-fill {
+  .box {
     transition: none;
   }
 }
@@ -646,7 +669,6 @@ body {
   color: var(--ink);
   background: rgba(255, 255, 255, 0.08);
   border: 2px solid rgba(255, 255, 255, 0.3);
-  border-radius: calc(var(--u) * 16);
   overflow: hidden;
   white-space: pre;
 }
@@ -677,7 +699,6 @@ body {
   color: var(--ink);
   background: rgba(255, 255, 255, 0.12);
   border: none;
-  border-radius: calc(var(--u) * 16);
   cursor: pointer;
 }
 
@@ -691,7 +712,7 @@ body {
 
 .osk-key.on {
   background: var(--ink);
-  color: #0a0f1c;
+  color: #0b0d12;
 }
 
 .osk-key:focus-visible,
@@ -701,5 +722,6 @@ body {
 }
 
 .osk-hints {
+  font-size: calc(var(--u) * 26);
   margin-top: calc(var(--u) * 20);
 }

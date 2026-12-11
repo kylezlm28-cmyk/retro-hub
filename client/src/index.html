@@ -7,65 +7,55 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <!-- Console-style shell (issue #18, PS5-like home screen):
-         full-screen backdrop tinted by the focused game (two
-         layers crossfade), one row of tiles, a hub area with a
-         big Play pill, and a minimal top-right clock/settings
-         cluster. No web chrome. Settings is a secondary full
-         screen in the same language. All logic lives in the Rust
-         commands (plus the mock preview layer in app.js);
-         dynamic text is textContent. No inline styles (CSP). -->
-    <div id="bg-a" class="bg-layer on" aria-hidden="true"></div>
-    <div id="bg-b" class="bg-layer" aria-hidden="true"></div>
-    <div id="bg-shade" aria-hidden="true"></div>
-    <div id="bg-veil" aria-hidden="true"></div>
-    <div id="bg-watermark" aria-hidden="true"></div>
+    <!-- Console-style shell (issue #18): the focused game's art fills
+         the screen, what we know about it sits on the left, and the
+         game boxes stand on a shelf along the bottom. A opens the
+         focused game, so there is no Play button. Up reaches the
+         profile and Settings icons. All logic lives in the Rust
+         commands (plus the mock preview layer in app.js); dynamic
+         text is textContent. No inline styles (CSP). -->
+    <div id="bg" aria-hidden="true"></div>
 
     <div id="app">
+      <header id="topbar">
+        <button id="profile-btn" class="top-btn" type="button" tabindex="-1">
+          <span class="avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4.2" /><path d="M3.6 25v-2.5a8.4 8.4 0 0 1 16.8 0v2.5z" /></svg></span>
+          <span id="profile-name"></span>
+        </button>
+        <button id="back-btn" class="top-btn icon" type="button" tabindex="-1" aria-label="Back" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        <div id="top-right">
+          <p id="status" role="status"></p>
+          <span id="preview-badge" hidden>Preview, sample data</span>
+          <button id="settings-btn" class="top-btn icon" type="button" tabindex="-1" aria-label="Settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="stroke" cx="12" cy="12" r="3.2" /><path class="stroke" d="M10.3 3h3.4l.5 2.6 1.7.7 2.2-1.5 2.4 2.4-1.5 2.2.7 1.7 2.6.5v3.4l-2.6.5-.7 1.7 1.5 2.2-2.4 2.4-2.2-1.5-1.7.7-.5 2.6h-3.4l-.5-2.6-1.7-.7-2.2 1.5-2.4-2.4 1.5-2.2-.7-1.7L1.7 15v-3.4l2.6-.5.7-1.7-1.5-2.2 2.4-2.4 2.2 1.5 1.7-.7z" transform="translate(.6 -.6) scale(.95)" /></svg>
+          </button>
+          <span id="clock" aria-hidden="true">--:--</span>
+        </div>
+      </header>
+
       <section id="screen-library" class="screen" aria-label="Library">
-        <header class="topbar">
-          <span id="preview-badge" hidden>PREVIEW · mock data, no server</span>
-          <span class="top-right">
-            <span id="clock" aria-hidden="true">--:--</span>
-            <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3.2" />
-                <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1" />
-              </svg>
-            </button>
-          </span>
-        </header>
-
-        <p id="state-message" role="alert" hidden></p>
-
-        <div id="hub">
-        <img id="hub-cover" alt="" hidden />
-        <div id="hub-card" aria-hidden="true" hidden>
-          <span id="hub-card-mark"></span>
-          <span id="hub-card-title"></span>
-        </div>
-          <p id="detail-chips" class="chips" aria-hidden="true">
-            <span id="chip-system" class="chip"></span>
-            <span id="chip-size" class="chip"></span>
-          </p>
-          <h2 id="detail-title">No game selected</h2>
-          <p id="detail-meta" class="sr-only"></p>
-          <div class="hub-actions">
-            <button id="play-btn" class="pill" type="button">
-              <span id="pill-fill" aria-hidden="true"></span>
-              <span id="pill-label">Play</span>
-            </button>
-            <p id="progress-label" hidden></p>
+        <div id="shelf">
+          <div id="info">
+            <h2 id="detail-title" aria-live="polite"></h2>
+            <p id="detail-text"></p>
+            <dl id="facts"></dl>
+            <div id="job" hidden>
+              <p id="job-text"></p>
+              <div id="job-bar" aria-hidden="true"><span></span></div>
+            </div>
           </div>
-          <p id="games-empty">Press Y or R to load the library from the server.</p>
+          <ul id="games" role="listbox" aria-label="Games"></ul>
+          <div id="shelf-line" aria-hidden="true"></div>
         </div>
 
-        <div id="rail-head" aria-hidden="true">
-          <span id="rail-label">Library</span>
-          <span id="rail-count"></span>
-        </div>
-        <div id="rail">
-          <ul id="games" class="tiles"></ul>
+        <!-- Replaces the shelf when there is nothing to play: no token,
+             server unreachable, empty library, first load. -->
+        <div id="notice" role="alert" hidden>
+          <h2 id="notice-title"></h2>
+          <p id="notice-text"></p>
+          <button id="notice-btn" class="notice-btn" type="button"></button>
         </div>
       </section>
 
@@ -96,10 +86,10 @@
             <h3>Emulator and storage</h3>
             <label>
               Xenia Canary executable
-              <input id="xenia-path" type="text" placeholder="Leave blank: downloaded on first Play" />
+              <input id="xenia-path" type="text" placeholder="Leave blank: downloaded with the first game" />
             </label>
             <button id="install-xenia" type="button" class="btn">Download Xenia Canary now</button>
-            <p class="hint">Xenia downloads by itself the first time you press Play
+            <p class="hint">Xenia downloads by itself the first time you open a game
               (pinned version, checksum-verified). A path typed here overrides it.</p>
             <label>
               Cache limit (MB, 0 = unlimited)
@@ -112,21 +102,21 @@
         </form>
       </section>
 
-      <footer class="statusbar">
-        <p id="status" role="status">Ready.</p>
-        <div class="hints">
-          <span id="hints-library" class="promptline">
-            <span class="prompt"><span class="key">A</span>Play</span>
-            <span class="prompt"><span class="key">B</span>Back</span>
-            <span class="prompt"><span class="key">Y</span>Refresh</span>
-            <span class="prompt"><span class="key key-wide">Menu</span>Settings</span>
-          </span>
-          <span id="hints-settings" class="promptline" hidden>
-            <span class="prompt"><span class="key">A</span>Select or type</span>
-            <span class="prompt"><span class="key">B</span>Back</span>
-          </span>
+      <section id="screen-profile" class="screen" aria-label="Profile" hidden>
+        <h2 class="screen-title">Profile</h2>
+        <div id="profile">
+          <span class="avatar big"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4.2" /><path d="M3.6 25v-2.5a8.4 8.4 0 0 1 16.8 0v2.5z" /></svg></span>
+          <div>
+            <label>
+              Name
+              <input id="profile-input" type="text" maxlength="16" autocomplete="off" />
+            </label>
+            <p class="field-name">Color</p>
+            <div id="profile-colors"></div>
+            <p class="hint">Saved on this PC only.</p>
+          </div>
         </div>
-      </footer>
+      </section>
     </div>
     <!-- On-screen keyboard for text fields: opens from Settings with the
          gamepad A button. Keys are built in app.js. -->
@@ -140,7 +130,7 @@
           <span class="prompt"><span class="key">B</span>Delete</span>
           <span class="prompt"><span class="key">X</span>Space</span>
           <span class="prompt"><span class="key">Y</span>Shift</span>
-          <span class="prompt"><span class="key key-wide">Menu</span>Done</span>
+          <span class="prompt"><span class="key">Menu</span>Done</span>
         </span>
       </div>
     </div>

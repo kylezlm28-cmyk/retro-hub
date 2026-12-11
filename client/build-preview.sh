@@ -13,5 +13,5 @@ mkdir preview-dist
 cp src/*.html src/*.js src/*.css preview-dist/
 # Third-party boxarts for design mockups only: preview, never the app bundle.
 mkdir preview-dist/covers
-cp preview-covers/*.png preview-dist/covers/
+cp preview-covers/*.png preview-covers/*.jpg preview-dist/covers/
 echo "Preview ready: client/preview-dist/ (open index.html or serve the folder statically)"
