@@ -6,6 +6,16 @@
 // /api/games payloads, so it is unit-testable under Node.
 
 (function (global) {
+  // HTML-escape any server-supplied string before it enters
+  // markup (titles come from filenames). The single quote is
+  // escaped too so values stay safe inside attribute values
+  // delimited either way (S1 review finding).
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]),
+    );
+  }
+
   const sortKey = (t) => String(t).replace(/^(the|a)\s+/i, "").toLowerCase();
   const letterOf = (t) => {
     const c = sortKey(t).charAt(0).toUpperCase();
@@ -73,6 +83,7 @@
   }
 
   const RetroAdminLogic = {
+    esc,
     sortKey,
     letterOf,
     summarizeSystems,

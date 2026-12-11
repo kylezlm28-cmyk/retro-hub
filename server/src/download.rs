@@ -135,6 +135,32 @@ fn game_sources(state: &AppState, game: &Game) -> ApiResult<Vec<SourceFile>> {
     Ok(files)
 }
 
+/// Read-only file list for the admin game detail (issue #37, S2):
+/// the same traversal-safe listing as the manifest, but with no
+/// token check (the admin is open read-only on the LAN until S6),
+/// no deferred-hash computation, and no writes. A game whose files
+/// cannot be resolved under the library root (deleted since the
+/// scan, or a tampered row) answers with an empty list instead of
+/// leaking anything about the server filesystem.
+pub(crate) fn detail_files(state: &AppState, game: &Game) -> Vec<ManifestFile> {
+    match game_sources(state, game) {
+        Ok(sources) => sources
+            .into_iter()
+            .map(|s| ManifestFile {
+                name: s.name,
+                size_bytes: s.size_bytes,
+            })
+            .collect(),
+        Err(_) => {
+            eprintln!(
+                "admin detail: no readable files for game {} ({})",
+                game.id, game.rel_path
+            );
+            Vec::new()
+        }
+    }
+}
+
 fn collect(base: &Path, dir: &Path, out: &mut Vec<SourceFile>) -> std::io::Result<()> {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
         .map(|e| e.map(|e| e.path()))

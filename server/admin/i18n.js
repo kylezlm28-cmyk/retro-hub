@@ -55,6 +55,40 @@
       "loadError.title": "Could not load the library",
       "loadError.hint": "The server did not answer. Check that it is running, then try again.",
       "loadError.retry": "Try again",
+      "game.overview": "Overview",
+      "game.files": "Files",
+      "game.metadata": "Metadata",
+      "game.source": "Source",
+      "game.notYet": "Not available yet",
+      "game.size": "Size",
+      "game.genre": "Genre",
+      "game.released": "Released",
+      "game.developer": "Developer",
+      "game.type": "Type",
+      "game.kindFile": "Single file",
+      "game.kindFolder": "Folder game",
+      "game.visibleOn": "Visible on",
+      "game.unknown": "Unknown",
+      "game.noDescription": "No description yet.",
+      "game.noDescriptionHint": "Descriptions arrive with metadata matching in a later step.",
+      "files.pathInLibrary": "Path in library",
+      "files.copyPath": "Copy path",
+      "files.copyHash": "Copy SHA-256",
+      "files.copied": "Copied",
+      "files.copyFailed": "Could not copy",
+      "files.file": "File",
+      "files.empty": "No files found on the server.",
+      "hash.sha256": "SHA-256",
+      "hash.notComputed": "Not computed yet",
+      "meta.fileInfo": "File information",
+      "meta.fileName": "File name",
+      "meta.modified": "Modified",
+      "meta.libraryPath": "Library path",
+      "meta.hashes": "Hashes",
+      "meta.verification": "Verification",
+      "meta.verificationHint": "Verification arrives with metadata matching in a later step (S4).",
+      "meta.sources": "Metadata sources",
+      "meta.sourcesHint": "Sources arrive with metadata matching in a later step (S4).",
     },
     "pt-BR": {
       "title.admin": "Admin - Retro Hub",
@@ -103,6 +137,40 @@
       "loadError.title": "N\u00e3o foi poss\u00edvel carregar a biblioteca",
       "loadError.hint": "O servidor n\u00e3o respondeu. Verifique se ele est\u00e1 em execu\u00e7\u00e3o e tente de novo.",
       "loadError.retry": "Tentar de novo",
+      "game.overview": "Vis\u00e3o geral",
+      "game.files": "Arquivos",
+      "game.metadata": "Metadados",
+      "game.source": "Fonte",
+      "game.notYet": "Ainda n\u00e3o dispon\u00edvel",
+      "game.size": "Tamanho",
+      "game.genre": "G\u00eanero",
+      "game.released": "Lan\u00e7amento",
+      "game.developer": "Desenvolvedora",
+      "game.type": "Tipo",
+      "game.kindFile": "Arquivo \u00fanico",
+      "game.kindFolder": "Jogo em pasta",
+      "game.visibleOn": "Vis\u00edvel em",
+      "game.unknown": "Desconhecido",
+      "game.noDescription": "Sem descri\u00e7\u00e3o ainda.",
+      "game.noDescriptionHint": "As descri\u00e7\u00f5es chegam com a correspond\u00eancia de metadados em uma etapa posterior.",
+      "files.pathInLibrary": "Caminho na biblioteca",
+      "files.copyPath": "Copiar caminho",
+      "files.copyHash": "Copiar SHA-256",
+      "files.copied": "Copiado",
+      "files.copyFailed": "N\u00e3o foi poss\u00edvel copiar",
+      "files.file": "Arquivo",
+      "files.empty": "Nenhum arquivo encontrado no servidor.",
+      "hash.sha256": "SHA-256",
+      "hash.notComputed": "Ainda n\u00e3o calculado",
+      "meta.fileInfo": "Informa\u00e7\u00f5es do arquivo",
+      "meta.fileName": "Nome do arquivo",
+      "meta.modified": "Modificado em",
+      "meta.libraryPath": "Caminho na biblioteca",
+      "meta.hashes": "Hashes",
+      "meta.verification": "Verifica\u00e7\u00e3o",
+      "meta.verificationHint": "A verifica\u00e7\u00e3o chega com a correspond\u00eancia de metadados em uma etapa posterior (S4).",
+      "meta.sources": "Fontes de metadados",
+      "meta.sourcesHint": "As fontes chegam com a correspond\u00eancia de metadados em uma etapa posterior (S4).",
     },
   };
 
@@ -152,7 +220,14 @@
     return n + " B";
   }
 
-  const RetroAdminI18n = { STRINGS, pickLanguage, createTranslator, gamesCount, formatSize };
+  // "1 file" / "N files", "1 arquivo" / "N arquivos".
+  function filesCount(n, lang) {
+    const pt = pickLanguage([lang]) === "pt-BR";
+    if (n === 1) return pt ? "1 arquivo" : "1 file";
+    return pt ? n + " arquivos" : n + " files";
+  }
+
+  const RetroAdminI18n = { STRINGS, pickLanguage, createTranslator, gamesCount, filesCount, formatSize };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = RetroAdminI18n;
