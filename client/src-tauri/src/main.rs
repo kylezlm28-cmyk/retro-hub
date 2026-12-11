@@ -210,7 +210,7 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
     let mut cfg = load_config(&app)?;
     let manifest = library::fetch_manifest(&cfg, game_id).await?;
     let system_id = manifest.game.system_id.clone();
-    let emu_root = emulators_root(app)?;
+    let emu_root = emulators_root(&app)?;
     // Resolve (and, for Xenia, auto-install) the emulator before
     // downloading the game, so a missing emulator fails fast with
     // a plain message instead of after a multi-GB download.
