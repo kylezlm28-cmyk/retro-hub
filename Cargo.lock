@@ -2950,7 +2950,7 @@ name = "retro-hub-server"
 version = "0.1.0"
 dependencies = [
  "axum",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "md-5",
  "reqwest 0.12.28",
  "retro-hub-core",
