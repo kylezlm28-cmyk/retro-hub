@@ -43,13 +43,13 @@
 
         <p id="state-message" role="alert" hidden></p>
 
-        <div id="rail">
-          <ul id="games" class="tiles"></ul>
-        </div>
-
         <div id="hub">
+          <p id="detail-chips" class="chips" aria-hidden="true">
+            <span id="chip-system" class="chip"></span>
+            <span id="chip-size" class="chip"></span>
+          </p>
           <h2 id="detail-title">No game selected</h2>
-          <p id="detail-meta"></p>
+          <p id="detail-meta" class="sr-only"></p>
           <div class="hub-actions">
             <button id="play-btn" class="pill" type="button">
               <span id="pill-fill" aria-hidden="true"></span>
@@ -58,6 +58,14 @@
             <p id="progress-label" hidden></p>
           </div>
           <p id="games-empty">Press Y or R to load the library from the server.</p>
+        </div>
+
+        <div id="rail-head" aria-hidden="true">
+          <span id="rail-label">Library</span>
+          <span id="rail-count"></span>
+        </div>
+        <div id="rail">
+          <ul id="games" class="tiles"></ul>
         </div>
       </section>
 

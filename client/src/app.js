@@ -128,6 +128,9 @@ const hintsLibrary = document.getElementById("hints-library");
 const hintsSettings = document.getElementById("hints-settings");
 const detailTitle = document.getElementById("detail-title");
 const detailMeta = document.getElementById("detail-meta");
+const chipSystemEl = document.getElementById("chip-system");
+const chipSizeEl = document.getElementById("chip-size");
+const railCountEl = document.getElementById("rail-count");
 const progressLabel = document.getElementById("progress-label");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
@@ -384,24 +387,30 @@ function selectGame(index) {
     detailTitle.textContent = game.title;
     // retro-hub-core serializes Game with snake_case field names.
     detailMeta.textContent = systemName(game.system_id) + " · " + formatSize(game.size_bytes);
+    chipSystemEl.textContent = systemName(game.system_id);
+    chipSizeEl.textContent = formatSize(game.size_bytes);
+    railCountEl.textContent = focusedIndex + 1 + " of " + currentGames.length;
     setBackdrop(gameRgb(game), game.cover);
     setHubArt(game);
     positionRail(tiles[focusedIndex]);
   } else {
     detailTitle.textContent = "No game selected";
     detailMeta.textContent = "";
+    chipSystemEl.textContent = "";
+    chipSizeEl.textContent = "";
+    railCountEl.textContent = "";
     setHubArt(null);
     setBackdrop(hexToRgb(SETTINGS_COLOR));
     gamesList.style.transform = "translateX(0)";
   }
 }
 
-// Keep the focused tile resting at the left third of the screen
-// (PS5-style): the track slides under it, never past either end,
-// so no dead space opens on the right. Transform only.
+// Keep the focused tile resting on the same left edge as the title
+// above it: the track slides under it, never past either end, so
+// no dead space opens on the right. Transform only.
 function positionRail(focusedTile) {
   if (!focusedTile) return;
-  const anchor = Math.min(railEl.clientWidth / 3, 640 * (railEl.clientWidth / 1920));
+  const anchor = 116 * (railEl.clientWidth / 1920);
   const natural = focusedTile.offsetLeft;
   const maxShift = Math.max(0, gamesList.scrollWidth - railEl.clientWidth);
   const shift = Math.max(0, Math.min(maxShift, natural - anchor));
