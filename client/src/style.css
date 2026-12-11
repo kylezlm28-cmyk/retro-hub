@@ -12,8 +12,8 @@
   --u: min(calc(100vw / 1920), calc(100vh / 1080));
   --base: #060a14;
   --ink: #f4f6fb;
-  --ink-2: #b4bdd0;
-  --ink-3: #8c97ae;
+  --ink-2: #d5dbe8;
+  --ink-3: #c0c8d9;
   --accent: #9db8ff;
   color-scheme: dark;
   font-family: system-ui, "Segoe UI", sans-serif;
@@ -82,7 +82,7 @@ body {
   position: fixed;
   inset: 0;
   z-index: 0;
-  background: rgba(5, 8, 16, 0.6);
+  background: rgba(5, 8, 16, 0.72);
   opacity: 0;
   transition: opacity 450ms ease-out;
 }
@@ -163,7 +163,7 @@ body {
 }
 
 #preview-badge {
-  font-size: calc(var(--u) * 18);
+  font-size: calc(var(--u) * 24);
   letter-spacing: 0.08em;
   border: 1px solid #d8b13c;
   color: #f0d48a;
@@ -371,7 +371,7 @@ body {
   font-size: calc(var(--u) * 84);
   line-height: 1;
   font-weight: 750;
-  margin: calc(var(--u) * 20) 0 calc(var(--u) * 36);
+  margin: calc(var(--u) * 20) 0 calc(var(--u) * 24);
 }
 
 #settings {
@@ -383,7 +383,7 @@ body {
 
 .card {
   box-sizing: border-box;
-  padding: calc(var(--u) * 32) calc(var(--u) * 40) calc(var(--u) * 36);
+  padding: calc(var(--u) * 28) calc(var(--u) * 40) calc(var(--u) * 30);
   border-radius: calc(var(--u) * 28);
   background: rgba(255, 255, 255, 0.07);
 }
@@ -396,8 +396,8 @@ body {
 
 #settings label {
   display: block;
-  margin: calc(var(--u) * 24) 0 0;
-  font-size: calc(var(--u) * 24);
+  margin: calc(var(--u) * 18) 0 0;
+  font-size: calc(var(--u) * 26);
   color: var(--ink-2);
 }
 
@@ -405,7 +405,7 @@ body {
   display: block;
   width: 100%;
   box-sizing: border-box;
-  height: calc(var(--u) * 76);
+  height: calc(var(--u) * 68);
   margin-top: calc(var(--u) * 10);
   padding: 0 calc(var(--u) * 24);
   font-size: calc(var(--u) * 30);
@@ -446,7 +446,7 @@ body {
 
 .hint {
   margin: calc(var(--u) * 14) 0 0;
-  font-size: calc(var(--u) * 22);
+  font-size: calc(var(--u) * 26);
   line-height: 1.35;
   color: var(--ink-3);
 }
@@ -476,7 +476,7 @@ body {
 
 #status {
   margin: 0;
-  font-size: calc(var(--u) * 22);
+  font-size: calc(var(--u) * 26);
   color: var(--ink-3);
   max-width: calc(var(--u) * 1100);
   overflow: hidden;
@@ -491,7 +491,7 @@ body {
 .promptline {
   display: inline-flex;
   gap: calc(var(--u) * 32);
-  font-size: calc(var(--u) * 22);
+  font-size: calc(var(--u) * 26);
   color: var(--ink-2);
 }
 
@@ -505,12 +505,12 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(var(--u) * 36);
-  height: calc(var(--u) * 36);
+  width: calc(var(--u) * 42);
+  height: calc(var(--u) * 42);
   box-sizing: border-box;
   border: 2px solid var(--ink-2);
   border-radius: 50%;
-  font-size: calc(var(--u) * 19);
+  font-size: calc(var(--u) * 22);
   font-weight: 700;
   color: var(--ink);
 }
@@ -519,7 +519,7 @@ body {
   width: auto;
   padding: 0 calc(var(--u) * 14);
   border-radius: 999px;
-  font-size: calc(var(--u) * 16);
+  font-size: calc(var(--u) * 20);
   letter-spacing: 0.06em;
 }
 

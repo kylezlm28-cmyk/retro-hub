@@ -255,6 +255,19 @@ function stateTextForError(e, fallback) {
   }
 }
 
+// Cache folder and token state sit on two lines: one fact per line.
+function renderCacheInfo(cfg) {
+  document.getElementById("cache-dir").textContent = "Cache folder: " + cfg.cacheDir;
+  document.getElementById("token-state").textContent = cfg.hasToken
+    ? "Server token: saved"
+    : "Server token: not saved yet";
+}
+
+const SYSTEM_NAMES = { xbox360: "Xbox 360", snes: "SNES", gba: "GBA", ps1: "PS1" };
+function systemName(id) {
+  return SYSTEM_NAMES[id] || id;
+}
+
 function formatSize(bytes) {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + " GB";
   if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + " MB";
@@ -277,9 +290,7 @@ async function loadConfig() {
     document.getElementById("server-url").value = cfg.serverUrl;
     document.getElementById("xenia-path").value = cfg.xeniaPath;
     document.getElementById("cache-limit").value = cfg.cacheLimitMb;
-    document.getElementById("cache-dir").textContent =
-      "Cache folder: " + cfg.cacheDir +
-      (cfg.hasToken ? " (token saved)" : " (no token saved)");
+    renderCacheInfo(cfg);
     if (!cfg.hasToken) {
       showState(TOKEN_MISSING_TEXT);
     }
@@ -351,7 +362,7 @@ function selectGame(index) {
   if (game) {
     detailTitle.textContent = game.title;
     // retro-hub-core serializes Game with snake_case field names.
-    detailMeta.textContent = game.system_id + " · " + formatSize(game.size_bytes);
+    detailMeta.textContent = systemName(game.system_id) + " · " + formatSize(game.size_bytes);
     setBackdrop(gameRgb(game), game.cover);
     // Big cover on the right of the hub when there is one, else the
     // faint initials (the fallback look).
@@ -410,7 +421,8 @@ async function refreshGames() {
       gamesEmpty.textContent = "The server library is empty.";
       showState(EMPTY_LIBRARY_TEXT);
     }
-    setStatus(games.length + " game(s) loaded.");
+    // Success needs no status line; the rail is the proof.
+    setStatus("");
   } catch (e) {
     currentGames = [];
     focusedIndex = -1;
@@ -651,8 +663,7 @@ document.getElementById("settings").addEventListener("submit", async (ev) => {
     });
     document.getElementById("token").value = "";
     hasToken = !!cfg.hasToken;
-    document.getElementById("cache-dir").textContent =
-      "Cache folder: " + cfg.cacheDir + (cfg.hasToken ? " (token saved)" : " (no token saved)");
+    renderCacheInfo(cfg);
     if (cfg.hasToken) {
       clearState();
     } else {
@@ -674,8 +685,7 @@ pairBtn.addEventListener("click", async () => {
     const cfg = await invoke("pair_server", { serverUrl, code });
     document.getElementById("pair-code").value = "";
     hasToken = !!cfg.hasToken;
-    document.getElementById("cache-dir").textContent =
-      "Cache folder: " + cfg.cacheDir + (cfg.hasToken ? " (token saved)" : " (no token saved)");
+    renderCacheInfo(cfg);
     clearState();
     setStatus("Paired: token saved (it is never shown). Loading the library...");
     await refreshGames();
