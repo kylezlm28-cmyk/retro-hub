@@ -132,9 +132,15 @@ impl MetadataStore {
         }
         if entry.cover.is_some() {
             game.cover = Some(format!("/api/games/{}/image/cover", game.id));
+            if let Some((path, _)) = self.image_path(&game.rel_path, "cover") {
+                game.cover_version = image_version_for(&path);
+            }
         }
         if entry.art.is_some() {
             game.art = Some(format!("/api/games/{}/image/art", game.id));
+            if let Some((path, _)) = self.image_path(&game.rel_path, "art") {
+                game.art_version = image_version_for(&path);
+            }
         }
     }
 
@@ -157,6 +163,29 @@ impl MetadataStore {
         }
         Some((canonical, mime))
     }
+}
+
+/// Cache marker for one image file (issue #68): modification
+/// time plus size, so a file replaced on disk at the same path
+/// produces a different marker (a same-size replacement still
+/// changes the mtime; a same-mtime rewrite changes the size).
+/// `None` when the path cannot be stat'ed as a file.
+pub(crate) fn image_version_for(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    Some(format!(
+        "{}:{}:{}",
+        modified.as_secs(),
+        modified.subsec_nanos(),
+        meta.len()
+    ))
 }
 
 /// Content type for an image path, by extension (allow-list only).
@@ -341,6 +370,8 @@ mod tests {
             art: None,
             last_played_unix: None,
             metadata_source: None,
+            cover_version: None,
+            art_version: None,
         };
         store.apply_to(&mut full);
         assert_eq!(full.genre.as_deref(), Some("Shooter"));
@@ -384,6 +415,65 @@ mod tests {
         store.apply_to(&mut bare);
         assert_eq!(bare.genre, None);
         assert_eq!(bare.cover, None);
+    }
+
+    /// Issue #68: the version marker must change when the cover
+    /// file is replaced at the same path (every games-table
+    /// field stays identical), and stay put when it is not. If
+    /// `apply_to` stops stamping the marker, this fails.
+    #[test]
+    fn image_version_changes_when_cover_file_replaced() {
+        let tmp = Tmp::new("version");
+        let store = store_with_images(&tmp);
+        let mut game = Game {
+            id: 7,
+            system_id: "xbox360".to_string(),
+            title: "Full".to_string(),
+            rel_path: "xbox360/Full.iso".to_string(),
+            kind: retro_hub_core::GameKind::File,
+            size_bytes: 1,
+            modified_unix: 0,
+            sha256: None,
+            hash_state: retro_hub_core::HashState::Done,
+            genre: None,
+            year: None,
+            developer: None,
+            description: None,
+            cover: None,
+            art: None,
+            last_played_unix: None,
+            metadata_source: None,
+            cover_version: None,
+            art_version: None,
+        };
+        store.apply_to(&mut game);
+        let before = game.cover_version.clone().expect("cover version");
+        let art_before = game.art_version.clone().expect("art version");
+        // Unchanged file: re-listing reproduces the same marker.
+        let mut again = game.clone();
+        again.cover = None;
+        again.art = None;
+        again.cover_version = None;
+        again.art_version = None;
+        store.apply_to(&mut again);
+        assert_eq!(again.cover_version.as_deref(), Some(before.as_str()));
+        assert_eq!(again.art_version.as_deref(), Some(art_before.as_str()));
+
+        // Replace the cover bytes (different size) at the same path.
+        fs::write(tmp.path().join("covers/full.jpg"), b"replaced-jpeg-bytes")
+            .expect("replaced cover");
+        let mut replaced = game.clone();
+        replaced.cover = None;
+        replaced.cover_version = None;
+        store.apply_to(&mut replaced);
+        assert_ne!(
+            replaced.cover_version.as_deref(),
+            Some(before.as_str()),
+            "replaced cover file must change the version marker"
+        );
+        // Only-art/game fields are untouched by a cover swap.
+        assert_eq!(replaced.cover.as_deref(), game.cover.as_deref());
+        assert!(image_version_for(&tmp.path().join("covers/nope.jpg")).is_none());
     }
 
     #[test]

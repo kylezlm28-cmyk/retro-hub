@@ -70,6 +70,17 @@ pub struct Game {
     /// game then "needs attention" in the admin UI).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata_source: Option<String>,
+    /// Server-side marker for the cover file backing this
+    /// listing (issue #68): `mtime:size` of the file when the
+    /// server stat'ed it. Lets the client key its image cache
+    /// on the actual file, so a cover replaced on disk at the
+    /// same path is refetched. `None` on old servers and when
+    /// no file could be stat'ed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_version: Option<String>,
+    /// Same marker for the art file; see `cover_version`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +184,8 @@ mod tests {
             art: None,
             last_played_unix: None,
             metadata_source: None,
+            cover_version: None,
+            art_version: None,
         };
         let json = serde_json::to_string(&game).expect("serialize");
         let back: Game = serde_json::from_str(&json).expect("deserialize");
@@ -189,6 +202,8 @@ mod tests {
             "\"art\"",
             "last_played_unix",
             "metadata_source",
+            "cover_version",
+            "art_version",
             "cached",
         ] {
             assert!(

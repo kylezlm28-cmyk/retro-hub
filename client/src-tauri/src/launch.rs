@@ -506,6 +506,8 @@ mod tests {
                 art: None,
                 last_played_unix: None,
                 metadata_source: None,
+                cover_version: None,
+                art_version: None,
             },
             files: names
                 .iter()

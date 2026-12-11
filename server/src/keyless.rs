@@ -985,6 +985,8 @@ impl KeylessMatcher {
             if let Some(file) = &row.cover_file {
                 if self.cover_ok(file) {
                     game.cover = Some(format!("/api/games/{}/image/cover", game.id));
+                    game.cover_version =
+                        crate::metadata::image_version_for(&self.covers_dir.join(file));
                 }
             }
         }
@@ -1503,6 +1505,8 @@ mod tests {
             art: None,
             last_played_unix: None,
             metadata_source: None,
+            cover_version: None,
+            art_version: None,
         }
     }
 
