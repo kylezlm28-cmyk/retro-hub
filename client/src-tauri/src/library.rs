@@ -57,7 +57,9 @@ pub fn status_kind(status: reqwest::StatusCode) -> &'static str {
 pub fn describe_status(context: &str, status: reqwest::StatusCode) -> String {
     match status_kind(status) {
         "unauthorized" => {
-            format!("{context}: Pairing expired or invalid, pair again in Settings (401).")
+            format!(
+                "{context}: Pairing expired or invalid, pair again with a new code in Settings (401)."
+            )
         }
         "unavailable" => format!("{context}: Pairing is disabled on this server (503)."),
         "not_found" => format!("{context}: not found on the server (404)."),
@@ -296,7 +298,7 @@ pub fn normalize_pairing_code(input: &str) -> Result<String, String> {
 pub fn pair_status_message(status: reqwest::StatusCode) -> String {
     match status {
         reqwest::StatusCode::UNAUTHORIZED => {
-            "Pairing expired or invalid, pair again (401). Restart the server to print a new code, then try again.".to_string()
+            "Pairing expired or invalid, pair again with a new code (401). Restart the server to print a new code, then try again.".to_string()
         }
         reqwest::StatusCode::TOO_MANY_REQUESTS => {
             "Too many wrong pairing codes: the server locked pairing for a few minutes. Wait, then try the code printed by the server.".to_string()

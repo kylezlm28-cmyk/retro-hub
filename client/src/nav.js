@@ -176,7 +176,7 @@
       case "unauthorized":
         return {
           title: "Pairing expired or invalid",
-          text: "Pairing expired or invalid, pair again in Settings.",
+          text: "Pairing expired or invalid, pair again with a new code in Settings.",
           action: "settings",
         };
       case "unavailable":
