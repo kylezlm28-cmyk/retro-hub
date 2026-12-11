@@ -31,7 +31,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use retro_hub_core::Game;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::download;
 use crate::AppState;
@@ -40,7 +40,7 @@ use crate::AppState;
 /// 16 MiB leaves headroom for wide art without unbounded reads).
 pub const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MetadataEntry {
     #[serde(default)]
     pub genre: Option<String>,

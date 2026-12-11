@@ -2,6 +2,7 @@ mod db;
 mod download;
 mod metadata;
 mod pairing;
+mod providers;
 mod scan;
 mod systems;
 
@@ -26,6 +27,9 @@ struct AppState {
     pairing: pairing::SharedPairing,
     /// Optional display metadata from the local sidecar (issue #21).
     metadata: std::sync::Arc<metadata::MetadataStore>,
+    /// Opt-in no-account online metadata (issue #21 phase 2);
+    /// disabled unless RETRO_HUB_METADATA_ONLINE=1.
+    online: std::sync::Arc<providers::OnlineProvider>,
 }
 
 impl AppState {
@@ -72,9 +76,13 @@ async fn list_games(
             )
         })?;
     // Merge optional display metadata; games without an entry keep
-    // the fields absent (None fields are skipped in the JSON).
+    // the fields absent (None fields are skipped in the JSON). The
+    // sidecar wins; the opt-in online provider (off by default)
+    // only fills fields still empty, quietly, from its disk cache
+    // or Wikidata. Downloads never depend on it.
     for game in &mut games {
         state.metadata.apply_to(game);
+        state.online.fill_missing(game).await;
     }
     Ok(Json(games))
 }
@@ -160,6 +168,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| root.join(".retro-hub").join("metadata.json"));
     let metadata_store = metadata::MetadataStore::load(&metadata_path);
     println!("metadata sidecar: {}", metadata_path.display());
+    // Opt-in online metadata (issue #21 phase 2): off unless
+    // RETRO_HUB_METADATA_ONLINE=1. Wikidata facts are CC0.
+    let online_enabled = std::env::var("RETRO_HUB_METADATA_ONLINE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let online_cache_path = metadata_path
+        .parent()
+        .map(|p| p.join("online-cache").join("wikidata.json"))
+        .unwrap_or_else(|| PathBuf::from("online-cache/wikidata.json"));
+    let online = providers::OnlineProvider::new(online_enabled, online_cache_path);
+    if online_enabled {
+        println!("online metadata: Wikidata (CC0) enabled, cached on disk");
+    }
 
     let port: u16 = std::env::var("PORT")
         .ok()
@@ -175,6 +196,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             token,
             pairing: std::sync::Arc::new(std::sync::Mutex::new(pairing_state)),
             metadata: std::sync::Arc::new(metadata_store),
+            online: std::sync::Arc::new(online),
         }),
     )
     .await?;
@@ -200,6 +222,7 @@ mod tests {
             token: None,
             pairing: pairing::shared_disabled(),
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
         })
     }
 
@@ -284,6 +307,7 @@ mod tests {
             token: Some("secret".to_string()),
             pairing: pairing::shared_disabled(),
             metadata: std::sync::Arc::new(store),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
         });
 
         let response = app

@@ -407,6 +407,7 @@ mod tests {
             token: token.map(str::to_string),
             pairing: crate::pairing::shared_disabled(),
             metadata: std::sync::Arc::new(crate::metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(crate::providers::OnlineProvider::disabled()),
         });
         (app, Fixture { tmp, pool, game_id })
     }
