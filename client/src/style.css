@@ -247,6 +247,38 @@ body {
   display: none;
 }
 
+/* Same slot for a game without art: a typeset card in the tile color,
+   so the layout does not jump when the focus moves between games. */
+#hub-card {
+  position: fixed;
+  right: calc(var(--u) * 96);
+  bottom: calc(var(--u) * 104);
+  z-index: 0;
+  width: calc(var(--u) * 376);
+  height: calc(var(--u) * 470);
+  box-sizing: border-box;
+  padding: calc(var(--u) * 36);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: calc(var(--u) * 22);
+  pointer-events: none;
+}
+
+#hub-card-mark {
+  font-size: calc(var(--u) * 200);
+  line-height: 0.9;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.32);
+}
+
+#hub-card-title {
+  font-size: calc(var(--u) * 44);
+  line-height: 1.15;
+  font-weight: 700;
+  color: var(--ink);
+}
+
 /* Large cover on the right of the hub (replaces the initials). */
 #hub-cover {
   position: fixed;
@@ -532,4 +564,95 @@ body {
   #pill-fill {
     transition: none;
   }
+}
+
+/* ---------- On-screen keyboard ---------- */
+
+#osk {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #070a13;
+}
+
+.osk-panel {
+  width: calc(var(--u) * 1300);
+}
+
+#osk-label {
+  margin: 0 0 calc(var(--u) * 12);
+  font-size: calc(var(--u) * 28);
+  color: var(--ink-2);
+}
+
+#osk-value {
+  margin: 0 0 calc(var(--u) * 28);
+  height: calc(var(--u) * 84);
+  box-sizing: border-box;
+  padding: 0 calc(var(--u) * 28);
+  display: flex;
+  align-items: center;
+  font-size: calc(var(--u) * 40);
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: calc(var(--u) * 16);
+  overflow: hidden;
+  white-space: pre;
+}
+
+#osk-value::after {
+  content: "";
+  flex: none;
+  width: calc(var(--u) * 3);
+  height: calc(var(--u) * 48);
+  margin-left: calc(var(--u) * 4);
+  background: var(--ink);
+}
+
+.osk-row {
+  display: flex;
+  gap: calc(var(--u) * 12);
+  margin-bottom: calc(var(--u) * 12);
+}
+
+.osk-key {
+  flex: 1 1 0;
+  min-width: 0;
+  height: calc(var(--u) * 88);
+  padding: 0;
+  font-family: inherit;
+  font-size: calc(var(--u) * 36);
+  font-weight: 600;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.12);
+  border: none;
+  border-radius: calc(var(--u) * 16);
+  cursor: pointer;
+}
+
+.osk-key.grow-2 { flex-grow: 2; }
+.osk-key.grow-4 { flex-grow: 4; }
+
+.osk-key.action {
+  font-size: calc(var(--u) * 28);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.osk-key.on {
+  background: var(--ink);
+  color: #0a0f1c;
+}
+
+.osk-key:focus-visible,
+.osk-key:focus {
+  outline: calc(var(--u) * 4) solid #ffffff;
+  outline-offset: calc(var(--u) * 3);
+}
+
+.osk-hints {
+  margin-top: calc(var(--u) * 20);
 }

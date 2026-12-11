@@ -108,6 +108,9 @@ const pillFill = document.getElementById("pill-fill");
 const pillLabel = document.getElementById("pill-label");
 const bgWatermarkEl = document.getElementById("bg-watermark");
 const hubCoverEl = document.getElementById("hub-cover");
+const hubCardEl = document.getElementById("hub-card");
+const hubCardMarkEl = document.getElementById("hub-card-mark");
+const hubCardTitleEl = document.getElementById("hub-card-title");
 const bgVeilEl = document.getElementById("bg-veil");
 let bgArt = "";
 // Each backdrop layer holds one <img> for the cover art (an <img>
@@ -354,6 +357,24 @@ function renderGames(games) {
   selectGame(focusedIndex);
 }
 
+// Right side of the hub: the cover when there is one, else a typeset
+// card in the tile color (same size, so nothing jumps). null hides both.
+function setHubArt(game) {
+  const cover = game && game.cover;
+  hubCoverEl.hidden = !cover;
+  hubCardEl.hidden = !game || !!cover;
+  bgWatermarkEl.textContent = "";
+  if (!game) return;
+  if (cover) {
+    if (hubCoverEl.getAttribute("src") !== cover) hubCoverEl.src = cover;
+  } else {
+    hubCardEl.style.backgroundColor =
+      TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)];
+    hubCardMarkEl.textContent = RetroNav.initials(game.title);
+    hubCardTitleEl.textContent = game.title;
+  }
+}
+
 function selectGame(index) {
   focusedIndex = RetroNav.clampIndex(index, currentGames.length);
   const tiles = gamesList.querySelectorAll(".tile");
@@ -364,22 +385,12 @@ function selectGame(index) {
     // retro-hub-core serializes Game with snake_case field names.
     detailMeta.textContent = systemName(game.system_id) + " · " + formatSize(game.size_bytes);
     setBackdrop(gameRgb(game), game.cover);
-    // Big cover on the right of the hub when there is one, else the
-    // faint initials (the fallback look).
-    if (game.cover) {
-      if (hubCoverEl.getAttribute("src") !== game.cover) hubCoverEl.src = game.cover;
-      hubCoverEl.hidden = false;
-      bgWatermarkEl.textContent = "";
-    } else {
-      hubCoverEl.hidden = true;
-      bgWatermarkEl.textContent = RetroNav.initials(game.title);
-    }
+    setHubArt(game);
     positionRail(tiles[focusedIndex]);
   } else {
     detailTitle.textContent = "No game selected";
     detailMeta.textContent = "";
-    bgWatermarkEl.textContent = "";
-    hubCoverEl.hidden = true;
+    setHubArt(null);
     setBackdrop(hexToRgb(SETTINGS_COLOR));
     gamesList.style.transform = "translateX(0)";
   }
@@ -434,9 +445,182 @@ async function refreshGames() {
   }
 }
 
+// --- On-screen keyboard (gamepad text entry for Settings) ---
+// Opens from Settings with A on a text field. It only edits the
+// field's value; nothing is saved until "Save settings".
+
+const oskEl = document.getElementById("osk");
+const oskLabelEl = document.getElementById("osk-label");
+const oskValueEl = document.getElementById("osk-value");
+const oskKeysEl = document.getElementById("osk-keys");
+const osk = { open: false, input: null, text: "", shift: false, row: 0, col: 0, rows: [] };
+
+function oskLayout(input) {
+  const digitsOnly = input.type === "number" || input.dataset.osk === "code";
+  const chars = (str) => Array.from(str, (c) => ({ kind: "char", ch: c }));
+  const rows = [];
+  if (digitsOnly) {
+    // Pairing codes look like 4821-7730; the cache limit is a number.
+    rows.push(chars(input.type === "number" ? "1234567890" : "1234567890-"));
+    rows.push([
+      { kind: "back", label: "Delete", grow: 2 },
+      { kind: "clear", label: "Clear", grow: 2 },
+      { kind: "done", label: "Done", grow: 2 },
+    ]);
+    return rows;
+  }
+  rows.push(chars("1234567890"));
+  rows.push(chars("qwertyuiop"));
+  rows.push(chars("asdfghjkl_"));
+  rows.push(chars("zxcvbnm.-:"));
+  rows.push(chars("/\\@?=&%+#~"));
+  rows.push([
+    { kind: "shift", label: "Shift", grow: 2 },
+    { kind: "space", label: "Space", grow: 4 },
+    { kind: "back", label: "Delete", grow: 2 },
+    { kind: "clear", label: "Clear", grow: 2 },
+    { kind: "done", label: "Done", grow: 2 },
+  ]);
+  return rows;
+}
+
+function oskKeyLabel(key) {
+  if (key.kind !== "char") return key.label;
+  return osk.shift ? key.ch.toUpperCase() : key.ch;
+}
+
+function oskRender() {
+  oskKeysEl.replaceChildren();
+  osk.rows.forEach((row, r) => {
+    const rowEl = document.createElement("div");
+    rowEl.className = "osk-row";
+    row.forEach((key, c) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "osk-key" + (key.kind === "char" ? "" : " action") +
+        (key.grow ? " grow-" + key.grow : "");
+      btn.textContent = oskKeyLabel(key);
+      btn.addEventListener("click", () => {
+        osk.row = r;
+        osk.col = c;
+        oskPress(key);
+      });
+      key.el = btn;
+      rowEl.appendChild(btn);
+    });
+    oskKeysEl.appendChild(rowEl);
+  });
+  oskRefreshShift();
+}
+
+function oskRefreshShift() {
+  osk.rows.forEach((row) => row.forEach((key) => {
+    if (key.kind === "char") key.el.textContent = oskKeyLabel(key);
+    if (key.kind === "shift") key.el.classList.toggle("on", osk.shift);
+  }));
+}
+
+function oskSync() {
+  const input = osk.input;
+  input.value = osk.text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  oskValueEl.textContent = input.type === "password" ? "•".repeat(osk.text.length) : osk.text;
+}
+
+function oskFocusKey() {
+  const key = osk.rows[osk.row][osk.col];
+  if (key) key.el.focus();
+}
+
+function openOsk(input) {
+  const label = input.closest("label");
+  const name = label
+    ? Array.from(label.childNodes).filter((n) => n.nodeType === 3)
+        .map((n) => n.textContent.trim()).join(" ").trim()
+    : "";
+  osk.open = true;
+  osk.input = input;
+  osk.text = input.value || "";
+  osk.shift = false;
+  osk.rows = oskLayout(input);
+  osk.row = 0;
+  osk.col = 0;
+  oskLabelEl.textContent = name;
+  oskEl.hidden = false;
+  oskRender();
+  oskSync();
+  oskFocusKey();
+}
+
+function closeOsk() {
+  if (!osk.open) return;
+  osk.open = false;
+  oskEl.hidden = true;
+  const input = osk.input;
+  osk.input = null;
+  if (input) input.focus();
+}
+
+function oskPress(key) {
+  switch (key.kind) {
+    case "char":
+      osk.text += osk.shift ? key.ch.toUpperCase() : key.ch;
+      break;
+    case "space":
+      osk.text += " ";
+      break;
+    case "back":
+      osk.text = osk.text.slice(0, -1);
+      break;
+    case "clear":
+      osk.text = "";
+      break;
+    case "shift":
+      osk.shift = !osk.shift;
+      oskRefreshShift();
+      return;
+    case "done":
+      closeOsk();
+      return;
+  }
+  oskSync();
+}
+
+function oskPressFocused() {
+  const key = osk.rows[osk.row][osk.col];
+  if (key) oskPress(key);
+}
+
+function oskMove(dir) {
+  const row = osk.rows[osk.row];
+  if (dir === "left" || dir === "right") {
+    osk.col = (osk.col + (dir === "left" ? -1 : 1) + row.length) % row.length;
+  } else {
+    // Up/down: land on the key nearest to the current horizontal center.
+    const rect = row[osk.col].el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    osk.row = (osk.row + (dir === "up" ? -1 : 1) + osk.rows.length) % osk.rows.length;
+    let best = 0;
+    let bestDist = Infinity;
+    osk.rows[osk.row].forEach((key, i) => {
+      const r = key.el.getBoundingClientRect();
+      const d = Math.abs(r.left + r.width / 2 - cx);
+      if (d < bestDist) { best = i; bestDist = d; }
+    });
+    osk.col = best;
+  }
+  oskFocusKey();
+}
+
+function oskAction(kind) {
+  const key = osk.rows.flat().find((k) => k.kind === kind);
+  if (key) oskPress(key);
+}
+
 // --- Console navigation (issue #18): screens, keyboard, gamepad ---
 
 function showScreen(name) {
+  closeOsk();
   currentScreen = name;
   libraryScreen.hidden = name !== "library";
   settingsScreen.hidden = name !== "settings";
@@ -444,8 +628,7 @@ function showScreen(name) {
   hintsSettings.hidden = name !== "settings";
   if (name === "settings") {
     setBackdrop(hexToRgb(SETTINGS_COLOR));
-    bgWatermarkEl.textContent = "";
-    hubCoverEl.hidden = true;
+    setHubArt(null);
   }
   if (name === "settings") {
     const first = settingsScreen.querySelector("input");
@@ -470,6 +653,10 @@ function moveSettingsFocus(delta) {
 }
 
 function handleDirection(dir) {
+  if (osk.open) {
+    oskMove(dir);
+    return;
+  }
   if (currentScreen === "settings") {
     if (dir === "up") moveSettingsFocus(-1);
     else if (dir === "down") moveSettingsFocus(1);
@@ -479,9 +666,14 @@ function handleDirection(dir) {
 }
 
 function activateFocused() {
+  if (osk.open) {
+    oskPressFocused();
+    return;
+  }
   if (currentScreen === "settings") {
     const el = document.activeElement;
-    if (el && el.tagName === "BUTTON") el.click();
+    if (el && el.tagName === "INPUT") openOsk(el);
+    else if (el && el.tagName === "BUTTON") el.click();
     else moveSettingsFocus(1);
     return;
   }
@@ -489,6 +681,10 @@ function activateFocused() {
 }
 
 function goBack() {
+  if (osk.open) {
+    oskAction("back");
+    return;
+  }
   if (currentScreen === "settings") showScreen("library");
 }
 
@@ -499,6 +695,21 @@ function playCurrent() {
 
 document.addEventListener("keydown", (event) => {
   const tag = event.target && event.target.tagName;
+  if (osk.open) {
+    // Enter and Space press the focused key through its own click.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      oskMove(dirs[event.key]);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeOsk();
+    } else if (event.key === "Backspace") {
+      event.preventDefault();
+      oskAction("back");
+    }
+    return;
+  }
   if (currentScreen === "settings") {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -556,11 +767,18 @@ function pollGamepad() {
   if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 1)) {
     goBack();
   }
-  if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && currentScreen === "library" && !playing) {
-    refreshGames();
-  }
-  if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) {
-    showScreen(currentScreen === "library" ? "settings" : "library");
+  if (osk.open) {
+    // X types a space, Y toggles Shift, Menu closes the keyboard.
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2)) oskAction("space");
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3)) oskAction("shift");
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) closeOsk();
+  } else {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && currentScreen === "library" && !playing) {
+      refreshGames();
+    }
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) {
+      showScreen(currentScreen === "library" ? "settings" : "library");
+    }
   }
   // Store normalized booleans: real entries are GamepadButton
   // objects (always truthy), so !!b would latch every button on.

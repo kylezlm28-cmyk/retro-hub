@@ -21,6 +21,10 @@
     <div id="bg-veil" aria-hidden="true"></div>
     <div id="bg-watermark" aria-hidden="true"></div>
     <img id="hub-cover" alt="" hidden />
+    <div id="hub-card" aria-hidden="true" hidden>
+      <span id="hub-card-mark"></span>
+      <span id="hub-card-title"></span>
+    </div>
 
     <div id="app">
       <section id="screen-library" class="screen" aria-label="Library">
@@ -68,7 +72,7 @@
             </label>
             <label>
               Pairing code (shown in the server window)
-              <input id="pair-code" type="text" inputmode="numeric" autocomplete="off"
+              <input id="pair-code" type="text" inputmode="numeric" autocomplete="off" data-osk="code"
                 placeholder="4821-7730" />
             </label>
             <button id="pair" type="button" class="btn">Pair with server</button>
@@ -110,11 +114,27 @@
             <span class="prompt"><span class="key key-wide">Menu</span>Settings</span>
           </span>
           <span id="hints-settings" class="promptline" hidden>
-            <span class="prompt"><span class="key">A</span>Select</span>
+            <span class="prompt"><span class="key">A</span>Select or type</span>
             <span class="prompt"><span class="key">B</span>Back</span>
           </span>
         </div>
       </footer>
+    </div>
+    <!-- On-screen keyboard for text fields: opens from Settings with the
+         gamepad A button. Keys are built in app.js. -->
+    <div id="osk" role="dialog" aria-modal="true" aria-label="On-screen keyboard" hidden>
+      <div class="osk-panel">
+        <p id="osk-label"></p>
+        <p id="osk-value" aria-live="polite"></p>
+        <div id="osk-keys"></div>
+        <span class="promptline osk-hints">
+          <span class="prompt"><span class="key">A</span>Type</span>
+          <span class="prompt"><span class="key">B</span>Delete</span>
+          <span class="prompt"><span class="key">X</span>Space</span>
+          <span class="prompt"><span class="key">Y</span>Shift</span>
+          <span class="prompt"><span class="key key-wide">Menu</span>Done</span>
+        </span>
+      </div>
     </div>
     <script src="nav.js"></script>
     <script src="app.js" defer></script>
