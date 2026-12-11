@@ -149,6 +149,20 @@ pub fn running_game_ids() -> Vec<i64> {
     running_games().protected_ids()
 }
 
+/// The full protected set for an eviction around a Play (#13/#61):
+/// every still-running game, plus the game being played now (its
+/// emulator has not launched yet, so it is not in the registry).
+pub fn protected_game_ids(current_game_id: i64) -> Vec<i64> {
+    protected_with_running(current_game_id, running_game_ids())
+}
+
+fn protected_with_running(current_game_id: i64, mut running: Vec<i64>) -> Vec<i64> {
+    if !running.contains(&current_game_id) {
+        running.push(current_game_id);
+    }
+    running
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +237,90 @@ mod tests {
         assert_eq!(
             unique_ids::<(i64, bool)>(&[], |(id, _)| *id),
             Vec::<i64>::new()
+        );
+    }
+
+    #[test]
+    fn protected_set_is_running_games_plus_current_once() {
+        // #61 Low2: Play's eviction protection is exactly the pure
+        // helper's output — running games keep their order and the
+        // current game is appended only when not already running.
+        assert_eq!(protected_with_running(4, vec![1, 2]), vec![1, 2, 4]);
+        assert_eq!(protected_with_running(2, vec![1, 2]), vec![1, 2]);
+        assert_eq!(protected_with_running(9, Vec::new()), vec![9]);
+    }
+
+    #[cfg(windows)]
+    fn spawn_exited() -> Child {
+        Command::new("cmd")
+            .args(["/C", "exit", "0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn exited helper")
+    }
+
+    #[cfg(not(windows))]
+    fn spawn_exited() -> Child {
+        Command::new("true")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn exited helper")
+    }
+
+    #[cfg(windows)]
+    fn spawn_sleeper() -> Child {
+        // ping sleeps ~1s per count on Windows with no output delay.
+        Command::new("ping")
+            .args(["-n", "31", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleeper helper")
+    }
+
+    #[cfg(not(windows))]
+    fn spawn_sleeper() -> Child {
+        Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleeper helper")
+    }
+
+    #[test]
+    fn real_processes_prune_exited_and_keep_running_protected() {
+        // #61 Low1: exercises the real try_wait mapping in
+        // RunningGames::prune_exited (the fake-entry test above
+        // cannot catch Ok(Some)/Ok(None) being swapped).
+        let mut games = RunningGames::default();
+        games.register(11, spawn_exited());
+        games.register(22, spawn_sleeper());
+        // The exited helper may take a moment to actually exit;
+        // poll the prune path (bounded) until only game 22 remains.
+        let mut protected = Vec::new();
+        for _ in 0..100 {
+            protected = games.protected_ids();
+            if protected == vec![22] {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        // Clean up the sleeper whatever the assert outcome.
+        for (_, child) in &mut games.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert_eq!(
+            protected,
+            vec![22],
+            "exited game 11 pruned, still-running game 22 protected"
         );
     }
 

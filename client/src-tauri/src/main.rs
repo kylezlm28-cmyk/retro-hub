@@ -265,10 +265,7 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
     // Protect the game being played now plus every game whose
     // emulator is still running from an earlier Play (#13): their
     // files may be locked open, and evicting one half-deletes it.
-    let mut protected = launch::running_game_ids();
-    if !protected.contains(&game_id) {
-        protected.push(game_id);
-    }
+    let protected = launch::protected_game_ids(game_id);
     let evicted = cache::evict(&root, cfg.cache_limit_bytes(), &protected);
     if !evicted.is_empty() {
         eprintln!("cache: evicted old games {evicted:?} to fit the limit");
