@@ -205,7 +205,7 @@ pub async fn pair(State(state): State<AppState>, Json(req): Json<PairRequest>) -
     if !state.pairing_enabled() {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            "pairing is disabled on this server (token set via RETRO_HUB_TOKEN)",
+            "pairing is disabled on this server",
         )
             .into_response();
     }
@@ -248,12 +248,23 @@ pub async fn pair(State(state): State<AppState>, Json(req): Json<PairRequest>) -
 }
 
 /// Load the stored token from `path`, generating and storing a new
-/// 256-bit one (owner-only permissions where the OS supports them)
-/// when the file is missing or empty.
+/// 256-bit one when the file is missing or empty. On Unix the file
+/// is owner-only (0600), and an existing loose file is tightened to
+/// 0600 on load; on Windows it inherits the folder's ACLs (no 0600).
 pub fn load_or_create_token(path: &Path) -> Result<String, String> {
     if let Ok(text) = fs::read_to_string(path) {
         let token = text.trim().to_string();
         if !token.is_empty() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+                    format!(
+                        "cannot tighten token file {} permissions: {e}",
+                        path.display()
+                    )
+                })?;
+            }
             return Ok(token);
         }
     }
@@ -277,6 +288,15 @@ pub fn load_or_create_token(path: &Path) -> Result<String, String> {
             .map_err(|e| format!("cannot write token file {}: {e}", path.display()))?;
         writeln!(file, "{token}")
             .map_err(|e| format!("cannot write token file {}: {e}", path.display()))?;
+        // `.mode()` only applies on creation; an existing empty file
+        // kept its old mode, so tighten it explicitly.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+            format!(
+                "cannot tighten token file {} permissions: {e}",
+                path.display()
+            )
+        })?;
     }
     #[cfg(not(unix))]
     fs::write(path, format!("{token}\n"))
@@ -404,6 +424,21 @@ mod tests {
             let mode = fs::metadata(&path).expect("meta").permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "token file must be owner-only");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn existing_loose_token_file_is_tightened_to_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmpdir("loose-token");
+        let path = dir.join("retro-hub-token.txt");
+        fs::write(&path, "existing-token-value\n").expect("seed token");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("loosen");
+        let loaded = load_or_create_token(&path).expect("load");
+        assert_eq!(loaded, "existing-token-value");
+        let mode = fs::metadata(&path).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "loose token file must be tightened");
         let _ = fs::remove_dir_all(&dir);
     }
 

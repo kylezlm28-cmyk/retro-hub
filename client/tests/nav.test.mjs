@@ -191,7 +191,7 @@ test("loadErrorCopy phrases the actionable states in pairing words only", () => 
   });
   assert.deepEqual(RetroNav.loadErrorCopy("unauthorized"), {
     title: "Pairing expired or invalid",
-    text: "Pairing expired or invalid, pair again in Settings.",
+    text: "Pairing expired or invalid, pair again with a new code in Settings.",
     action: "settings",
   });
   assert.deepEqual(RetroNav.loadErrorCopy("unavailable"), {

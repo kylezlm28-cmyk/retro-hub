@@ -35,8 +35,11 @@ mkdir library\xbox360
 
 No pairing credential to invent or type. On first start the
 server generates its own random pairing credential, stores it
-next to the exe with owner-only permissions (never printed; see
-the environment table below for the file setting), and prints a
+next to the exe (never printed; see the environment table below
+for the file setting). On Unix the file is owner-only (0600),
+including an existing loose file, which the server tightens on
+load; on Windows there is no 0600, so the file inherits the
+folder's ACLs (access-control list) instead. The server prints a
 **pairing code** like `Pairing code: 4821-7730`. In the client
 you enter that code once (step 4); the client exchanges it during
 pairing, stores the result itself, and never shows it. The code
@@ -171,10 +174,11 @@ are launched from Xenia's own folder, so it finds its
      service log (step 1). The normal flow is: enter the
      **Server URL**, enter the **Pairing code**, and press
      **Pair with server**: the client stores the pairing result
-     for you and never shows it. (Only if you started the server
-     with the `RETRO_HUB_TOKEN` override from the environment
-     table do you use the collapsed **Advanced sign-in** section
-     instead: open it and type that override value into
+     for you and never shows it. (Only if the server answers
+     that pairing is disabled, because its owner set the override
+     from the environment table, do you use the collapsed
+     **Advanced sign-in** section instead: open it and type the
+     sign-in value the server owner gave you into
      **Manual sign-in**. Leave **Manual sign-in** empty to pair
      normally. The value is then stored plain-text in the
      client's local config file, sent only as an
@@ -209,10 +213,10 @@ Play downloads it clean.
 |---|---|
 | Client: "Could not load the library" | Server running? `http://127.0.0.1:3000/health` answering on the server PC? Server URL in Settings matches how you run it: `http://127.0.0.1:3000` on the same PC, or the proxy address from step 1 on the home LAN? |
 | Game list empty | Server console or service log's `library scan` line; library layout in step 2; you restarted the server after adding files; `RETRO_HUB_LIBRARY_DIR` points where you think it does. |
-| Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). If the server was started with the `RETRO_HUB_TOKEN` override, pairing answers 503 by design; enter that override value under **Advanced sign-in** > **Manual sign-in** in Settings instead (step 4). |
-| Play fails right away with an auth/503 error | Pair again with a fresh code from the server console or service log (see above). A 503 means the server has pairing disabled via the `RETRO_HUB_TOKEN` override; use that exact override value under **Advanced sign-in** > **Manual sign-in**. |
+| Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). A 503 means pairing is disabled on the server; enter the sign-in value the server owner gave you under **Advanced sign-in** > **Manual sign-in** in Settings instead (step 4). |
+| Play fails right away with an auth/503 error | Pair again with a new code from the server console or service log (see above). A 503 means pairing is disabled on the server; use the sign-in value the server owner gave you under **Advanced sign-in** > **Manual sign-in**. |
 | Download fails or restarts from zero | Same pairing check; free disk space (games are several GB); if a file changed on the server mid-download the hash check discards it and the next Play re-downloads. |
-| Problem message above the game list | The client names the problem it found: pairing not done, server unreachable, 401, 503 (pairing disabled by the override above), or an empty library. Follow that text first. Exactly how an empty library is shown may vary; if no games appear, check the layout in step 2. |
+| Problem message above the game list | The client names the problem it found: pairing not done, server unreachable, 401, 503 (pairing disabled on the server), or an empty library. Follow that text first. Exactly how an empty library is shown may vary; if no games appear, check the layout in step 2. |
 | "Xenia download failed" / checksum mismatch | Check internet access (the download is ~5 MB from GitHub). A checksum mismatch means the file changed in transit; nothing was unpacked. Press Play or the Settings button to retry. If you typed a manual Xenia path, check that file exists. |
 | Xenia opens but the game does not start | Outside Retro Hub's control for now: check Xenia's own window/log, your GPU drivers (Xenia Canary needs Vulkan or D3D12), and whether Xenia can run that game at all (per-game compatibility varies). Try launching the same file directly with `xenia_canary.exe <path>` outside Retro Hub to separate the two. |
 | Windows SmartScreen warning on the installer/exe | Expected for an unsigned test build. Verify `SHA256SUMS.txt`, then "More info → Run anyway". |
@@ -240,10 +244,11 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    `Pairing code: 4821-7730`, na janela do console ou, rodando
    como serviço, na linha correspondente do log do serviço.
    O código vale uma vez, por 10 minutos; reinicie o servidor
-   para gerar outro. (Opcional, só na seção técnica de variáveis:
-   com `RETRO_HUB_TOKEN` definida, o pareamento desliga e você
-   digita esse valor em **Manual sign-in**, dentro da seção
-   recolhida **Advanced sign-in** das configurações.) Ele escuta
+   para gerar outro. (Opcional: se o servidor responder que o
+   pareamento está desligado (503), você digita em **Manual sign-in**,
+   dentro da seção recolhida **Advanced sign-in**, o valor que o
+   dono do servidor passou; ver a tabela de variáveis do texto em
+   inglês.) Ele escuta
    só em loopback
    (127.0.0.1, não configurável),
    `http://127.0.0.1:3000` (padrão; `PORT` troca a porta,
@@ -267,10 +272,10 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    doméstica, o endereço do proxy do passo 1 em inglês),
    **Pairing code** do console ou do log do servidor, e clique
    em **Pair with server**: a credencial de pareamento é salva
-   sozinha e nunca é mostrada. Só se o servidor tiver a variável
-   `RETRO_HUB_TOKEN` definida (seção técnica acima) é que você
-   abre a seção recolhida **Advanced sign-in** e digita o valor
-   em **Manual sign-in**. Ajuste o
+   sozinha e nunca é mostrada. Só se o servidor responder que o
+   pareamento está desligado (503) é que você abre a seção
+   recolhida **Advanced sign-in** e digita em **Manual sign-in** o
+   valor que o dono do servidor passou. Ajuste o
    limite do cache (padrão ~20 GiB; jogos de Xbox 360 têm vários
    GB). Se algo estiver errado (sem pareamento, servidor
    desligado, código recusado 401, pareamento bloqueado 429,

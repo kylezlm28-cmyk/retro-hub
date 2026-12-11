@@ -27,9 +27,24 @@ pub const XENIA_URL: &str = "https://github.com/xenia-canary/xenia-canary-releas
 pub const XENIA_SHA256: &str = "1adbb2c1c69cbd5fabadb43d03b4c407db3b245de922e11aba699867c68d0796";
 pub const XENIA_EXE_NAME: &str = "xenia_canary.exe";
 
+/// Cap on the downloaded zip: the real one is ~5 MiB, so 64 MiB is
+/// generous headroom; anything larger is refused before the SHA-256
+/// check instead of filling the disk first.
+const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Cap on total extracted bytes: the real zip extracts to ~16 MiB,
 /// so anything near this cap is a zip bomb, not an emulator.
 const MAX_EXTRACTED_BYTES: u64 = 256 * 1024 * 1024;
+
+fn download_exceeds_cap(downloaded: u64) -> bool {
+    downloaded > MAX_DOWNLOAD_BYTES
+}
+
+fn oversized_download_error(downloaded: u64) -> String {
+    format!(
+        "Xenia download refused: {downloaded} bytes exceeds the 64 MiB ({MAX_DOWNLOAD_BYTES} bytes) limit"
+    )
+}
 const MAX_ENTRIES: usize = 10_000;
 
 /// Managed install folder + exe for the pinned version, under
@@ -258,7 +273,11 @@ pub async fn install(
         ));
     }
     let total = response.content_length().unwrap_or(0);
+    if download_exceeds_cap(total) {
+        return Err(oversized_download_error(total));
+    }
     let mut downloaded: u64 = 0;
+    let mut too_large = false;
     {
         let mut file = tokio::fs::File::create(&zip_tmp)
             .await
@@ -268,15 +287,25 @@ pub async fn install(
             .await
             .map_err(|e| format!("Xenia download interrupted: {e}"))?
         {
+            downloaded += chunk.len() as u64;
+            if download_exceeds_cap(downloaded) {
+                too_large = true;
+                break;
+            }
             file.write_all(&chunk)
                 .await
                 .map_err(|e| format!("cannot write download file: {e}"))?;
-            downloaded += chunk.len() as u64;
             on_progress(downloaded, total);
         }
-        file.flush()
-            .await
-            .map_err(|e| format!("cannot finish download file: {e}"))?;
+        if !too_large {
+            file.flush()
+                .await
+                .map_err(|e| format!("cannot finish download file: {e}"))?;
+        }
+    }
+    if too_large {
+        tokio::fs::remove_file(&zip_tmp).await.ok();
+        return Err(oversized_download_error(downloaded));
     }
     // Verify the whole download before it is unpacked; on mismatch
     // the file is deleted and nothing was extracted.
@@ -355,6 +384,17 @@ mod tests {
         assert!(XENIA_SHA256
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    #[test]
+    fn download_cap_is_64_mib_and_refuses_above_it() {
+        assert_eq!(MAX_DOWNLOAD_BYTES, 64 * 1024 * 1024);
+        assert!(!download_exceeds_cap(0));
+        assert!(!download_exceeds_cap(MAX_DOWNLOAD_BYTES));
+        assert!(download_exceeds_cap(MAX_DOWNLOAD_BYTES + 1));
+        let err = oversized_download_error(MAX_DOWNLOAD_BYTES + 1);
+        assert!(err.contains("refused"), "{err}");
+        assert!(err.contains("64 MiB"), "{err}");
     }
 
     #[test]
