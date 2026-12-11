@@ -1,0 +1,15 @@
+{
+  "license": "CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)",
+  "note": "One track per system room (issue #28). Re-encoded Ogg Vorbis 96 kbps from the MP3 masters in musica/escolhidas/. A system with no entry stays silent.",
+  "tracks": {
+    "nes": { "file": "nes.ogg", "title": "nes_07-jazz", "author": "pmiller", "source": "https://opengameart.org/content/free-nes-music-pack" },
+    "snes": { "file": "snes.ogg", "title": "SNES RPG Overworld loop II", "author": "emmama", "source": "https://opengameart.org/content/snes-rpg-overworld" },
+    "gba": { "file": "gba.ogg", "title": "Level 1", "author": "Juhani Junkala (SubspaceAudio)", "source": "https://opengameart.org/content/5-chiptunes-action" },
+    "n64": { "file": "n64.ogg", "title": "Opening Theme", "author": "spring-spring", "source": "https://opengameart.org/content/opening-theme" },
+    "gamecube": { "file": "gamecube.ogg", "title": "Item Shop", "author": "controllerhead", "source": "https://opengameart.org/content/item-shop" },
+    "ps1": { "file": "ps1.ogg", "title": "Space City", "author": "mintodog", "source": "https://opengameart.org/content/space-city" },
+    "ps2": { "file": "ps2.ogg", "title": "Fantasy Orchestral Theme", "author": "joth", "source": "https://opengameart.org/content/fantasy-orchestral-theme" },
+    "xbox360": { "file": "xbox360.ogg", "title": "Cyber Runner Music", "author": "ansimuz", "source": "https://opengameart.org/content/cyber-runner-music" },
+    "megadrive": { "file": "megadrive.ogg", "title": "time_for_cake", "author": "Safety Stoat Studios", "source": "https://safetystoatstudios.itch.io/free-vgms" }
+  }
+}

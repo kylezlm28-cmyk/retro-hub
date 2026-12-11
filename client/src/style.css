@@ -1299,6 +1299,8 @@ button.menu-row .row-value { margin-left: auto; }
 .profile-identity { justify-items: start; gap: calc(16 * var(--u)); font-size: calc(30 * var(--u)); color: var(--menu-muted); }
 .profile-identity strong { font-size: calc(46 * var(--u)); color: var(--menu-ink); overflow-wrap: anywhere; min-width: 0; }
 .avatar-identity { width: calc(246 * var(--u)); height: calc(246 * var(--u)); margin-bottom: calc(10 * var(--u)); }
+.sound-rows { margin-top: calc(26 * var(--u)); }
+#settings[data-menu-mode="profile"] .sound-rows { margin-top: calc(var(--u) * 34); }
 .avatar-choices { display: flex; align-items: center; gap: calc(32 * var(--u)); margin-top: calc(26 * var(--u)); }
 .avatar-preview .menu-avatar { width: calc(160 * var(--u)); height: calc(160 * var(--u)); }
 #settings[data-menu-mode="profile"] .avatar-preview,

@@ -113,6 +113,58 @@
     return best;
   }
 
+  // Background music (issue #28): one CC0 track per system room,
+  // shipped under client/src/audio/ (see audio/LICENSES.txt and
+  // audio/manifest.json). A system with no entry stays silent — the
+  // client never falls back to another console's music.
+  const MUSIC_TRACKS = {
+    nes: "audio/nes.ogg",
+    snes: "audio/snes.ogg",
+    gba: "audio/gba.ogg",
+    n64: "audio/n64.ogg",
+    gamecube: "audio/gamecube.ogg",
+    ps1: "audio/ps1.ogg",
+    ps2: "audio/ps2.ogg",
+    xbox360: "audio/xbox360.ogg",
+    megadrive: "audio/megadrive.ogg",
+  };
+
+  function musicTrackFor(systemId) {
+    return MUSIC_TRACKS[systemId] || null;
+  }
+
+  // Music settings live in the profile store (issue #28): on by
+  // default at a moderate level. Volume is a percentage; the
+  // Settings row steps through MUSIC_VOLUME_STEPS.
+  const MUSIC_VOLUME_STEPS = [0, 25, 50, 75, 100];
+  const MUSIC_DEFAULT_VOLUME = 50;
+
+  function normalizeMusicSettings(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const musicOn = typeof src.musicOn === "boolean" ? src.musicOn : true;
+    let musicVolume = Number(src.musicVolume);
+    if (!Number.isFinite(musicVolume)) musicVolume = MUSIC_DEFAULT_VOLUME;
+    musicVolume = Math.max(0, Math.min(100, Math.round(musicVolume)));
+    return { musicOn, musicVolume };
+  }
+
+  // Next step up from `current`, wrapping past the top back to the
+  // first step. Non-step values snap up to the following step.
+  function nextVolumeStep(current) {
+    const value = Number(current);
+    for (const step of MUSIC_VOLUME_STEPS) {
+      if (step > value) return step;
+    }
+    return MUSIC_VOLUME_STEPS[0];
+  }
+
+  // Element gain for a settings object: 0 when music is off or the
+  // volume is 0, else the percentage as a 0..1 gain.
+  function musicGain(raw) {
+    const settings = normalizeMusicSettings(raw);
+    return settings.musicOn ? settings.musicVolume / 100 : 0;
+  }
+
   const RetroNav = {
     clampIndex,
     move,
@@ -123,6 +175,13 @@
     edgePressed,
     groupSystems,
     lastPlayedSystemIndex,
+    MUSIC_TRACKS,
+    musicTrackFor,
+    MUSIC_VOLUME_STEPS,
+    MUSIC_DEFAULT_VOLUME,
+    normalizeMusicSettings,
+    nextVolumeStep,
+    musicGain,
   };
 
   if (typeof module !== "undefined" && module.exports) {

@@ -1,0 +1,29 @@
+Background music — licenses
+Retro Hub client (client/src/audio/)
+
+One track per system room, approved by Caio on 2026-12-11 (issue #28).
+Every track is CC0 1.0 (Creative Commons Zero): free for commercial use,
+no attribution required. Credit is given anyway, per file below.
+
+The files shipped here are re-encodes (Ogg Vorbis, 96 kbps) of the MP3
+masters kept in the shared design folder (musica/escolhidas/). The
+masters were cut to 63-96 s, loop-stitched where needed and normalized
+to about -17 LUFS; nothing was remixed or recomposed.
+
+system id  file          work / author                                  source
+nes        nes.ogg       "nes_07-jazz" — pmiller, Free NES Music Pack    https://opengameart.org/content/free-nes-music-pack
+snes       snes.ogg      "SNES RPG Overworld loop II" — emmama           https://opengameart.org/content/snes-rpg-overworld
+gba        gba.ogg       "Level 1" — Juhani Junkala (SubspaceAudio),
+                         from 5 Chiptunes                                  https://opengameart.org/content/5-chiptunes-action
+n64        n64.ogg       "Opening Theme" — spring-spring                 https://opengameart.org/content/opening-theme
+gamecube   gamecube.ogg  "Item Shop" — controllerhead                    https://opengameart.org/content/item-shop
+ps1        ps1.ogg       "Space City" — mintodog                         https://opengameart.org/content/space-city
+ps2        ps2.ogg       "Fantasy Orchestral Theme" — joth                https://opengameart.org/content/fantasy-orchestral-theme
+xbox360    xbox360.ogg   "Cyber Runner Music" — ansimuz                  https://opengameart.org/content/cyber-runner-music
+megadrive  megadrive.ogg "time_for_cake" — Safety Stoat Studios          https://safetystoatstudios.itch.io/free-vgms
+
+License for all of the above: CC0 1.0 Universal
+(https://creativecommons.org/publicdomain/zero/1.0/).
+
+A system id with no entry in manifest.json (or in RetroNav.MUSIC_TRACKS)
+stays silent: the client never falls back to another console's music.

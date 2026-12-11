@@ -95,6 +95,65 @@ test("lastPlayedSystemIndex picks the most recently played system", () => {
   assert.equal(RetroNav.lastPlayedSystemIndex(never, playedAt), 0);
 });
 
+test("musicTrackFor maps each of the 9 rooms to its own bundled file", () => {
+  const ids = ["nes", "snes", "gba", "n64", "gamecube", "ps1", "ps2", "xbox360", "megadrive"];
+  const files = ids.map((id) => RetroNav.musicTrackFor(id));
+  assert.deepEqual(files, ids.map((id) => "audio/" + id + ".ogg"));
+  assert.equal(new Set(files).size, 9, "no two rooms share a track");
+  for (const f of files) assert.ok(f.startsWith("audio/"), "served from 'self' only: " + f);
+});
+
+test("musicTrackFor stays silent for systems without a track", () => {
+  assert.equal(RetroNav.musicTrackFor("atari2600"), null);
+  assert.equal(RetroNav.musicTrackFor(""), null);
+  assert.equal(RetroNav.musicTrackFor(null), null);
+  assert.equal(RetroNav.musicTrackFor(undefined), null);
+});
+
+test("normalizeMusicSettings defaults, clamps and survives garbage", () => {
+  assert.deepEqual(RetroNav.normalizeMusicSettings({}), { musicOn: true, musicVolume: 50 });
+  assert.deepEqual(RetroNav.normalizeMusicSettings(null), { musicOn: true, musicVolume: 50 });
+  assert.deepEqual(RetroNav.normalizeMusicSettings("junk"), { musicOn: true, musicVolume: 50 });
+  assert.deepEqual(
+    RetroNav.normalizeMusicSettings({ musicOn: false, musicVolume: 75 }),
+    { musicOn: false, musicVolume: 75 });
+  assert.deepEqual(
+    RetroNav.normalizeMusicSettings({ musicOn: "off", musicVolume: 250 }),
+    { musicOn: true, musicVolume: 100 });
+  assert.deepEqual(
+    RetroNav.normalizeMusicSettings({ musicVolume: -10 }),
+    { musicOn: true, musicVolume: 0 });
+  assert.deepEqual(
+    RetroNav.normalizeMusicSettings({ musicVolume: 33.6 }),
+    { musicOn: true, musicVolume: 34 });
+});
+
+test("music settings round-trip through the profile store shape", () => {
+  // What app.js saves: normalize -> JSON (localStorage) -> normalize.
+  const saved = RetroNav.normalizeMusicSettings({ musicOn: false, musicVolume: 25 });
+  const restored = RetroNav.normalizeMusicSettings(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(restored, { musicOn: false, musicVolume: 25 });
+  assert.equal(RetroNav.musicGain(restored), 0, "off means silent whichever the volume");
+});
+
+test("nextVolumeStep steps through the scale and wraps", () => {
+  assert.equal(RetroNav.nextVolumeStep(0), 25);
+  assert.equal(RetroNav.nextVolumeStep(25), 50);
+  assert.equal(RetroNav.nextVolumeStep(50), 75);
+  assert.equal(RetroNav.nextVolumeStep(75), 100);
+  assert.equal(RetroNav.nextVolumeStep(100), 0, "past the top wraps to the first step");
+  assert.equal(RetroNav.nextVolumeStep(33), 50, "off-step values snap up");
+  assert.equal(RetroNav.nextVolumeStep(-5), 0);
+});
+
+test("musicGain is the volume percentage, or 0 when off", () => {
+  assert.equal(RetroNav.musicGain({ musicOn: true, musicVolume: 50 }), 0.5);
+  assert.equal(RetroNav.musicGain({ musicOn: true, musicVolume: 100 }), 1);
+  assert.equal(RetroNav.musicGain({ musicOn: true, musicVolume: 0 }), 0);
+  assert.equal(RetroNav.musicGain({ musicOn: false, musicVolume: 80 }), 0);
+  assert.equal(RetroNav.musicGain({}), 0.5, "defaults: on at 50");
+});
+
 test("gamepad edge detection and stick hysteresis", () => {
   const up = (idxs) => idxs.map((i) => ({ pressed: i }));
   assert.equal(RetroNav.edgePressed(up([0]), up([0, 1]), 1), true);

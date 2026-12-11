@@ -15,6 +15,10 @@
          commands (plus the mock preview layer in app.js); dynamic
          text is textContent. No inline styles (CSP). -->
     <div id="bg" aria-hidden="true"></div>
+    <!-- Room music (issue #28): two looping elements for crossfades.
+         No src until the first input unlocks audio (autoplay policy). -->
+    <audio id="music-a" loop preload="none" aria-hidden="true"></audio>
+    <audio id="music-b" loop preload="none" aria-hidden="true"></audio>
 
     <div id="app">
       <header id="topbar">
@@ -144,6 +148,10 @@
               <header class="pane-head"><h3 id="panel-profile">Profile</h3><span class="status-chip">On this PC</span></header>
               <div class="menu-rows">
                 <button type="button" class="menu-row" data-edit="profile-input" data-help="Use up to 16 characters."><span>Display name</span><span class="row-value" data-value="profile-input"></span></button>
+              </div>
+              <div class="menu-rows sound-rows">
+                <button type="button" class="menu-row" id="music-toggle" data-help="Background music in each console room."><span>Music</span><span class="row-value" data-value="music-on"></span></button>
+                <button type="button" class="menu-row" id="music-volume-btn" data-help="Volume of the background music."><span>Volume</span><span class="row-value" data-value="music-volume"></span></button>
               </div>
               <div class="avatar-choices">
                 <div class="avatar-preview"><span class="menu-avatar" aria-hidden="true"></span></div>
