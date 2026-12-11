@@ -18,123 +18,201 @@
 
     <div id="app">
       <header id="topbar">
-        <button id="profile-btn" class="top-btn" type="button" tabindex="-1">
-          <span class="avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4.2" /><path d="M3.6 25v-2.5a8.4 8.4 0 0 1 16.8 0v2.5z" /></svg></span>
-          <span id="profile-name"></span>
-        </button>
-        <button id="back-btn" class="top-btn icon" type="button" tabindex="-1" aria-label="Back" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M15 5l-7 7 7 7" /></svg>
-        </button>
+        <div id="top-left">
+          <!-- Inside a library: B or this button goes back to the systems. -->
+          <button id="system-btn" class="top-btn" type="button" tabindex="-1" aria-label="Back to systems" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M15 5l-7 7 7 7" /></svg>
+            <span id="system-name"></span>
+          </button>
+          <button id="profile-btn" class="top-btn" type="button" tabindex="-1">
+            <span class="menu-avatar" aria-hidden="true"></span>
+            <span id="profile-name"></span>
+          </button>
+          <button id="back-btn" class="top-btn" type="button" tabindex="-1" aria-label="Back" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M15 5l-7 7 7 7" /></svg><span id="menu-back-label">Systems</span>
+          </button>
+        </div>
         <div id="top-right">
           <p id="status" role="status"></p>
-          <span id="preview-badge" hidden>Preview, sample data</span>
+          <span id="preview-badge" hidden>Preview</span>
           <button id="settings-btn" class="top-btn icon" type="button" tabindex="-1" aria-label="Settings">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="stroke" cx="12" cy="12" r="3.2" /><path class="stroke" d="M10.3 3h3.4l.5 2.6 1.7.7 2.2-1.5 2.4 2.4-1.5 2.2.7 1.7 2.6.5v3.4l-2.6.5-.7 1.7 1.5 2.2-2.4 2.4-2.2-1.5-1.7.7-.5 2.6h-3.4l-.5-2.6-1.7-.7-2.2 1.5-2.4-2.4 1.5-2.2-.7-1.7L1.7 15v-3.4l2.6-.5.7-1.7-1.5-2.2 2.4-2.4 2.2 1.5 1.7-.7z" transform="translate(.6 -.6) scale(.95)" /></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="stroke" cx="12" cy="12" r="3.2" /><path class="stroke" d="M10.3 3h3.4l.5 2.6 1.7.7 2.2-1.5 2.4 2.4-1.5 2.2.7 1.7 2.6.5v3.4l-2.6.5-.7 1.7 1.5 2.2-2.4 2.4-2.2-1.5-1.7.7-.5 2.6h-3.4l-.5-2.6-1.7-.7-2.2 1.5-2.4-2.4 1.5-2.2-.7-1.7L1.7 15v-3.4l2.6-.5.7-1.7-1.5-2.2 2.4-2.4 2.2 1.5 1.7-.7z" transform="translate(.6 -.6) scale(.95)" /></svg><span>Settings</span>
           </button>
           <span id="clock" aria-hidden="true">--:--</span>
         </div>
       </header>
 
-      <section id="screen-library" class="screen" aria-label="Library">
+      <!-- First screen: pick a system. Only systems that have games. -->
+      <section id="screen-systems" class="screen" aria-label="Systems">
+        <div class="stage-floor" aria-hidden="true"></div>
+        <ul id="systems" role="listbox" aria-label="Systems"></ul>
+        <div class="info stage-info" id="sys-info">
+          <h2 class="info-title" id="sys-title" aria-live="polite"></h2>
+          <p class="stage-count" id="sys-count">
+            <span class="stage-metric">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>
+              <span id="sys-game-count"></span>
+            </span>
+            <span class="stage-metric">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="12" rx="1.5"/><path d="M12 16v4m-4 0h8"/></svg>
+              <span id="sys-local-count"></span>
+            </span>
+          </p>
+          <p class="info-text" id="sys-text"></p>
+        </div>
+        <div class="stage-dots" id="sys-dots" aria-hidden="true"></div>
+        <footer class="console-legend stage-legend" aria-label="Controls">
+          <span><kbd>A</kbd> Open</span>
+          <span><kbd class="arrows"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3 4.5 8l6 5z"/></svg></kbd><kbd class="arrows"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3l6 5-6 5z"/></svg></kbd> Browse</span>
+          <span><kbd>Menu</kbd> Settings</span>
+        </footer>
+      </section>
+
+      <section id="screen-library" class="screen" aria-label="Library" hidden>
         <div id="shelf">
-          <div id="info">
-            <h2 id="detail-title" aria-live="polite"></h2>
-            <p id="detail-text"></p>
-            <dl id="facts"></dl>
+          <div class="info" id="info">
+            <h2 class="info-title" id="detail-title" aria-live="polite"></h2>
+            <p class="info-text" id="detail-text"></p>
+            <dl class="facts" id="facts"></dl>
             <div id="job" hidden>
               <p id="job-text"></p>
               <div id="job-bar" aria-hidden="true"><span></span></div>
             </div>
           </div>
           <ul id="games" role="listbox" aria-label="Games"></ul>
-          <div id="shelf-line" aria-hidden="true"></div>
+          <div class="shelf-line" aria-hidden="true"></div>
         </div>
 
-        <!-- Replaces the shelf when there is nothing to play: no token,
-             server unreachable, empty library, first load. -->
-        <div id="notice" role="alert" hidden>
-          <h2 id="notice-title"></h2>
-          <p id="notice-text"></p>
-          <button id="notice-btn" class="notice-btn" type="button"></button>
-        </div>
       </section>
 
-      <section id="screen-settings" class="screen" aria-label="Settings" hidden>
-        <h2 class="screen-title">Settings</h2>
-        <form id="settings">
-          <div class="card">
-            <h3>Server</h3>
-            <label>
-              Server URL
-              <input id="server-url" type="url" placeholder="http://127.0.0.1:3000" required />
-            </label>
-            <label>
-              Pairing code (shown in the server window)
-              <input id="pair-code" type="text" inputmode="numeric" autocomplete="off" data-osk="code"
-                placeholder="4821-7730" />
-            </label>
-            <button id="pair" type="button" class="btn">Pair with server</button>
-            <p class="hint">Type the server URL and the one-time code, then Pair.
-              The token is saved for you and never shown.</p>
-            <label>
-              Token (only if the server uses RETRO_HUB_TOKEN)
-              <input id="token" type="password" autocomplete="off"
-                placeholder="Leave blank to keep the saved token" />
-            </label>
+      <!-- Replaces the shelf when there is nothing to play: no token,
+           server unreachable, empty library, first load. -->
+      <div id="notice" role="alert" hidden>
+        <h2 id="notice-title"></h2>
+        <p id="notice-text"></p>
+        <button id="notice-btn" class="notice-btn" type="button"></button>
+      </div>
+
+      <section id="screen-settings" class="screen" aria-labelledby="menu-title" hidden>
+        <form id="settings" novalidate>
+          <h2 class="menu-title" id="menu-title">Settings</h2>
+          <nav class="menu-nav" aria-label="Settings categories">
+            <button type="button" class="category" data-category="server" aria-current="true">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="8" rx="1"/><rect x="4" y="18" width="24" height="8" rx="1"/><path d="M9 10h1m-1 12h1m6-12h7m-7 12h7"/></svg>
+              <span>Server</span>
+            </button>
+            <button type="button" class="category" data-category="storage">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="6" width="20" height="20" rx="2"/><rect x="11" y="11" width="10" height="10" rx="1"/><path d="M11 2v4m10-4v4M11 26v4m10-4v4M2 11h4m-4 10h4m20-10h4m-4 10h4"/></svg>
+              <span>Emulator and storage</span>
+            </button>
+            <button type="button" class="category" data-category="profile">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="10" r="5"/><path d="M5 27v-2a11 11 0 0 1 22 0v2z"/></svg>
+              <span>Profile</span>
+            </button>
+            <button type="button" class="category" data-category="about">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12"/><path d="M16 15v8m0-14h.1"/></svg>
+              <span>About</span>
+            </button>
+          </nav>
+          <aside class="profile-identity" aria-label="Profile preview" hidden>
+            <span class="menu-avatar avatar-identity" aria-hidden="true"></span>
+            <strong data-profile-preview-name>Player 1</strong>
+            <span>On this PC</span>
+          </aside>
+          <div class="menu-surface">
+            <section class="menu-pane" data-pane="server" aria-labelledby="panel-server">
+              <header class="pane-head"><h3 id="panel-server">Server</h3><span class="status-chip" id="token-state" role="status"></span></header>
+              <div class="menu-rows">
+                <button type="button" class="menu-row" data-edit="server-url" data-help="Use the address shown on the server PC."><span>Server address</span><span class="row-value" data-value="server-url"></span></button>
+                <button type="button" class="menu-row" data-edit="pair-code" data-help="Find the one-time code in the server window."><span>Pairing code</span><span class="row-value" data-value="pair-code"></span></button>
+                <button type="button" class="menu-row" data-edit="token" data-help="Enter a token only if your server uses one."><span>Manual token</span><span class="row-value" data-value="token"></span></button>
+              </div>
+              <div class="panel-bottom"><button type="button" class="menu-action primary" id="pair">Pair with server</button></div>
+            </section>
+            <section class="menu-pane" data-pane="storage" aria-labelledby="panel-storage" hidden>
+              <header class="pane-head"><h3 id="panel-storage">Emulator and storage</h3></header>
+              <div class="menu-rows">
+                <button type="button" class="menu-row" data-edit="xenia-path" data-help="Leave empty to install Xenia when you start a game."><span>Xenia path</span><span class="row-value" data-value="xenia-path"></span></button>
+                <button type="button" class="menu-row" id="cache-choice" data-help="Choose how much space downloaded games can use."><span>Cache limit</span><span class="row-value" data-value="cache-limit"></span></button>
+                <div class="menu-row read-only"><span>Cache folder</span><span class="row-value" id="cache-dir"></span></div>
+              </div>
+              <div class="panel-bottom"><button type="button" class="menu-action" id="install-xenia">Download Xenia</button></div>
+            </section>
+            <section class="menu-pane" data-pane="profile" aria-labelledby="panel-profile" hidden>
+              <header class="pane-head"><h3 id="panel-profile">Profile</h3><span class="status-chip">On this PC</span></header>
+              <div class="menu-rows">
+                <button type="button" class="menu-row" data-edit="profile-input" data-help="Use up to 16 characters."><span>Display name</span><span class="row-value" data-value="profile-input"></span></button>
+              </div>
+              <div class="avatar-choices">
+                <div class="avatar-preview"><span class="menu-avatar" aria-hidden="true"></span></div>
+                <div class="avatar-options">
+                  <div class="option-line"><span id="avatar-label">Avatar</span><div id="profile-avatars" role="group" aria-labelledby="avatar-label"></div></div>
+                  <div class="option-line"><span id="color-label">Color</span><div id="profile-colors" role="group" aria-labelledby="color-label"></div></div>
+                </div>
+              </div>
+              <div class="profile-bar" aria-hidden="true">
+                <span class="profile-bar-label">Shown in the top bar</span>
+                <span class="profile-bar-chip"><span class="menu-avatar"></span><span data-profile-preview-name>Player 1</span></span>
+              </div>
+            </section>
+            <section class="menu-pane" data-pane="about" aria-labelledby="panel-about" hidden>
+              <header class="pane-head"><h3 id="panel-about">About</h3><span class="status-chip">Preview</span></header>
+              <div class="menu-rows">
+                <div class="menu-row read-only"><span>Client</span><span class="row-value">Retro Hub</span></div>
+                <div class="menu-row read-only"><span>Mode</span><span class="row-value">Sample library</span></div>
+                <div class="menu-row read-only"><span>Input</span><span class="row-value">Controller or keyboard</span></div>
+              </div>
+            </section>
+            <p class="menu-help" id="menu-help" role="status"></p>
           </div>
-          <div class="card">
-            <h3>Emulator and storage</h3>
-            <label>
-              Xenia Canary executable
-              <input id="xenia-path" type="text" placeholder="Leave blank: downloaded with the first game" />
-            </label>
-            <button id="install-xenia" type="button" class="btn">Download Xenia Canary now</button>
-            <p class="hint">Xenia downloads by itself the first time you open a game
-              (pinned version, checksum-verified). A path typed here overrides it.</p>
-            <label>
-              Cache limit (MB, 0 = unlimited)
-              <input id="cache-limit" type="number" min="0" step="1" />
-            </label>
-            <p id="cache-dir" class="hint"></p>
-            <p id="token-state" class="hint"></p>
-            <button type="submit" class="btn btn-primary">Save settings</button>
+          <div class="menu-save">
+            <span id="menu-save-state" class="status-chip" role="status">Saved</span>
+            <button type="submit" id="menu-save-btn" class="menu-action">Save settings</button>
           </div>
+          <input id="server-url" type="url" data-label="Server address" hidden />
+          <input id="pair-code" type="text" data-label="Pairing code" data-osk="code" maxlength="13" hidden />
+          <input id="token" type="password" data-label="Manual token" hidden />
+          <input id="xenia-path" type="text" data-label="Xenia path" hidden />
+          <input id="cache-limit" type="number" data-label="Cache limit (MB)" min="0" step="1" hidden />
+          <input id="profile-input" type="text" data-label="Display name" maxlength="16" hidden />
         </form>
       </section>
-
-      <section id="screen-profile" class="screen" aria-label="Profile" hidden>
-        <h2 class="screen-title">Profile</h2>
-        <div id="profile">
-          <span class="avatar big"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4.2" /><path d="M3.6 25v-2.5a8.4 8.4 0 0 1 16.8 0v2.5z" /></svg></span>
-          <div>
-            <label>
-              Name
-              <input id="profile-input" type="text" maxlength="16" autocomplete="off" />
-            </label>
-            <p class="field-name">Color</p>
-            <div id="profile-colors"></div>
-            <p class="hint">Saved on this PC only.</p>
-          </div>
-        </div>
-      </section>
+      <footer class="console-legend menu-legend" aria-label="Controls">
+        <span><kbd>A</kbd><kbd>Enter</kbd> Select</span>
+        <span><kbd>B</kbd><kbd>Esc</kbd> Back</span>
+      </footer>
     </div>
-    <!-- On-screen keyboard for text fields: opens from Settings with the
-         gamepad A button. Keys are built in app.js. -->
-    <div id="osk" role="dialog" aria-modal="true" aria-label="On-screen keyboard" hidden>
-      <div class="osk-panel">
-        <p id="osk-label"></p>
+    <div id="osk" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="osk-label" hidden>
+      <div class="osk-panel dialog-panel">
+        <h2 id="osk-label"></h2>
         <p id="osk-value" aria-live="polite"></p>
         <div id="osk-keys"></div>
-        <span class="promptline osk-hints">
-          <span class="prompt"><span class="key">A</span>Type</span>
-          <span class="prompt"><span class="key">B</span>Delete</span>
-          <span class="prompt"><span class="key">X</span>Space</span>
-          <span class="prompt"><span class="key">Y</span>Shift</span>
-          <span class="prompt"><span class="key">Menu</span>Done</span>
-        </span>
+        <footer class="console-legend" aria-label="Keyboard controls">
+          <span><kbd>A</kbd><kbd>Enter</kbd> Select</span>
+          <span><kbd>B</kbd><kbd>Esc</kbd> Cancel</span>
+          <span><kbd>X</kbd><kbd>Backspace</kbd> Delete</span>
+          <span><kbd>Menu</kbd> Done</span>
+        </footer>
       </div>
     </div>
-    <script src="nav.js"></script>
+    <div id="cache-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="cache-title" hidden>
+      <div class="cache-panel dialog-panel">
+        <h2 id="cache-title">Cache limit</h2>
+        <p>Downloaded games can use up to this much space.</p>
+        <div class="cache-options">
+          <button type="button" class="menu-action" data-limit="10240">10 GB</button>
+          <button type="button" class="menu-action" data-limit="20480">20 GB</button>
+          <button type="button" class="menu-action" data-limit="51200">50 GB</button>
+          <button type="button" class="menu-action" data-limit="0">Unlimited</button>
+          <button type="button" class="menu-action" data-limit="custom">Custom</button>
+        </div>
+        <footer class="console-legend" aria-label="Controls">
+          <span><kbd>A</kbd><kbd>Enter</kbd> Select</span>
+          <span><kbd>B</kbd><kbd>Esc</kbd> Back</span>
+        </footer>
+      </div>
+    </div>
+        <script src="nav.js"></script>
     <script src="app.js" defer></script>
   </body>
 </html>

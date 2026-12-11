@@ -79,6 +79,40 @@
     return now && !before;
   }
 
+  // Group games by the system they belong to (issue #24): only
+  // systems that actually have games appear. Systems named in
+  // `order` come first in that order; unknown ids follow, sorted
+  // by id. Games inside a system are newest-played first, using
+  // the caller's playedAt(game) timestamp (seconds, 0 = never).
+  function groupSystems(games, order, playedAt) {
+    const played = typeof playedAt === "function" ? playedAt : (g) => g.last_played_unix || 0;
+    const rank = (id) => {
+      const i = (order || []).indexOf(id);
+      return i >= 0 ? i : (order || []).length;
+    };
+    const groups = new Map();
+    for (const game of games || []) {
+      if (!groups.has(game.system_id)) groups.set(game.system_id, []);
+      groups.get(game.system_id).push(game);
+    }
+    return Array.from(groups, ([id, list]) => ({
+      id,
+      games: list.slice().sort((a, b) => played(b) - played(a)),
+    })).sort((a, b) => rank(a.id) - rank(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  // Index of the system whose newest game was played most recently
+  // (0 when there are no systems or nothing was ever played).
+  function lastPlayedSystemIndex(systems, playedAt) {
+    const played = typeof playedAt === "function" ? playedAt : (g) => (g && g.last_played_unix) || 0;
+    let best = 0;
+    (systems || []).forEach((s, i) => {
+      const bestGame = systems[best] && systems[best].games[0];
+      if (s.games[0] && played(s.games[0]) > (bestGame ? played(bestGame) : 0)) best = i;
+    });
+    return best;
+  }
+
   const RetroNav = {
     clampIndex,
     move,
@@ -87,6 +121,8 @@
     axisActive,
     buttonPressed,
     edgePressed,
+    groupSystems,
+    lastPlayedSystemIndex,
   };
 
   if (typeof module !== "undefined" && module.exports) {
