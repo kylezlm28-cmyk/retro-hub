@@ -434,6 +434,7 @@ mod tests {
             pairing: crate::pairing::shared_disabled(),
             metadata: std::sync::Arc::new(crate::metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(crate::providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(crate::keyless::KeylessMatcher::disabled()),
         });
         (app, Fixture { tmp, pool, game_id })
     }

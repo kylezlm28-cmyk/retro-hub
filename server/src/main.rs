@@ -1,6 +1,7 @@
 mod admin;
 mod db;
 mod download;
+mod keyless;
 mod metadata;
 mod pairing;
 mod providers;
@@ -31,6 +32,11 @@ struct AppState {
     /// Opt-in no-account online metadata (issue #21 phase 2);
     /// disabled unless RETRO_HUB_METADATA_ONLINE=1.
     online: std::sync::Arc<providers::OnlineProvider>,
+    /// Opt-in keyless matching (issue #38, S4): DAT identity,
+    /// Hasheous hash lookup and libretro-thumbnails covers,
+    /// cached in the metadata_cache table + local cover files.
+    /// Disabled unless RETRO_HUB_METADATA_KEYLESS=1.
+    keyless: std::sync::Arc<keyless::KeylessMatcher>,
 }
 
 impl AppState {
@@ -84,9 +90,21 @@ async fn list_games(
     // are warmed in a background task (throttled, written back
     // once per batch) for the next listing. Downloads never
     // depend on any of this.
+    // Keyless cache rows (S4): loaded per listing (the library is
+    // small); a failed load just means no keyless fields/warming
+    // this time, never a failed list.
+    let keyless_rows = if state.keyless.enabled() {
+        keyless::load_rows(&state.pool).await.unwrap_or_else(|e| {
+            eprintln!("keyless metadata: cache load failed: {e}");
+            Default::default()
+        })
+    } else {
+        Default::default()
+    };
     let mut warm_items: Vec<(String, String)> = Vec::new();
     for game in &mut games {
         state.metadata.apply_to(game);
+        state.keyless.apply_cached(&keyless_rows, game);
         state.online.apply_cached(game);
         if state.online.needs_warm(game) {
             warm_items.push((game.rel_path.clone(), game.title.clone()));
@@ -96,6 +114,15 @@ async fn list_games(
         let online = state.online.clone();
         tokio::spawn(async move {
             online.warm(warm_items).await;
+        });
+    }
+    let keyless_items = keyless::warm_items(&games, &keyless_rows, &state.keyless);
+    if !keyless_items.is_empty() {
+        let matcher = state.keyless.clone();
+        let pool = state.pool.clone();
+        let root = state.root.clone();
+        tokio::spawn(async move {
+            matcher.warm(&pool, &root, keyless_items).await;
         });
     }
     Ok(Json(games))
@@ -125,6 +152,11 @@ async fn game_detail(
         ));
     };
     state.metadata.apply_to(game);
+    if state.keyless.enabled() {
+        if let Ok(rows) = keyless::load_rows(&state.pool).await {
+            state.keyless.apply_cached(&rows, game);
+        }
+    }
     state.online.apply_cached(game);
     let files = download::detail_files(&state, game);
     Ok(Json(retro_hub_core::GameManifest {
@@ -142,6 +174,10 @@ fn app(state: AppState) -> Router {
         .route("/api/games/{id}/manifest", get(download::manifest))
         .route("/api/games/{id}/download", get(download::download))
         .route("/api/games/{id}/image/{kind}", get(metadata::game_image))
+        .route(
+            "/admin/games/{id}/image/{kind}",
+            get(metadata::admin_game_image),
+        )
         .route("/api/pair", post(pairing::pair))
         // Embedded read-only admin UI (issue #36, S1): GET only,
         // hash-routed so /admin serves every screen.
@@ -238,6 +274,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if online_enabled {
         println!("online metadata: Wikidata (CC0) enabled, cached on disk");
     }
+    // Keyless matching (issue #38, S4): opt-in like the Wikidata
+    // provider, because enabling it sends file hashes to
+    // hasheous.org and canonical names to the libretro-thumbnails
+    // CDN. DATs are operator-supplied (RETRO_HUB_DAT_DIR or
+    // <metadata dir>/dats); covers are stored under the metadata
+    // dir's online-cache/covers. See keyless.rs module docs.
+    let keyless_enabled = std::env::var("RETRO_HUB_METADATA_KEYLESS")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let metadata_dir = metadata_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dat_dir = std::env::var("RETRO_HUB_DAT_DIR")
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| metadata_dir.join("dats"));
+    let covers_dir = metadata_dir.join("online-cache").join("covers");
+    let keyless = keyless::KeylessMatcher::new(keyless_enabled, &dat_dir, covers_dir);
+    // Startup housekeeping: clear leftover temp cover writes and
+    // enforce the cover-store cap once.
+    keyless.init_store(&pool).await;
+    if keyless_enabled {
+        println!(
+            "keyless metadata: DAT identity + Hasheous + libretro-thumbnails enabled (DAT dir {})",
+            dat_dir.display()
+        );
+    }
 
     let port: u16 = std::env::var("PORT")
         .ok()
@@ -255,6 +320,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             pairing: std::sync::Arc::new(std::sync::Mutex::new(pairing_state)),
             metadata: std::sync::Arc::new(metadata_store),
             online: std::sync::Arc::new(online),
+            keyless: std::sync::Arc::new(keyless),
         }),
     )
     .await?;
@@ -281,6 +347,7 @@ mod tests {
             pairing: pairing::shared_disabled(),
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
         })
     }
 
@@ -366,6 +433,7 @@ mod tests {
             pairing: pairing::shared_disabled(),
             metadata: std::sync::Arc::new(store),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
         });
 
         let response = app
@@ -485,6 +553,7 @@ mod tests {
                 true,
                 dir.join("wikidata-cache.json"),
             )),
+            keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
         });
         let response = app
             .oneshot(
@@ -665,6 +734,7 @@ mod tests {
             pairing: pairing::shared_disabled(),
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
         });
 
         let (status, _, bytes) = get(app.clone(), &format!("/api/games/{}/detail", god.id)).await;
@@ -724,6 +794,113 @@ mod tests {
         let _ = pool;
     }
 
+    /// S4 (issue #38): a keyless cache row fills listing fields
+    /// and its cover file serves through the capped image
+    /// endpoints — token-gated for the paired client, open
+    /// read-only for the admin UI (same posture as detail until
+    /// S6). A cover path escaping the covers dir is refused.
+    #[tokio::test]
+    async fn keyless_cache_covers_merge_and_serve_capped() {
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("retro-hub-s4-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let covers = dir.join("covers");
+        fs::create_dir_all(&covers).expect("covers dir");
+        let png: &[u8] = b"\x89PNG\r\n\x1a\nfake-cover";
+        fs::write(covers.join("cover.png"), png).expect("cover file");
+        fs::write(dir.join("evil.png"), png).expect("outside file");
+
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        sqlx::query(
+            "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state)
+             VALUES ('snes', 'Chrono-ish', 'snes/Chrono.sfc', 'file', 10, 0, NULL, 'deferred')",
+        )
+        .execute(&pool)
+        .await
+        .expect("insert game");
+        sqlx::query(
+            "INSERT INTO metadata_cache
+                 (rel_path, canonical_name, source, description, cover_file,
+                  size_bytes, modified_unix, fetched_unix)
+             VALUES ('snes/Chrono.sfc', 'Chrono Trigger (USA).sfc', 'Hasheous',
+                     'A timeless epic.', 'cover.png', 10, 0, 1700000000)",
+        )
+        .execute(&pool)
+        .await
+        .expect("cache row");
+
+        let matcher = keyless::KeylessMatcher::new(true, &dir.join("dats"), covers.clone());
+        let app = app(AppState {
+            pool: pool.clone(),
+            root: dir.clone(),
+            token: Some("secret".to_string()),
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(matcher),
+        });
+
+        let (status, _, bytes) = get(app.clone(), "/api/games").await;
+        assert_eq!(status, StatusCode::OK);
+        let games: Vec<Game> = serde_json::from_slice(&bytes).expect("games json");
+        let g = &games[0];
+        assert_eq!(
+            g.cover.as_deref(),
+            Some(format!("/api/games/{}/image/cover", g.id).as_str())
+        );
+        assert_eq!(g.metadata_source.as_deref(), Some("Hasheous"));
+        assert_eq!(g.description.as_deref(), Some("A timeless epic."));
+
+        // Admin image: no token needed (read-only until S6).
+        let (status, headers, bytes) =
+            get(app.clone(), &format!("/admin/games/{}/image/cover", g.id)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
+            "image/png"
+        );
+        assert_eq!(
+            headers
+                .get(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+                .unwrap(),
+            "nosniff"
+        );
+        assert_eq!(&bytes[..], png);
+        // Paired-client image: still token-gated.
+        let (status, _, _) = get(app.clone(), &format!("/api/games/{}/image/cover", g.id)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/games/{}/image/cover", g.id))
+                    .header(axum::http::header::AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        // No art cached: 404, never a guess.
+        let (status, _, _) = get(app.clone(), &format!("/admin/games/{}/image/art", g.id)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Tampered cover path escaping the covers dir: refused.
+        sqlx::query("UPDATE metadata_cache SET cover_file = '../evil.png'")
+            .execute(&pool)
+            .await
+            .expect("tamper");
+        let (status, _, _) = get(app.clone(), &format!("/admin/games/{}/image/cover", g.id)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = pool;
+    }
+
     /// S1 (issue #36): a seeded DB answers the endpoints the admin
     /// renders from, and the admin surface has no write routes.
     #[tokio::test]
@@ -756,6 +933,7 @@ mod tests {
             pairing: pairing::shared_disabled(),
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
         });
 
         let (status, _, bytes) = get(app.clone(), "/api/systems").await;

@@ -119,6 +119,17 @@ impl MetadataStore {
         game.developer = entry.developer.clone();
         game.description = entry.description.clone();
         game.last_played_unix = entry.last_played_unix;
+        // An entry with at least one real field counts as matched
+        // (S4 needs-attention); an empty entry does not.
+        if entry.genre.is_some()
+            || entry.year.is_some()
+            || entry.developer.is_some()
+            || entry.description.is_some()
+            || entry.cover.is_some()
+            || entry.art.is_some()
+        {
+            game.metadata_source = Some("sidecar".to_string());
+        }
         if entry.cover.is_some() {
             game.cover = Some(format!("/api/games/{}/image/cover", game.id));
         }
@@ -179,11 +190,35 @@ pub async fn game_image(
     headers: HeaderMap,
     AxumPath((id, kind)): AxumPath<(i64, String)>,
 ) -> Response {
+    serve_image(state, headers, id, kind, true).await
+}
+
+/// `GET /admin/games/{id}/image/{kind}`: the same capped bytes for
+/// the read-only admin UI (issue #38, S4), with the same posture
+/// as the unauthenticated detail endpoint until S6 login lands.
+/// The paired client endpoint above keeps its token requirement.
+pub async fn admin_game_image(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((id, kind)): AxumPath<(i64, String)>,
+) -> Response {
+    serve_image(state, headers, id, kind, false).await
+}
+
+async fn serve_image(
+    state: AppState,
+    headers: HeaderMap,
+    id: i64,
+    kind: String,
+    require_token: bool,
+) -> Response {
     if kind != "cover" && kind != "art" {
         return err(StatusCode::NOT_FOUND);
     }
-    if let Err(response) = download::require_token(&state, &headers) {
-        return response;
+    if require_token {
+        if let Err(response) = download::require_token(&state, &headers) {
+            return response;
+        }
     }
     let game = match crate::db::get_game(&state.pool, id).await {
         Ok(Some(game)) => game,
@@ -193,7 +228,18 @@ pub async fn game_image(
             return err(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
-    let Some((path, mime)) = state.metadata.image_path(&game.rel_path, &kind) else {
+    // Sidecar first (existing #21 behavior), then the S4 keyless
+    // cover cache.
+    let found = match state.metadata.image_path(&game.rel_path, &kind) {
+        Some(found) => Some(found),
+        None => {
+            state
+                .keyless
+                .cover_image(&state.pool, &game.rel_path, &kind)
+                .await
+        }
+    };
+    let Some((path, mime)) = found else {
         return err(StatusCode::NOT_FOUND);
     };
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -215,6 +261,10 @@ pub async fn game_image(
     if let Ok(value) = axum::http::HeaderValue::from_str("private, max-age=3600") {
         response.headers_mut().insert(header::CACHE_CONTROL, value);
     }
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
     response
 }
 
@@ -290,6 +340,7 @@ mod tests {
             cover: None,
             art: None,
             last_played_unix: None,
+            metadata_source: None,
         };
         store.apply_to(&mut full);
         assert_eq!(full.genre.as_deref(), Some("Shooter"));

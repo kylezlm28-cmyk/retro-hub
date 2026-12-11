@@ -60,7 +60,7 @@ function hueClass(system) {
 const hasPhoto = (id) => Object.prototype.hasOwnProperty.call(SYSTEM_META, id);
 
 let SYSTEMS = [], GAMES = [], LOADED = false, LOAD_FAILED = false;
-const S = { view: "grid", sort: "name", dir: 1, pfq: "", pq: "", psort: "name" };
+const S = { view: "grid", sort: "name", dir: 1, pfq: "", pq: "", psort: "name", attn: false };
 const sysById = () => Object.fromEntries(SYSTEMS.map((s) => [s.id, s]));
 const gamesOf = (sid) => GAMES.filter((g) => g.system_id === sid);
 const summaries = () => Logic.summarizeSystems(SYSTEMS, GAMES);
@@ -73,8 +73,15 @@ function topbar() {
 function coverSlot(game, opt = {}) {
   const s = sysById()[game.system_id] || { id: game.system_id, name: game.system_id };
   const m = metaOf(s);
-  return '<div class="art' + hueClass(s) + '" aria-hidden="true">' + ico("image") + "<span>" + esc(t("cover.image")) + "</span>" +
-    (opt.badge === false ? "" : '<span class="badge">' + esc(m.short) + "</span>") + "</div>";
+  const badge = opt.badge === false ? "" : '<span class="badge">' + esc(m.short) + "</span>";
+  // S4: a matched cover is served (capped) by the server-side
+  // cache through the admin image route; unmatched games keep
+  // the neutral labelled slot.
+  if (game.cover) {
+    return '<div class="art hascover' + hueClass(s) + '" aria-hidden="true">' +
+      '<img class="coverimg" alt="" src="/admin/games/' + esc(game.id) + '/image/cover">' + badge + "</div>";
+  }
+  return '<div class="art' + hueClass(s) + '" aria-hidden="true">' + ico("image") + "<span>" + esc(t("cover.image")) + "</span>" + badge + "</div>";
 }
 
 function gcard(game) {
@@ -129,18 +136,21 @@ function toolbar(o) {
   return '<div class="toolbar"><label class="field"><span class="ic">' + ico("search") + "</span>" +
     '<input id="' + o.id + '" data-search type="search" autocomplete="off" placeholder="' + esc(t(o.ph)) + '" value="' + esc(o.val) + '" aria-label="' + esc(t(o.label)) + '">' +
     (o.val ? '<button class="clr" data-act="clear" aria-label="' + esc(t("filter.clear")) + '">' + ico("xc") + "</button>" : "") +
-    '</label><span class="sp"></span>' + sortSeg + dirSeg + viewSeg + "</div>";
+    '</label><span class="sp"></span>' +
+    '<button class="btn attnbtn" data-act="attn" aria-pressed="' + S.attn + '">' + esc(t("games.needsAttention")) + "</button>" +
+    sortSeg + dirSeg + viewSeg + "</div>";
 }
 
 function tilesHTML(rows) {
   if (!rows.length) return emptyBox("platforms.emptyTitle", "platforms.emptyHint", null);
-  return rows.map(({ system: s, count }) => {
+  return rows.map(({ system: s, count, attention }) => {
     const m = metaOf(s);
     const img = hasPhoto(s.id)
       ? '<img alt="" src="/admin/assets/' + esc(s.id) + '.png">'
       : '<span class="tile' + hueClass(s) + '">' + esc(m.short.slice(0, 4)) + "</span>";
     return '<a class="ptile" href="#/platform/' + esc(s.id) + '"><span class="pimg">' + img + "</span><b>" +
-      esc(s.name) + '</b><span class="n">' + esc(I18n.gamesCount(count, LANG)) + "</span></a>";
+      esc(s.name) + '</b><span class="n">' + esc(I18n.gamesCount(count, LANG)) + "</span>" +
+      (attention ? '<span class="n attn">' + esc(I18n.attentionCount(attention, LANG)) + "</span>" : "") + "</a>";
   }).join("");
 }
 
@@ -162,7 +172,8 @@ function pPlatform(id) {
   if (!s) return pNotFound();
   const m = metaOf(s);
   const all = gamesOf(id);
-  const list = Logic.sortGames(Logic.filterByTitle(all, S.pfq), S.sort, S.dir);
+  const filtered = S.attn ? all.filter(Logic.needsAttention) : all;
+  const list = Logic.sortGames(Logic.filterByTitle(filtered, S.pfq), S.sort, S.dir);
   const img = hasPhoto(s.id)
     ? '<img alt="" src="/admin/assets/' + esc(s.id) + '.png">'
     : '<span class="tile' + hueClass(s) + '">' + esc(m.short.slice(0, 4)) + "</span>";
@@ -181,14 +192,24 @@ function pPlatform(id) {
 // /api/games/{id}/detail and cache by id for the session.
 const DETAIL = new Map();
 const DETAIL_INFLIGHT = new Set();
+// Ids whose detail fetch failed (S2 review Low 1): the Files tab
+// shows an error with retry instead of sticking on "Loading".
+// A retry clears the id here, then ensureDetail runs again.
+const DETAIL_FAILED = new Set();
 function ensureDetail(id) {
-  if (DETAIL.has(id) || DETAIL_INFLIGHT.has(id)) return;
+  if (DETAIL.has(id) || DETAIL_INFLIGHT.has(id) || DETAIL_FAILED.has(id)) return;
   DETAIL_INFLIGHT.add(id);
   fetch("/api/games/" + id + "/detail")
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error("detail " + r.status))))
     .then((d) => { DETAIL.set(id, d); })
-    .catch(() => { DETAIL.set(id, null); })
-    .finally(() => { DETAIL_INFLIGHT.delete(id); render(); });
+    .catch(() => { DETAIL_FAILED.add(id); })
+    .finally(() => {
+      DETAIL_INFLIGHT.delete(id);
+      // S2 review Low 2: only re-render when the user is still on
+      // this game; a late reply must not hijack another screen.
+      const { p } = parse();
+      if (p[0] === "game" && Number(p[1]) === id) render();
+    });
 }
 
 function kvRow(labelKey, valueHTML) {
@@ -232,8 +253,14 @@ function overviewBody(game) {
     "</div></div>";
 }
 
-function filesBody(game, detail) {
-  if (!detail) return '<div class="empty"><b>' + esc(t("loading")) + "</b></div>";
+function filesBody(game, detail, failed) {
+  if (!detail) {
+    if (failed) {
+      return '<div class="empty"><b>' + esc(t("files.loadFailed")) + "</b>" +
+        '<br><button class="btn" data-act="retrydetail" data-id="' + esc(game.id) + '">' + esc(t("files.retry")) + "</button></div>";
+    }
+    return '<div class="empty"><b>' + esc(t("loading")) + "</b></div>";
+  }
   const files = detail.files || [];
   if (!files.length) {
     return '<div class="card"><h3>' + ico("folder") + esc(baseName(game.rel_path)) + '</h3><div class="sub">' + esc(t("files.empty")) + "</div></div>";
@@ -253,8 +280,20 @@ function filesBody(game, detail) {
   return '<div class="col1080">' + folderCard + '<div class="mt14">' + rows + "</div></div>";
 }
 
+function vchip(ok, label) {
+  return '<span class="v' + (ok ? " ok" : "") + '">' + (ok ? "\u2713 " : "") + esc(label) + "</span>";
+}
+function srcCard(name, linked) {
+  return '<div class="srccard"><b>' + esc(name) + "</b><span>" + esc(t(linked ? "meta.linked" : "meta.notLinked")) + "</span></div>";
+}
+
 function metadataBody(game, detail) {
-  const fileName = game.kind === "folder" ? baseName(game.rel_path) : baseName(game.rel_path);
+  const fileName = baseName(game.rel_path);
+  const src = game.metadata_source || "";
+  const isDat = src.includes("DAT");
+  const hasheous = src === "Hasheous";
+  const sidecar = src === "sidecar";
+  const thumbs = Boolean(game.cover) && !sidecar;
   return '<div class="meta col1080">' +
     "<section><h2>" + esc(t("meta.fileInfo")) + '</h2><div class="kv flat">' +
     kvRow("meta.fileName", '<span class="mono">' + esc(fileName) + "</span>") +
@@ -262,13 +301,22 @@ function metadataBody(game, detail) {
     kvRow("meta.libraryPath", '<span class="mono">' + esc(game.rel_path) + "</span>") +
     kvRow("meta.modified", esc(fmtDate(game.modified_unix))) +
     kvRow("game.type", esc(t(game.kind === "folder" ? "game.kindFolder" : "game.kindFile"))) +
+    kvRow("meta.matchedBy", src ? chipText(src) : chipText(t("meta.noMatch"))) +
     "</div></section>" +
     "<section><h2>" + esc(t("meta.hashes")) + '</h2><div class="vchips">' + hashChip(game) +
     '<span class="v">CRC32 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
     '<span class="v">MD5 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
     '<span class="v">SHA-1 &middot; ' + esc(t("hash.notComputed")) + "</span></div></section>" +
-    "<section><h2>" + esc(t("meta.verification")) + '</h2><p class="hint">' + esc(t("meta.verificationHint")) + "</p></section>" +
-    "<section><h2>" + esc(t("meta.sources")) + '</h2><p class="hint">' + esc(t("meta.sourcesHint")) + "</p></section>" +
+    "<section><h2>" + esc(t("meta.verification")) + '</h2><div class="vchips">' +
+    vchip(hasheous, "Hasheous") +
+    vchip(isDat, src && isDat ? src : "No-Intro / Redump") +
+    vchip(sidecar, "sidecar") +
+    '</div><p class="hint">' + esc(t("meta.verificationHint")) + "</p></section>" +
+    "<section><h2>" + esc(t("meta.sources")) + '</h2><div class="srcgrid">' +
+    srcCard("Hasheous", hasheous) +
+    srcCard("No-Intro / Redump DAT", isDat) +
+    srcCard("libretro-thumbnails", thumbs) +
+    '</div><p class="hint">' + esc(t("meta.sourcesHint")) + "</p></section>" +
     "</div>";
 }
 
@@ -284,13 +332,16 @@ function pGame(id, tab) {
     (k === "files" && detail ? ' <span class="bub">' + (detail.files || []).length + "</span>" : "") + "</a>",
   ).join("");
   let body;
-  if (tab === "files") body = filesBody(game, detail);
+  if (tab === "files") body = filesBody(game, detail, DETAIL_FAILED.has(id));
   else if (tab === "metadata") body = metadataBody(game, detail);
   else body = overviewBody(game);
+  const matchedLine = game.metadata_source
+    ? '<span class="matched">\u2713 ' + esc(t("game.matched")) + "</span>"
+    : "";
   return '<div class="wash' + hueClass(s) + '" aria-hidden="true"><i></i><i></i></div>' +
     '<main class="page"><div class="ghead">' + coverSlot(game, { badge: false }) +
-    "<div><h1>" + esc(game.title) + '</h1><div class="gline"><a href="#/platform/' + esc(s.id) + '">' + esc(s.name) + "</a></div>" +
-    '<div class="gacts"><span class="pill">' + esc(t("game.source")) + " <b>" + esc(t("game.notYet")) + "</b></span>" +
+    "<div><h1>" + esc(game.title) + '</h1><div class="gline"><a href="#/platform/' + esc(s.id) + '">' + esc(s.name) + "</a>" + matchedLine + "</div>" +
+    '<div class="gacts"><span class="pill">' + esc(t("game.source")) + " <b>" + esc(game.metadata_source || t("game.notYet")) + "</b></span>" +
     '<span class="pill">' + esc(t("game.size")) + " <b>" + esc(I18n.formatSize(game.size_bytes, LANG)) + "</b></span></div>" +
     '<nav class="tabs" aria-label="' + esc(t("game.overview")) + '">' + tabs + "</nav></div></div>" +
     '<div class="gbody">' + body + "</div></main>";
@@ -366,7 +417,8 @@ function patchPlatforms() {
 function patchResults() {
   const { p } = parse();
   if (p[0] !== "platform") return;
-  const list = Logic.sortGames(Logic.filterByTitle(gamesOf(p[1]), S.pfq), S.sort, S.dir);
+  const poolGames = S.attn ? gamesOf(p[1]).filter(Logic.needsAttention) : gamesOf(p[1]);
+  const list = Logic.sortGames(Logic.filterByTitle(poolGames, S.pfq), S.sort, S.dir);
   const el = $("#results");
   if (el) el.innerHTML = resultsHTML(list);
   const old = $(".rail");
@@ -437,6 +489,8 @@ document.addEventListener("click", (e) => {
       break;
     }
     case "resetf": S.pfq = ""; render(); break;
+    case "attn": S.attn = !S.attn; render(); break;
+    case "retrydetail": DETAIL_FAILED.delete(Number(d.id)); render(); break;
     case "home": location.hash = "#/platforms"; break;
     case "retry": LOADED = false; render(); loadLibrary(); break;
   }
