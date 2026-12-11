@@ -143,7 +143,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-#preview-badge,
 #status {
   margin: 0;
   color: var(--ink-2);
@@ -154,10 +153,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-#status:not(:empty) + #preview-badge {
-  display: none;
 }
 
 .top-btn {
@@ -1109,7 +1104,6 @@ body {
 
 #topbar { height: calc(80 * var(--u)); top: calc(40 * var(--u)); }
 #top-right { gap: calc(20 * var(--u)); }
-#top-right #preview-badge { font-size: calc(24 * var(--u)); font-weight: 500; }
 #topbar .top-btn {
   min-width: calc(80 * var(--u));
   height: calc(80 * var(--u));
@@ -1124,7 +1118,6 @@ body {
 #topbar .top-btn:not(:focus) { background: rgba(0, 0, 0, .22); }
 #topbar #back-btn, #topbar #system-btn { margin-left: 0; }
 #clock { padding-left: calc(20 * var(--u)); border-left: 1px solid rgba(255,255,255,.35); }
-#app[data-in-menu] #preview-badge { display: none; }
 
 #settings {
   position: absolute;
