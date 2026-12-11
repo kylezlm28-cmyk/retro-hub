@@ -393,6 +393,25 @@ mod tests {
         assert_eq!(health.service, "retro-hub-server");
     }
 
+    /// Issue #72 item 4: startup must call
+    /// `keyless.init_store` (tmp cleanup + cover cap). The
+    /// init_store behaviour itself is pinned in keyless.rs;
+    /// this pins the main.rs call site, so deleting the call
+    /// fails here. The needle is built indirectly so this
+    /// test's own source does not count as a match, and only
+    /// whole lines count, so commenting the call out (which
+    /// leaves the text in place) also fails.
+    #[test]
+    fn main_calls_keyless_init_store_at_startup() {
+        let src = include_str!("main.rs");
+        let needle = format!("keyless.init_store(&{}).await;", "pool");
+        assert_eq!(
+            src.lines().filter(|line| line.trim() == needle).count(),
+            1,
+            "main() must call {needle} exactly once at startup"
+        );
+    }
+
     #[tokio::test]
     async fn systems_endpoint_lists_xbox360_first_system() {
         let response = test_app()
