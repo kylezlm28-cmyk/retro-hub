@@ -1,12 +1,60 @@
-//! Launching the emulator. Xenia Canary is installed by hand for
-//! now (auto-install is issue #5); its path is a setting, and the
-//! game path is passed as its first argument.
+//! Launching the emulator with a client-owned profile (issue #27):
+//! Xbox 360 goes to Xenia Canary, the other configured systems to
+//! RetroArch when it is already installed. Play should show only
+//! the game: fullscreen, no emulator menu/settings chrome, the pad
+//! working out of the box, and a clear way back on the pad.
+//!
+//! Profiles are small text files the client writes and rewrites
+//! under its own emulators folder (`profiles/`) and hands over via
+//! `--config` (Xenia) / `--appendconfig` (RetroArch). Nothing the
+//! user already has — a manual Xenia install, their `retroarch.cfg`
+//! — is read for writing or modified.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use retro_hub_core::GameManifest;
+
+/// Profile file names inside the client's `profiles/` folder.
+pub const XENIA_PROFILE_FILE: &str = "xenia.config.toml";
+pub const RETROARCH_PROFILE_FILE: &str = "retroarch.cfg";
+pub const RETROARCH_EXE: &str = "retroarch.exe";
+
+/// Xenia Canary profile template. Only settings with documented
+/// effect are pinned: fullscreen (the `fullscreen` cvar lives in
+/// the Display group and is also passed as `--fullscreen=true`).
+const XENIA_PROFILE: &str = "\
+# Written by Retro Hub (issue #27) and rewritten on every launch; do not edit.
+[Display]
+fullscreen = true
+";
+
+/// RetroArch appended profile. The user's own retroarch.cfg stays
+/// the base config; these keys only layer on top for our launches:
+/// fullscreen, never save back over their config, autoconfigure
+/// pads, no menu toggle from the pad, and Start+Select quits
+/// RetroArch cleanly (`input_quit_gamepad_combo` 4).
+const RETROARCH_PROFILE: &str = "\
+# Written by Retro Hub (issue #27) and rewritten on every launch; do not edit.
+video_fullscreen = \"true\"
+video_windowed_fullscreen = \"true\"
+config_save_on_exit = \"false\"
+input_autodetect_enable = \"true\"
+input_menu_toggle_gamepad_combo = \"0\"
+input_quit_gamepad_combo = \"4\"
+input_exit_emulator = \"escape\"
+";
+
+/// XInput button bits for the pad way back to Retro Hub.
+pub const XINPUT_GAMEPAD_BACK: u16 = 0x0002;
+pub const XINPUT_GAMEPAD_START: u16 = 0x0010;
+/// Both buttons together mean "player wants out"; they must stay
+/// held this long so a stray press in a menu does not quit.
+pub const PAD_EXIT_BUTTONS: u16 = XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_START;
+pub const PAD_EXIT_HOLD: Duration = Duration::from_millis(1200);
+const PAD_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Which downloaded file to hand to the emulator: an extracted
 /// folder's `default.xex` when present, else the first disc image
@@ -43,23 +91,105 @@ pub fn pick_launch_target<'a>(
     Ok(&paths[0])
 }
 
-/// Spawn the emulator and hand back its handle so the caller can
-/// keep it registered (see `RunningGames`): a game whose emulator
-/// is still running must not be evicted from the cache (#13).
-pub fn launch(exe: &Path, target: &Path) -> Result<Child, String> {
+/// Write one client profile file, creating its folder first. The
+/// file is rewritten from the shipped template on every launch,
+/// so edits Xenia/RetroArch make to it while running never stick.
+fn write_profile(dir: &Path, file_name: &str, text: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| {
+        format!(
+            "cannot create emulator profile folder {}: {e}",
+            dir.display()
+        )
+    })?;
+    let path = dir.join(file_name);
+    std::fs::write(&path, text)
+        .map_err(|e| format!("cannot write emulator profile {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+pub fn write_xenia_profile(dir: &Path) -> Result<PathBuf, String> {
+    write_profile(dir, XENIA_PROFILE_FILE, XENIA_PROFILE)
+}
+
+pub fn write_retroarch_profile(dir: &Path) -> Result<PathBuf, String> {
+    write_profile(dir, RETROARCH_PROFILE_FILE, RETROARCH_PROFILE)
+}
+
+/// Xenia arguments: game first, then our profile and fullscreen
+/// cvar overrides (the documented frontend shape).
+pub fn xenia_args(target: &Path, profile: &Path) -> Vec<String> {
+    vec![
+        target.display().to_string(),
+        "--config".to_string(),
+        profile.display().to_string(),
+        "--fullscreen=true".to_string(),
+    ]
+}
+
+/// RetroArch core library file for a system, as installed under
+/// `<retroarch dir>/cores/`. `None` = no RetroArch wiring (yet).
+pub fn retroarch_core_for_system(system_id: &str) -> Option<&'static str> {
+    match system_id {
+        "snes" => Some("snes9x_libretro.dll"),
+        "gba" => Some("mgba_libretro.dll"),
+        _ => None,
+    }
+}
+
+pub fn retroarch_core_path(exe: &Path, core_file: &str) -> PathBuf {
+    let dir = exe.parent().unwrap_or_else(|| Path::new("."));
+    dir.join("cores").join(core_file)
+}
+
+/// RetroArch arguments: this core, our appended profile,
+/// fullscreen, content last so the game loads directly.
+pub fn retroarch_args(core: &Path, target: &Path, profile: &Path) -> Vec<String> {
+    vec![
+        "-L".to_string(),
+        core.display().to_string(),
+        "--appendconfig".to_string(),
+        profile.display().to_string(),
+        "--fullscreen".to_string(),
+        target.display().to_string(),
+    ]
+}
+
+/// Where an already-installed RetroArch may live, in preference
+/// order: our managed emulators folder, then the standard
+/// per-machine install locations. Nothing is downloaded.
+pub fn retroarch_candidates(emulators_root: &Path) -> Vec<PathBuf> {
+    let mut candidates = vec![
+        emulators_root.join("retroarch").join(RETROARCH_EXE),
+        emulators_root.join(RETROARCH_EXE),
+    ];
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(base) = std::env::var(var) {
+            if !base.trim().is_empty() {
+                candidates.push(Path::new(&base).join("RetroArch").join(RETROARCH_EXE));
+            }
+        }
+    }
+    candidates
+}
+
+pub fn find_retroarch(emulators_root: &Path) -> Option<PathBuf> {
+    retroarch_candidates(emulators_root)
+        .into_iter()
+        .find(|path| path.is_file())
+}
+
+fn spawn_emulator(exe: &Path, args: &[String], what: &str) -> Result<Child, String> {
     if exe.as_os_str().is_empty() {
-        return Err("Xenia path is not set (Settings: Xenia executable)".to_string());
+        return Err(format!("{what} path is not set"));
     }
     if !exe.is_file() {
-        return Err(format!(
-            "Xenia executable not found at {} (Settings: Xenia executable)",
-            exe.display()
-        ));
+        return Err(format!("{what} executable not found at {}", exe.display()));
     }
     let mut command = Command::new(exe);
-    command.arg(target);
-    // Run from the emulator's own folder so it finds its beside-the-exe
-    // config (xenia.config.toml) and relative assets.
+    command.args(args);
+    // Run from the emulator's own folder so it finds its
+    // beside-the-exe assets (and, for a manually pointed Xenia,
+    // behaves exactly as a manual launch would).
     if let Some(parent) = exe.parent() {
         if !parent.as_os_str().is_empty() {
             command.current_dir(parent);
@@ -70,7 +200,7 @@ pub fn launch(exe: &Path, target: &Path) -> Result<Child, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("cannot start Xenia: {e}"))
+        .map_err(|e| format!("cannot start {what}: {e}"))
 }
 
 /// Drop the entries `is_exited` reports as exited.
@@ -163,10 +293,198 @@ fn protected_with_running(current_game_id: i64, mut running: Vec<i64>) -> Vec<i6
     running
 }
 
+/// Whether the emulator process with this pid is still registered
+/// as running (exited entries are pruned). The pad watcher uses
+/// it to notice the emulator closing on its own (#27, #13).
+pub fn is_process_running(pid: u32) -> bool {
+    let mut games = running_games();
+    games.prune_exited();
+    games.0.iter().any(|(_, child)| child.id() == pid)
+}
+
+/// Launch Xenia in fullscreen with our profile. The child handle
+/// goes back to the caller for `spawn_pad_exit_watcher`.
+pub fn launch_xenia(exe: &Path, target: &Path, profile: &Path) -> Result<Child, String> {
+    spawn_emulator(exe, &xenia_args(target, profile), "Xenia")
+}
+
+/// Launch RetroArch for one system with its core and our appended
+/// profile. Fails plainly (for the Retro Hub UI to show) when the
+/// system has no core mapping or the core is not installed.
+pub fn launch_retroarch(
+    exe: &Path,
+    system_id: &str,
+    target: &Path,
+    profile: &Path,
+) -> Result<Child, String> {
+    let Some(core_file) = retroarch_core_for_system(system_id) else {
+        return Err(format!(
+            "no emulator is configured for system {system_id} yet"
+        ));
+    };
+    let core = retroarch_core_path(exe, core_file);
+    if !core.is_file() {
+        return Err(format!(
+            "RetroArch core {core_file} is not installed next to RetroArch ({}); \
+             install the core to play this system",
+            core.display()
+        ));
+    }
+    // The caller registers the child as running (#13). RetroArch
+    // owns the pad way back (Start+Select quit combo in our
+    // profile), so no pad watcher is needed for this path.
+    spawn_emulator(exe, &retroarch_args(&core, target, profile), "RetroArch")
+}
+
+/// Next "combo held since" stamp: the first moment the combo was
+/// seen held, or `None` as soon as it is released. (Only the
+/// Windows watcher calls these in production; tests do everywhere.)
+#[allow(dead_code)]
+fn combo_held_since(prev: Option<Instant>, now: Instant, held: bool) -> Option<Instant> {
+    if held {
+        Some(prev.unwrap_or(now))
+    } else {
+        None
+    }
+}
+
+#[allow(dead_code)]
+fn combo_completed(since: Option<Instant>, now: Instant) -> bool {
+    since.is_some_and(|t| now.duration_since(t) >= PAD_EXIT_HOLD)
+}
+
+/// Xenia has no pad-quit hotkey of its own, so the client watches
+/// the pad: hold Back+Start to close Xenia cleanly and land back
+/// in Retro Hub. The `Child` itself stays in the running-games
+/// registry (#13), so the watcher tracks the emulator by pid and
+/// stops as soon as the registry prunes it. On non-Windows there
+/// is no watcher.
+pub fn spawn_pad_exit_watcher(pid: u32) {
+    #[cfg(windows)]
+    pad_watch::spawn(pid);
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+    }
+}
+
+#[cfg(windows)]
+mod pad_watch {
+    use super::*;
+
+    // Minimal XInput surface, declared by hand so the client gains
+    // no new dependency for one polled button combo.
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct XInputGamepad {
+        w_buttons: u16,
+        b_left_trigger: u8,
+        b_right_trigger: u8,
+        s_thumb_lx: i16,
+        s_thumb_ly: i16,
+        s_thumb_rx: i16,
+        s_thumb_ry: i16,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct XInputState {
+        dw_packet_number: u32,
+        gamepad: XInputGamepad,
+    }
+
+    #[link(name = "xinput")]
+    extern "system" {
+        fn XInputGetState(user_index: u32, state: *mut XInputState) -> u32;
+    }
+
+    const ERROR_SUCCESS: u32 = 0;
+    const MAX_USERS: u32 = 4;
+
+    fn pad_exit_combo_held() -> bool {
+        let mut state = XInputState {
+            dw_packet_number: 0,
+            gamepad: XInputGamepad {
+                w_buttons: 0,
+                b_left_trigger: 0,
+                b_right_trigger: 0,
+                s_thumb_lx: 0,
+                s_thumb_ly: 0,
+                s_thumb_rx: 0,
+                s_thumb_ry: 0,
+            },
+        };
+        (0..MAX_USERS).any(|user| {
+            // SAFETY: `state` is a valid, aligned out-pointer for
+            // the call's duration; XInputGetState writes one
+            // XINPUT_STATE worth of bytes into it.
+            let connected = unsafe { XInputGetState(user, &mut state) } == ERROR_SUCCESS;
+            connected && state.gamepad.w_buttons & PAD_EXIT_BUTTONS == PAD_EXIT_BUTTONS
+        })
+    }
+
+    /// Ask the emulator window to close the way Alt+F4 would
+    /// (`taskkill` without `/F` sends WM_CLOSE; `/F` would be the
+    /// hard kill we only use as a timeout fallback).
+    fn request_close(pid: u32, force: bool) {
+        let mut args = vec!["/PID".to_string(), pid.to_string()];
+        if force {
+            args.push("/F".to_string());
+        }
+        let _ = Command::new("taskkill")
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    pub fn spawn(pid: u32) {
+        std::thread::spawn(move || {
+            let mut held_since: Option<Instant> = None;
+            loop {
+                if !is_process_running(pid) {
+                    return;
+                }
+                let now = Instant::now();
+                held_since = combo_held_since(held_since, now, pad_exit_combo_held());
+                if combo_completed(held_since, now) {
+                    break;
+                }
+                std::thread::sleep(PAD_POLL_INTERVAL);
+            }
+            request_close(pid, false);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if !is_process_running(pid) {
+                    return;
+                }
+                if Instant::now() >= deadline {
+                    request_close(pid, true);
+                    return;
+                }
+                std::thread::sleep(PAD_POLL_INTERVAL);
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use retro_hub_core::{Game, GameKind, HashState, ManifestFile};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("retro-hub-launch-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        dir
+    }
 
     fn manifest(names: &[&str]) -> GameManifest {
         GameManifest {
@@ -330,5 +648,151 @@ mod tests {
         // all symlinks yields an empty manifest after the server fix.
         let err = pick_launch_target(&manifest(&[]), &[]).expect_err("empty must error");
         assert_eq!(err, "game has no files");
+    }
+
+    #[test]
+    fn xenia_profile_is_fullscreen_and_args_put_game_first() {
+        assert!(
+            XENIA_PROFILE.contains("[Display]"),
+            "profile: {XENIA_PROFILE}"
+        );
+        assert!(
+            XENIA_PROFILE.contains("fullscreen = true"),
+            "profile: {XENIA_PROFILE}"
+        );
+        let args = xenia_args(
+            Path::new("C:/cache/1/Game.iso"),
+            Path::new("C:/profiles/xenia.config.toml"),
+        );
+        assert_eq!(
+            args,
+            vec![
+                "C:/cache/1/Game.iso",
+                "--config",
+                "C:/profiles/xenia.config.toml",
+                "--fullscreen=true",
+            ]
+        );
+    }
+
+    #[test]
+    fn profiles_are_written_under_the_client_folder_and_rewritten() {
+        let dir = tmpdir("profiles");
+        let profile_dir = dir.join("profiles");
+        let xenia = write_xenia_profile(&profile_dir).expect("xenia profile");
+        assert_eq!(xenia, profile_dir.join(XENIA_PROFILE_FILE));
+        assert!(std::fs::read_to_string(&xenia)
+            .expect("read")
+            .contains("fullscreen = true"));
+        // A stale/hand-edited profile is rewritten from the template.
+        std::fs::write(&xenia, "fullscreen = false").expect("stale");
+        write_xenia_profile(&profile_dir).expect("rewrite");
+        assert!(std::fs::read_to_string(&xenia)
+            .expect("read")
+            .contains("fullscreen = true"));
+
+        let retroarch = write_retroarch_profile(&profile_dir).expect("retroarch profile");
+        let text = std::fs::read_to_string(&retroarch).expect("read");
+        assert!(text.contains("video_fullscreen = \"true\""), "{text}");
+        assert!(
+            text.contains("config_save_on_exit = \"false\""),
+            "user config must never be overwritten: {text}"
+        );
+        assert!(text.contains("input_quit_gamepad_combo = \"4\""), "{text}");
+        assert!(
+            text.contains("input_menu_toggle_gamepad_combo = \"0\""),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retroarch_cores_and_args_match_the_installed_layout() {
+        assert_eq!(
+            retroarch_core_for_system("snes"),
+            Some("snes9x_libretro.dll")
+        );
+        assert_eq!(retroarch_core_for_system("gba"), Some("mgba_libretro.dll"));
+        assert_eq!(retroarch_core_for_system("xbox360"), None);
+        assert_eq!(retroarch_core_for_system("ps2"), None);
+
+        let exe = Path::new("C:/RetroArch/retroarch.exe");
+        let core = retroarch_core_path(exe, "snes9x_libretro.dll");
+        assert_eq!(core, Path::new("C:/RetroArch/cores/snes9x_libretro.dll"));
+
+        let args = retroarch_args(
+            &core,
+            Path::new("C:/cache/2/game.sfc"),
+            Path::new("C:/profiles/retroarch.cfg"),
+        );
+        assert_eq!(
+            args,
+            vec![
+                "-L",
+                "C:/RetroArch/cores/snes9x_libretro.dll",
+                "--appendconfig",
+                "C:/profiles/retroarch.cfg",
+                "--fullscreen",
+                "C:/cache/2/game.sfc",
+            ]
+        );
+    }
+
+    #[test]
+    fn retroarch_is_found_in_the_managed_folder_first() {
+        let dir = tmpdir("ra-find");
+        assert!(find_retroarch(&dir).is_none(), "nothing installed yet");
+        let managed = dir.join("retroarch").join(RETROARCH_EXE);
+        std::fs::create_dir_all(managed.parent().expect("parent")).expect("ra dir");
+        std::fs::write(&managed, b"fake exe").expect("exe");
+        assert_eq!(find_retroarch(&dir), Some(managed));
+        let candidates = retroarch_candidates(&dir);
+        assert_eq!(candidates[0], dir.join("retroarch").join(RETROARCH_EXE));
+        assert_eq!(candidates[1], dir.join(RETROARCH_EXE));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pad_exit_needs_back_and_start_held() {
+        assert_eq!(XINPUT_GAMEPAD_BACK, 0x0002);
+        assert_eq!(XINPUT_GAMEPAD_START, 0x0010);
+        assert_eq!(PAD_EXIT_BUTTONS, 0x0012);
+        assert_eq!(PAD_EXIT_HOLD, Duration::from_millis(1200));
+
+        let t0 = Instant::now();
+        // Not held: no stamp, never complete.
+        assert_eq!(combo_held_since(None, t0, false), None);
+        assert!(!combo_completed(None, t0 + PAD_EXIT_HOLD * 2));
+        // Held: stamps at first sight and completes only after the hold.
+        let since = combo_held_since(None, t0, true);
+        assert_eq!(since, Some(t0));
+        assert_eq!(
+            combo_held_since(since, t0 + Duration::from_millis(100), true),
+            since
+        );
+        assert!(!combo_completed(
+            since,
+            t0 + PAD_EXIT_HOLD - Duration::from_millis(1)
+        ));
+        assert!(combo_completed(since, t0 + PAD_EXIT_HOLD));
+        // Released early: the hold resets.
+        assert_eq!(
+            combo_held_since(since, t0 + Duration::from_millis(200), false),
+            None
+        );
+    }
+
+    #[test]
+    fn retroarch_launch_without_core_fails_plainly() {
+        let dir = tmpdir("ra-missing");
+        let exe = dir.join("retroarch.exe");
+        std::fs::write(&exe, b"fake exe").expect("exe");
+        let err = launch_retroarch(&exe, "snes", Path::new("game.sfc"), Path::new("p.cfg"))
+            .expect_err("missing core must fail before spawning");
+        assert!(err.contains("snes9x_libretro.dll"), "{err}");
+        let err = launch_retroarch(&exe, "xbox360", Path::new("g.iso"), Path::new("p.cfg"))
+            .expect_err("xbox360 is Xenia, not RetroArch");
+        assert!(err.contains("no emulator is configured"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
