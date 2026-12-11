@@ -426,6 +426,7 @@ mod tests {
             pairing: Arc::new(Mutex::new(ps)),
             metadata: Arc::new(crate::metadata::MetadataStore::empty()),
             online: Arc::new(crate::providers::OnlineProvider::disabled()),
+            keyless: Arc::new(crate::keyless::KeylessMatcher::disabled()),
         });
         let pair = |code: &'static str| {
             Request::builder()

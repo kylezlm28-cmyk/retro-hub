@@ -40,6 +40,7 @@
       "games.emptyTitle": "No games match",
       "games.emptyHint": "Change the filter or clear it.",
       "games.clearFilters": "Clear filters",
+      "games.needsAttention": "Needs attention",
       "filter.clear": "Clear filter",
       "list.game": "Game",
       "list.year": "Year",
@@ -70,7 +71,8 @@
       "game.visibleOn": "Visible on",
       "game.unknown": "Unknown",
       "game.noDescription": "No description yet.",
-      "game.noDescriptionHint": "Descriptions arrive with metadata matching in a later step.",
+      "game.noDescriptionHint": "Descriptions arrive when a metadata source matches this game.",
+      "game.matched": "Matched",
       "files.pathInLibrary": "Path in library",
       "files.copyPath": "Copy path",
       "files.copyHash": "Copy SHA-256",
@@ -78,6 +80,8 @@
       "files.copyFailed": "Could not copy",
       "files.file": "File",
       "files.empty": "No files found on the server.",
+      "files.loadFailed": "Could not load the files for this game.",
+      "files.retry": "Try again",
       "hash.sha256": "SHA-256",
       "hash.notComputed": "Not computed yet",
       "meta.fileInfo": "File information",
@@ -86,9 +90,13 @@
       "meta.libraryPath": "Library path",
       "meta.hashes": "Hashes",
       "meta.verification": "Verification",
-      "meta.verificationHint": "Verification arrives with metadata matching in a later step (S4).",
+      "meta.verificationHint": "A check means that source identified this exact file, by hash or DAT name.",
+      "meta.matchedBy": "Matched by",
+      "meta.noMatch": "No source has matched this game yet.",
+      "meta.linked": "Linked",
+      "meta.notLinked": "Not linked",
       "meta.sources": "Metadata sources",
-      "meta.sourcesHint": "Sources arrive with metadata matching in a later step (S4).",
+      "meta.sourcesHint": "Sources fill the facts above. When present, the local sidecar always wins.",
     },
     "pt-BR": {
       "title.admin": "Admin - Retro Hub",
@@ -122,6 +130,7 @@
       "games.emptyTitle": "Nenhum jogo corresponde",
       "games.emptyHint": "Altere o filtro ou limpe-o.",
       "games.clearFilters": "Limpar filtros",
+      "games.needsAttention": "Precisam de atenção",
       "filter.clear": "Limpar filtro",
       "list.game": "Jogo",
       "list.year": "Ano",
@@ -152,7 +161,8 @@
       "game.visibleOn": "Vis\u00edvel em",
       "game.unknown": "Desconhecido",
       "game.noDescription": "Sem descri\u00e7\u00e3o ainda.",
-      "game.noDescriptionHint": "As descri\u00e7\u00f5es chegam com a correspond\u00eancia de metadados em uma etapa posterior.",
+      "game.noDescriptionHint": "As descri\u00e7\u00f5es chegam quando uma fonte de metadados corresponde a este jogo.",
+      "game.matched": "Identificado",
       "files.pathInLibrary": "Caminho na biblioteca",
       "files.copyPath": "Copiar caminho",
       "files.copyHash": "Copiar SHA-256",
@@ -160,6 +170,8 @@
       "files.copyFailed": "N\u00e3o foi poss\u00edvel copiar",
       "files.file": "Arquivo",
       "files.empty": "Nenhum arquivo encontrado no servidor.",
+      "files.loadFailed": "Não foi possível carregar os arquivos deste jogo.",
+      "files.retry": "Tentar de novo",
       "hash.sha256": "SHA-256",
       "hash.notComputed": "Ainda n\u00e3o calculado",
       "meta.fileInfo": "Informa\u00e7\u00f5es do arquivo",
@@ -168,9 +180,13 @@
       "meta.libraryPath": "Caminho na biblioteca",
       "meta.hashes": "Hashes",
       "meta.verification": "Verifica\u00e7\u00e3o",
-      "meta.verificationHint": "A verifica\u00e7\u00e3o chega com a correspond\u00eancia de metadados em uma etapa posterior (S4).",
+      "meta.verificationHint": "Uma marca significa que aquela fonte identificou este arquivo exato, por hash ou nome do DAT.",
+      "meta.matchedBy": "Identificado por",
+      "meta.noMatch": "Nenhuma fonte identificou este jogo ainda.",
+      "meta.linked": "Vinculado",
+      "meta.notLinked": "N\u00e3o vinculado",
       "meta.sources": "Fontes de metadados",
-      "meta.sourcesHint": "As fontes chegam com a correspond\u00eancia de metadados em uma etapa posterior (S4).",
+      "meta.sourcesHint": "As fontes preenchem os dados acima. Quando presente, o arquivo local (sidecar) sempre vence.",
     },
   };
 
@@ -220,6 +236,13 @@
     return n + " B";
   }
 
+  // "1 needs attention" / "N need attention" (platform tiles).
+  function attentionCount(n, lang) {
+    const pt = pickLanguage([lang]) === "pt-BR";
+    if (n === 1) return pt ? "1 precisa de atenção" : "1 needs attention";
+    return pt ? n + " precisam de atenção" : n + " need attention";
+  }
+
   // "1 file" / "N files", "1 arquivo" / "N arquivos".
   function filesCount(n, lang) {
     const pt = pickLanguage([lang]) === "pt-BR";
@@ -227,7 +250,7 @@
     return pt ? n + " arquivos" : n + " files";
   }
 
-  const RetroAdminI18n = { STRINGS, pickLanguage, createTranslator, gamesCount, filesCount, formatSize };
+  const RetroAdminI18n = { STRINGS, pickLanguage, createTranslator, gamesCount, filesCount, formatSize, attentionCount };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = RetroAdminI18n;

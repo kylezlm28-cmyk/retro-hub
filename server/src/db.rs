@@ -32,6 +32,30 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
+    // Keyless matching cache (issue #38, S4): one row per game
+    // rel_path, keyed to the file's size/mtime so a changed file
+    // re-matches. `canonical_name NULL` = a cached miss (DAT and
+    // Hasheous both said no); transient failures write no row.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS metadata_cache (
+             rel_path TEXT PRIMARY KEY,
+             canonical_name TEXT,
+             source TEXT NOT NULL,
+             genre TEXT,
+             year INTEGER,
+             developer TEXT,
+             description TEXT,
+             cover_file TEXT,
+             crc TEXT,
+             md5 TEXT,
+             sha1 TEXT,
+             size_bytes INTEGER NOT NULL,
+             modified_unix INTEGER NOT NULL,
+             fetched_unix INTEGER NOT NULL
+         )",
+    )
+    .execute(pool)
+    .await?;
     for system in SYSTEMS {
         sqlx::query("INSERT OR IGNORE INTO systems (id, name) VALUES (?, ?)")
             .bind(system.id)
@@ -93,6 +117,7 @@ impl From<GameRow> for Game {
             cover: None,
             art: None,
             last_played_unix: None,
+            metadata_source: None,
         }
     }
 }

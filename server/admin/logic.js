@@ -22,18 +22,28 @@
     return /[A-Z]/.test(c) ? c : "#";
   };
 
-  // [{ system, count, bytes }] in the order systems were given.
+  // A game needs attention when no metadata source has matched
+  // it yet (S4): the server reports `metadata_source` once a
+  // source (sidecar, DAT, Hasheous) identified the file, and a
+  // cover implies a match too.
+  function needsAttention(g) {
+    return !(g && (g.metadata_source || g.cover));
+  }
+
+  // [{ system, count, bytes, attention }] in the order systems
+  // were given.
   function summarizeSystems(systems, games) {
     const byId = new Map();
     for (const g of games || []) {
-      const cur = byId.get(g.system_id) || { count: 0, bytes: 0 };
+      const cur = byId.get(g.system_id) || { count: 0, bytes: 0, attention: 0 };
       cur.count += 1;
       cur.bytes += Number(g.size_bytes) || 0;
+      if (needsAttention(g)) cur.attention += 1;
       byId.set(g.system_id, cur);
     }
     return (systems || []).map((s) => {
-      const cur = byId.get(s.id) || { count: 0, bytes: 0 };
-      return { system: s, count: cur.count, bytes: cur.bytes };
+      const cur = byId.get(s.id) || { count: 0, bytes: 0, attention: 0 };
+      return { system: s, count: cur.count, bytes: cur.bytes, attention: cur.attention };
     });
   }
 
@@ -86,6 +96,7 @@
     esc,
     sortKey,
     letterOf,
+    needsAttention,
     summarizeSystems,
     totalBytes,
     filterByTitle,

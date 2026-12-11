@@ -94,6 +94,7 @@ mod tests {
                 cover: None,
                 art: None,
                 last_played_unix: None,
+                metadata_source: None,
             },
             files: names
                 .iter()

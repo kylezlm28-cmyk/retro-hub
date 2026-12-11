@@ -110,6 +110,29 @@ test("filesCount pluralizes in both languages", () => {
   assert.equal(I18n.filesCount(3, "pt-BR"), "3 arquivos");
 });
 
+test("needsAttention: unmatched games only (S4), summaries count them", () => {
+  assert.equal(Logic.needsAttention({}), true);
+  assert.equal(Logic.needsAttention({ metadata_source: null, cover: null }), true);
+  assert.equal(Logic.needsAttention({ metadata_source: "Hasheous" }), false);
+  assert.equal(Logic.needsAttention({ metadata_source: "No-Intro DAT" }), false);
+  assert.equal(Logic.needsAttention({ cover: "/api/games/1/image/cover" }), false);
+  const games = [
+    ...GAMES,
+    { id: 4, system_id: "snes", title: "Matched", size_bytes: 1, metadata_source: "Hasheous" },
+  ];
+  const rows = Logic.summarizeSystems(SYSTEMS, games);
+  assert.equal(rows.find((r) => r.system.id === "snes").attention, 2);
+  assert.equal(rows.find((r) => r.system.id === "xbox360").attention, 1);
+  assert.equal(rows.find((r) => r.system.id === "gba").attention, 0);
+});
+
+test("attentionCount pluralizes in both languages", () => {
+  assert.equal(I18n.attentionCount(1, "en"), "1 needs attention");
+  assert.equal(I18n.attentionCount(3, "en"), "3 need attention");
+  assert.equal(I18n.attentionCount(1, "pt-BR"), "1 precisa de atenção");
+  assert.equal(I18n.attentionCount(3, "pt-BR"), "3 precisam de atenção");
+});
+
 test("letterOf buckets titles for the letter rail", () => {
   assert.equal(Logic.letterOf("Halo-ish"), "H");
   assert.equal(Logic.letterOf("The Legend"), "L", "leading article is skipped");

@@ -64,6 +64,12 @@ pub struct Game {
     /// priority: the client also tracks this locally.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_played_unix: Option<i64>,
+    /// Where this game's display metadata came from (issue #38,
+    /// S4): e.g. `"sidecar"`, `"Hasheous"`, or a DAT label such as
+    /// `"No-Intro DAT"`. `None` when nothing has matched yet (the
+    /// game then "needs attention" in the admin UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +172,7 @@ mod tests {
             cover: None,
             art: None,
             last_played_unix: None,
+            metadata_source: None,
         };
         let json = serde_json::to_string(&game).expect("serialize");
         let back: Game = serde_json::from_str(&json).expect("deserialize");
@@ -181,6 +188,7 @@ mod tests {
             "\"cover\"",
             "\"art\"",
             "last_played_unix",
+            "metadata_source",
             "cached",
         ] {
             assert!(
