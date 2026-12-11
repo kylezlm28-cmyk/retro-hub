@@ -2,8 +2,8 @@
 
 // Thin view over the Rust commands (get_config / save_config /
 // list_games / play_game). Everything dynamic is written with
-// textContent. The token is write-only here: the backend never
-// sends it back, and this page never puts it in a URL.
+// textContent. The sign-in secret is write-only here: the backend
+// never sends it back, and this page never puts it in a URL.
 
 // Invoke layer: real Tauri commands in the app; a self-contained
 // mock when the same page runs in a plain browser (the preview
@@ -186,6 +186,8 @@ const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
 const pairBtn = document.getElementById("pair");
+const emptyHint = document.getElementById("empty-hint");
+const emptyRefreshBtn = document.getElementById("empty-refresh");
 
 let playing = false;
 // The game being prepared: { id, title, pct, text }. Progress belongs
@@ -198,7 +200,10 @@ let playError = null;
 let startedId = null;
 // What the notice button (and A / Enter) does while a notice is up.
 let noticeAction = null;
-let hasToken = false;
+let paired = false;
+// True after the server answered with an empty (but reachable)
+// library: the normal home screen stays, with only the inline hint.
+let emptyLibrary = false;
 let currentGames = [];
 let focusedIndex = -1;
 // "systems" (first screen), "library", "settings" or "profile".
@@ -396,8 +401,10 @@ function setStatus(text) {
   if (text) motion(statusEl, [{ opacity: 0, translate: "0 -6px" }, { opacity: 1, translate: "0 0" }], 200, EASE_OUT);
 }
 
-// Full-screen state in place of the shelf (issue #5 part 2): token
-// missing, server unreachable, 401, 503, empty library, first load.
+// Full-screen state in place of the shelf (issue #5 part 2): not
+// paired, server unreachable, 401, 503, first load. An empty but
+// reachable library is NOT one of these: it keeps the normal home
+// screen with only the inline hint (see setEmptyLibrary).
 // Always says what to do, and its one button does it.
 function showNotice(title, text, label, action) {
   noticeTitleEl.textContent = title;
@@ -425,30 +432,26 @@ function syncNotice() {
 }
 const openSettings = () => openMenu("settings");
 
-function showTokenMissing() {
-  showNotice(
-    "Connect to your server",
-    "The server window shows a one-time pairing code. Open Settings, type the " +
-    "server URL and that code, then choose Pair with server.",
-    "Open Settings",
-    openSettings
-  );
+function showNotPaired() {
+  const copy = RetroNav.loadErrorCopy("token_missing");
+  showNotice(copy.title, copy.text, "Open Settings", openSettings);
 }
 
-const EMPTY_LIBRARY_TEXT =
-  "On the server PC, put an Xbox 360 game in one of these places " +
-  "inside the library folder, then restart the server:\n" +
-  "library\\xbox360\\MyGame.iso\n" +
-  "library\\xbox360\\MyGame\\default.xex\n" +
-  "library\\xbox360\\MyGame.data\\Data0000 (GOD package)";
+// The inline empty-library hint on the normal home screen. Turning
+// it off also drops focus from its Refresh button when that button
+// had it, so focus never sits on a hidden control.
+function setEmptyLibrary(empty) {
+  emptyLibrary = empty;
+  emptyHint.hidden = !empty;
+  if (!empty && document.activeElement === emptyRefreshBtn) emptyRefreshBtn.blur();
+}
 
 function showLoadError(e) {
   const kind = e && typeof e === "object" ? e.kind : null;
   const message = e && typeof e === "object" && e.message ? String(e.message) : String(e);
-  if (kind === "token_missing") {
-    showTokenMissing();
-  } else if (kind === "unauthorized") {
-    showNotice("The server rejected the token", message, "Open Settings", openSettings);
+  const copy = RetroNav.loadErrorCopy(kind);
+  if (copy) {
+    showNotice(copy.title, copy.text, "Open Settings", openSettings);
   } else if (kind === "unreachable") {
     showNotice("Cannot reach the server", message.replace(/^Cannot reach the server at /i, "Tried "), "Try again", refreshGames);
   } else {
@@ -482,12 +485,12 @@ async function loadConfig() {
   if (!requireTauri()) return;
   try {
     const cfg = await invoke("get_config");
-    hasToken = !!cfg.hasToken;
+    paired = !!cfg.hasToken;
     document.getElementById("server-url").value = cfg.serverUrl;
     document.getElementById("xenia-path").value = cfg.xeniaPath;
     document.getElementById("cache-limit").value = cfg.cacheLimitMb;
     renderCacheInfo(cfg);
-    if (!cfg.hasToken) showTokenMissing();
+    if (!cfg.hasToken) showNotPaired();
   } catch (e) {
     showNotice("Could not read settings", String(e), "Open Settings", openSettings);
   }
@@ -934,7 +937,7 @@ function renderPlayState(animate) {
 let lastList = "";
 let lastRefresh = 0;
 async function refreshQuietly() {
-  if (playing || !hasToken || !currentGames.length || Date.now() - lastRefresh < 30000) return;
+  if (playing || !paired || !currentGames.length || Date.now() - lastRefresh < 30000) return;
   lastRefresh = Date.now();
   try {
     const games = await invoke("list_games", { system: null });
@@ -947,24 +950,37 @@ async function refreshQuietly() {
 // Resolves true when the library loaded (also when it is empty).
 async function refreshGames() {
   if (!requireTauri()) return false;
-  if (!hasToken) {
+  if (!paired) {
     renderGames([]);
-    showTokenMissing();
+    setEmptyLibrary(false);
+    showNotPaired();
     return false;
   }
-  if (currentGames.length) setStatus("Loading the library");
+  // Reloading a known-empty library stays on the normal home
+  // screen (status line only); the full-screen loading state is
+  // for the first load and for a shelf that had games.
+  if (currentGames.length || emptyLibrary) setStatus("Loading the library");
   else showNotice("Loading the library", "");
   try {
     const games = await invoke("list_games", { system: null });
     lastList = JSON.stringify(games);
     lastRefresh = Date.now();
     renderGames(games);
-    if (games.length) clearNotice();
-    else showNotice("No games yet", EMPTY_LIBRARY_TEXT, "Refresh", refreshGames);
+    clearNotice();
+    if (games.length) {
+      setEmptyLibrary(false);
+    } else {
+      // Empty but reachable: normal home screen, simply empty,
+      // with the quiet inline hint. Focus lands on its Refresh
+      // button; Settings stays reachable (Tab / Menu / Up).
+      setEmptyLibrary(true);
+      if (currentScreen === "systems") emptyRefreshBtn.focus();
+    }
     // Success needs no status line; the shelf is the proof.
     setStatus("");
     return true;
   } catch (e) {
+    setEmptyLibrary(false);
     renderGames([]);
     showLoadError(e);
     setStatus("");
@@ -1496,7 +1512,7 @@ function syncRows() {
   const values = {
     "server-url": url || "Enter address",
     "pair-code": field("pair-code").value || "Enter code",
-    token: field("token").value ? "••••••••" : isPaired ? "Saved" : "Optional",
+    "manual-signin": field("manual-signin").value ? "••••••••" : isPaired ? "Saved" : "Optional",
     "xenia-path": path ? path.split(/[\\/]/).at(-1) : "Automatic",
     "cache-limit": formatCache(field("cache-limit").value),
     "profile-input": profileInput.value.trim() || "Player 1",
@@ -1509,7 +1525,7 @@ function syncRows() {
 
 function renderMenuConfig(config) {
   isPaired = Boolean(config.hasToken);
-  const stamp = field("token-state");
+  const stamp = field("pair-state");
   stamp.textContent = isPaired ? "Paired" : "Not paired";
   stamp.dataset.good = isPaired ? "true" : "false";
   const folder = field("cache-dir");
@@ -1546,7 +1562,8 @@ function setCategory(category, animate = true) {
 
 function openMenu(mode = "settings") {
   if (busy) return;
-  if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement : null;
+  if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement
+    : (emptyLibrary && document.activeElement === emptyRefreshBtn ? emptyRefreshBtn : null);
   // Music drafts start from the saved values each time the menu opens.
   draftProfile.musicOn = savedProfile.musicOn;
   draftProfile.musicVolume = savedProfile.musicVolume;
@@ -1572,7 +1589,9 @@ function focusFirstRow() {
 function panelButtons() {
   const pane = menuPanes.find(el => !el.hidden);
   const activeOptions = group => group.querySelector('[aria-pressed="true"]') || group.querySelector("button");
-  const rows = [...pane.querySelectorAll("button:not(:disabled):not([data-profile-key])")];
+  // Buttons inside a collapsed fold are not reachable until opened.
+  const rows = [...pane.querySelectorAll("button:not(:disabled):not([data-profile-key])")]
+    .filter((el) => !el.closest("[hidden]"));
   pane.querySelectorAll('[role="group"]').forEach(group => rows.push(activeOptions(group)));
   if (!saveButton.disabled) rows.push(saveButton);
   return rows;
@@ -1660,10 +1679,10 @@ function saveSettings(event) {
         serverUrl: field("server-url").value,
         xeniaPath: field("xenia-path").value,
         cacheLimitMb: Number(field("cache-limit").value || 0),
-        token: field("token").value || null
+        token: field("manual-signin").value || null
       });
-      field("token").value = "";
-      hasToken = Boolean(config.hasToken);
+      field("manual-signin").value = "";
+      paired = Boolean(config.hasToken);
       renderMenuConfig(config);
     }
     draftProfile.name = profileInput.value.trim().slice(0, 16) || "Player 1";
@@ -1696,14 +1715,14 @@ function validateAddress() {
   return false;
 }
 
-async function runMenuAction(btn, action, error, label) {
+async function runMenuAction(btn, action, error, label, showErrorMessage) {
   if (pendingAction) return;
   const hadFocus = document.activeElement === btn;
   pendingAction = true;
   btn.setAttribute("aria-disabled", "true");
   if (label) menuFeedback(label);
   try { await action(); }
-  catch { menuFeedback(error, true); }
+  catch (e) { menuFeedback(showErrorMessage && e ? String(e) : error, true); }
   finally {
     pendingAction = false;
     btn.removeAttribute("aria-disabled");
@@ -1754,11 +1773,16 @@ pairBtn.addEventListener("click", () => {
     const config = await invoke("pair_server", { serverUrl: field("server-url").value, code: field("pair-code").value });
     field("pair-code").value = "";
     delete field("server-url").dataset.changed;
-    hasToken = Boolean(config.hasToken);
+    paired = Boolean(config.hasToken);
     renderMenuConfig(config);
     setDirty(hasConfigDraft() || hasProfileDraft());
     menuFeedback("Library ready in this preview.");
-  }, "Could not pair. Check the address and code.", "Pairing…");
+  }, "Could not pair. Check the address and code.", "Pairing…", true);
+});
+field("advanced-toggle").addEventListener("click", () => {
+  const signin = field("advanced-signin");
+  signin.hidden = !signin.hidden;
+  field("advanced-toggle").setAttribute("aria-expanded", signin.hidden ? "false" : "true");
 });
 installXeniaBtn.addEventListener("click", () => runMenuAction(installXeniaBtn, async () => {
   const config = await invoke("install_xenia");
@@ -1794,8 +1818,20 @@ function handleDirection(dir) {
     else if (dir !== "up") items[RetroNav.clampIndex(top + (dir === "left" ? -1 : 1), items.length)].focus();
     return;
   }
+  // The empty-library Refresh button is the one control below the
+  // stage: Down from the shelf reaches it, Up returns to the header
+  // (and from there sideways to Settings).
+  if (document.activeElement === emptyRefreshBtn && !emptyHint.hidden) {
+    if (dir === "up") profileBtn.focus();
+    else if (dir === "down") emptyRefreshBtn.blur();
+    return;
+  }
   if (dir === "up") {
     profileBtn.focus();
+    return;
+  }
+  if (dir === "down" && emptyLibrary && currentScreen === "systems") {
+    emptyRefreshBtn.focus();
     return;
   }
   if (dir === "down" || noticeActive) return;
@@ -1830,7 +1866,7 @@ function goBack() {
   if (osk.open) { closeOsk(); return; }
   if (busy) return;
   if (!isHome(currentScreen)) goHome();
-  else if (topIndex() >= 0) document.activeElement.blur();
+  else if (topIndex() >= 0 || document.activeElement === emptyRefreshBtn) document.activeElement.blur();
   else if (currentScreen === "library") {
     // No library is open on the systems screen (#30): clear the old
     // one so a refresh keeps the focused system instead of jumping
@@ -1844,6 +1880,11 @@ function goBack() {
 function playCurrent() {
   if (noticeActive) {
     if (noticeAction) noticeAction();
+    return;
+  }
+  if (emptyLibrary && currentScreen === "systems") {
+    // A on an empty shelf (or on its Refresh button) refreshes.
+    refreshGames();
     return;
   }
   if (currentScreen === "systems") {
@@ -2051,6 +2092,7 @@ if (listen) {
 }
 
 noticeBtn.addEventListener("click", playCurrent);
+emptyRefreshBtn.addEventListener("click", () => { if (!playing) refreshGames(); });
 settingsBtn.addEventListener("click", openSettings);
 profileBtn.addEventListener("click", () => openMenu("profile"));
 backBtn.addEventListener("click", goBack);
@@ -2073,6 +2115,6 @@ setInterval(updateClock, 20000);
 applyScreen("systems");
 if (navigator.getGamepads) pollGamepad();
 loadConfig().then(() => {
-  if (hasToken) refreshGames();
+  if (paired) refreshGames();
 });
 

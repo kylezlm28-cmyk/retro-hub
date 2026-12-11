@@ -64,6 +64,13 @@
           </p>
           <p class="info-text" id="sys-text"></p>
         </div>
+        <!-- Empty library: the normal home screen, simply empty, with
+             only this quiet inline hint (folder layout lives in Settings). -->
+        <div id="empty-hint" hidden>
+          <p class="empty-title">No games on the server yet</p>
+          <p class="empty-help">Add games on the server PC, restart the server, then Refresh.</p>
+          <button id="empty-refresh" class="empty-refresh" type="button" tabindex="-1">Refresh</button>
+        </div>
         <div class="stage-dots" id="sys-dots" aria-hidden="true"></div>
         <footer class="console-legend stage-legend" aria-label="Controls">
           <span><kbd class="key-a">A</kbd> Open</span>
@@ -91,8 +98,9 @@
 
       </section>
 
-      <!-- Replaces the shelf when there is nothing to play: no token,
-           server unreachable, empty library, first load. -->
+      <!-- Replaces the shelf when there is nothing to play: not
+           paired, server unreachable, first load. An empty but
+           reachable library keeps the normal home screen instead. -->
       <div id="notice" role="alert" hidden>
         <h2 id="notice-title"></h2>
         <p id="notice-text"></p>
@@ -127,13 +135,21 @@
           </aside>
           <div class="menu-surface">
             <section class="menu-pane" data-pane="server" aria-labelledby="panel-server">
-              <header class="pane-head"><h3 id="panel-server">Server</h3><span class="status-chip" id="token-state" role="status"></span></header>
+              <header class="pane-head"><h3 id="panel-server">Server</h3><span class="status-chip" id="pair-state" role="status"></span></header>
               <div class="menu-rows">
-                <button type="button" class="menu-row" data-edit="server-url" data-help="Use the address shown on the server PC."><span>Server address</span><span class="row-value" data-value="server-url"></span></button>
+                <button type="button" class="menu-row" data-edit="server-url" data-help="Use the URL shown on the server PC."><span>Server URL</span><span class="row-value" data-value="server-url"></span></button>
                 <button type="button" class="menu-row" data-edit="pair-code" data-help="Find the one-time code in the server window."><span>Pairing code</span><span class="row-value" data-value="pair-code"></span></button>
-                <button type="button" class="menu-row" data-edit="token" data-help="Enter a token only if your server uses one."><span>Manual token</span><span class="row-value" data-value="token"></span></button>
               </div>
               <div class="panel-bottom"><button type="button" class="menu-action primary" id="pair">Pair with server</button></div>
+              <div class="advanced-signin">
+                <button type="button" class="advanced-toggle" id="advanced-toggle" aria-expanded="false" aria-controls="advanced-signin" data-help="Only if pairing is disabled on this server and its owner gave you a sign-in value.">Advanced sign-in</button>
+                <div id="advanced-signin" hidden>
+                  <div class="menu-rows">
+                    <button type="button" class="menu-row" data-edit="manual-signin" data-help="Only if pairing is disabled on this server. Leave empty to pair normally."><span>Manual sign-in</span><span class="row-value" data-value="manual-signin"></span></button>
+                  </div>
+                </div>
+              </div>
+              <p class="pane-note">On the server PC put games in library\xbox360\MyGame.iso, library\xbox360\MyGame\default.xex or library\xbox360\MyGame.data\Data0000 (GOD package), then restart the server.</p>
             </section>
             <section class="menu-pane" data-pane="storage" aria-labelledby="panel-storage" hidden>
               <header class="pane-head"><h3 id="panel-storage">Emulator and storage</h3></header>
@@ -179,9 +195,9 @@
             <span id="menu-save-state" class="status-chip" role="status">Saved</span>
             <button type="submit" id="menu-save-btn" class="menu-action">Save settings</button>
           </div>
-          <input id="server-url" type="url" data-label="Server address" hidden />
+          <input id="server-url" type="url" data-label="Server URL" hidden />
           <input id="pair-code" type="text" data-label="Pairing code" data-osk="code" maxlength="13" hidden />
-          <input id="token" type="password" data-label="Manual token" hidden />
+          <input id="manual-signin" type="password" data-label="Manual sign-in" hidden />
           <input id="xenia-path" type="text" data-label="Xenia path" hidden />
           <input id="cache-limit" type="number" data-label="Cache limit (MB)" min="0" step="1" hidden />
           <input id="profile-input" type="text" data-label="Display name" maxlength="16" hidden />

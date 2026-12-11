@@ -160,6 +160,37 @@
     return MUSIC_VOLUME_STEPS[0];
   }
 
+  // Wording for the library states the user can act on in Settings
+  // (not paired, pairing rejected, pairing unavailable). Returns
+  // null for states app.js already phrases itself (unreachable,
+  // generic load failures), so their messages pass through.
+  function loadErrorCopy(kind) {
+    switch (kind) {
+      case "token_missing":
+        return {
+          title: "Connect to your server",
+          text: "Not paired yet, pair with the server in Settings. " +
+            "The server window shows a one-time pairing code.",
+          action: "settings",
+        };
+      case "unauthorized":
+        return {
+          title: "Pairing expired or invalid",
+          text: "Pairing expired or invalid, pair again in Settings.",
+          action: "settings",
+        };
+      case "unavailable":
+        return {
+          title: "Pairing is disabled on this server",
+          text: "Pairing is disabled on this server. " +
+            "Use Advanced sign-in in Settings if the server owner gave you a sign-in value.",
+          action: "settings",
+        };
+      default:
+        return null;
+    }
+  }
+
   // Element gain for a settings object: 0 when music is off or the
   // volume is 0, else the percentage as a 0..1 gain.
   function musicGain(raw) {
@@ -184,6 +215,7 @@
     normalizeMusicSettings,
     nextVolumeStep,
     musicGain,
+    loadErrorCopy,
   };
 
   if (typeof module !== "undefined" && module.exports) {

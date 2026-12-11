@@ -182,6 +182,35 @@ test("musicGain is the volume percentage, or 0 when off", () => {
   assert.equal(RetroNav.musicGain({}), 0.5, "defaults: on at 50");
 });
 
+test("loadErrorCopy phrases the actionable states in pairing words only", () => {
+  assert.deepEqual(RetroNav.loadErrorCopy("token_missing"), {
+    title: "Connect to your server",
+    text: "Not paired yet, pair with the server in Settings. " +
+      "The server window shows a one-time pairing code.",
+    action: "settings",
+  });
+  assert.deepEqual(RetroNav.loadErrorCopy("unauthorized"), {
+    title: "Pairing expired or invalid",
+    text: "Pairing expired or invalid, pair again in Settings.",
+    action: "settings",
+  });
+  assert.deepEqual(RetroNav.loadErrorCopy("unavailable"), {
+    title: "Pairing is disabled on this server",
+    text: "Pairing is disabled on this server. " +
+      "Use Advanced sign-in in Settings if the server owner gave you a sign-in value.",
+    action: "settings",
+  });
+  // No sign-in-secret wording reaches the screen through any copy.
+  for (const kind of ["token_missing", "unauthorized", "unavailable"]) {
+    const copy = RetroNav.loadErrorCopy(kind);
+    assert.ok(!/\btoken\b/i.test(copy.title + " " + copy.text), kind + " must not name it");
+  }
+  // Other states keep app.js's own phrasing (unreachable, generic).
+  assert.equal(RetroNav.loadErrorCopy("unreachable"), null);
+  assert.equal(RetroNav.loadErrorCopy("server_error"), null);
+  assert.equal(RetroNav.loadErrorCopy(null), null);
+});
+
 test("gamepad edge detection and stick hysteresis", () => {
   const up = (idxs) => idxs.map((i) => ({ pressed: i }));
   assert.equal(RetroNav.edgePressed(up([0]), up([0, 1]), 1), true);
