@@ -485,6 +485,7 @@ mod tests {
             metadata: Arc::new(crate::metadata::MetadataStore::empty()),
             online: Arc::new(crate::providers::OnlineProvider::disabled()),
             keyless: Arc::new(crate::keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
         });
         let pair = |code: &'static str| {
             Request::builder()

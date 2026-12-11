@@ -215,18 +215,31 @@ pub async fn manifest(
     let sources = game_sources(&state, &game)?;
 
     if game.hash_state == HashState::Deferred {
-        let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
-        // Hashing a multi-GB image is blocking I/O; keep it off the
-        // async runtime workers.
-        let sha256 = tokio::task::spawn_blocking(move || hash_sources(&paths))
-            .await
-            .map_err(|e| internal(&e))?
-            .map_err(|e| internal(&e))?;
-        db::set_game_hash(&state.pool, id, &sha256)
-            .await
-            .map_err(|e| internal(&e))?;
-        game.sha256 = Some(sha256);
-        game.hash_state = HashState::Done;
+        // Serialize deferred hashing per game (issue #11): concurrent
+        // first manifest calls queue here instead of hashing the same
+        // multi-GB file twice. The lock is held across the hash and
+        // the store, and hash_state is re-checked inside it so a
+        // caller that waited reuses the hash the first caller stored.
+        let lock = state.hash_lock(id);
+        let _guard = lock.lock().await;
+        let fresh = load_game(&state, id).await?;
+        if fresh.hash_state == HashState::Done && fresh.sha256.is_some() {
+            game.sha256 = fresh.sha256;
+            game.hash_state = HashState::Done;
+        } else {
+            let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+            // Hashing a multi-GB image is blocking I/O; keep it off the
+            // async runtime workers.
+            let sha256 = tokio::task::spawn_blocking(move || hash_sources(&paths))
+                .await
+                .map_err(|e| internal(&e))?
+                .map_err(|e| internal(&e))?;
+            db::set_game_hash(&state.pool, id, &sha256)
+                .await
+                .map_err(|e| internal(&e))?;
+            game.sha256 = Some(sha256);
+            game.hash_state = HashState::Done;
+        }
     }
 
     Ok(Json(GameManifest {
@@ -404,6 +417,7 @@ mod tests {
         tmp: Tmp,
         pool: sqlx::SqlitePool,
         game_id: i64,
+        state: crate::AppState,
     }
 
     async fn fixture(name: &str, token: Option<&str>) -> (axum::Router, Fixture) {
@@ -427,7 +441,7 @@ mod tests {
             .expect("iso game")
             .id;
 
-        let app = crate::app(crate::AppState {
+        let state = crate::AppState {
             pool: pool.clone(),
             root,
             token: token.map(str::to_string),
@@ -435,8 +449,18 @@ mod tests {
             metadata: std::sync::Arc::new(crate::metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(crate::providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(crate::keyless::KeylessMatcher::disabled()),
-        });
-        (app, Fixture { tmp, pool, game_id })
+            hash_locks: Default::default(),
+        };
+        let app = crate::app(state.clone());
+        (
+            app,
+            Fixture {
+                tmp,
+                pool,
+                game_id,
+                state,
+            },
+        )
     }
 
     fn request(uri: String, token: Option<&str>, range: Option<&str>) -> Request<Body> {
@@ -800,5 +824,92 @@ mod tests {
             .expect("get")
             .expect("game");
         assert_eq!(game.hash_state, HashState::Done);
+    }
+
+    /// Issue #11: a manifest caller that waits on the per-game lock
+    /// re-checks hash_state inside the lock and reuses the stored
+    /// hash instead of hashing the file again. The sentinel stored
+    /// here differs from the file's real hash, so a re-hash would
+    /// be visible in the response.
+    #[tokio::test]
+    async fn waiting_manifest_reuses_hash_stored_behind_lock() {
+        let (app, fx) = fixture("deferred-lock-wait", Some("secret")).await;
+        sqlx::query("UPDATE games SET sha256 = NULL, hash_state = 'deferred' WHERE id = ?")
+            .bind(fx.game_id)
+            .execute(&fx.pool)
+            .await
+            .expect("defer");
+        let lock = fx.state.hash_lock(fx.game_id);
+        let guard = lock.lock().await;
+        let uri = format!("/api/games/{}/manifest", fx.game_id);
+        let task = tokio::spawn(async move {
+            app.oneshot(request(uri, Some("secret"), None))
+                .await
+                .expect("response")
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !task.is_finished(),
+            "manifest must wait on the per-game lock"
+        );
+        // Simulate the first caller finishing while this one waits.
+        db::set_game_hash(&fx.pool, fx.game_id, "stored-behind-lock")
+            .await
+            .expect("store sentinel hash");
+        drop(guard);
+        let response = task.await.expect("manifest task");
+        assert_eq!(response.status(), StatusCode::OK);
+        let manifest: GameManifest =
+            serde_json::from_slice(&body_bytes(response).await).expect("manifest");
+        assert_eq!(manifest.game.hash_state, HashState::Done);
+        assert_eq!(
+            manifest.game.sha256.as_deref(),
+            Some("stored-behind-lock"),
+            "waiter must reuse the stored hash, not re-hash the file"
+        );
+    }
+
+    /// Issue #11: two concurrent first manifest calls for the same
+    /// deferred game both succeed with the same stored hash.
+    #[tokio::test]
+    async fn concurrent_first_manifests_share_one_hash() {
+        let (app, fx) = fixture("deferred-concurrent", Some("secret")).await;
+        sqlx::query("UPDATE games SET sha256 = NULL, hash_state = 'deferred' WHERE id = ?")
+            .bind(fx.game_id)
+            .execute(&fx.pool)
+            .await
+            .expect("defer");
+        let uri = format!("/api/games/{}/manifest", fx.game_id);
+        let fetch = |app: axum::Router, uri: String| {
+            tokio::spawn(async move {
+                let response = app
+                    .oneshot(request(uri, Some("secret"), None))
+                    .await
+                    .expect("response");
+                let status = response.status();
+                let bytes = body_bytes(response).await;
+                (status, bytes)
+            })
+        };
+        let first = fetch(app.clone(), uri.clone());
+        let second = fetch(app, uri);
+        let mut manifests = Vec::new();
+        for task in [first, second] {
+            let (status, bytes) = task.await.expect("manifest task");
+            assert_eq!(status, StatusCode::OK);
+            manifests.push(serde_json::from_slice::<GameManifest>(&bytes).expect("manifest"));
+        }
+        let iso = fx.tmp.path().join("library/Game.iso");
+        let expected = hash_sources(&[iso]).expect("hash");
+        for manifest in &manifests {
+            assert_eq!(manifest.game.hash_state, HashState::Done);
+            assert_eq!(manifest.game.sha256.as_deref(), Some(expected.as_str()));
+        }
+        let game = db::get_game(&fx.pool, fx.game_id)
+            .await
+            .expect("get")
+            .expect("game");
+        assert_eq!(game.hash_state, HashState::Done);
+        assert_eq!(game.sha256.as_deref(), Some(expected.as_str()));
     }
 }
