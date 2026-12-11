@@ -763,12 +763,10 @@ function boxSize(info) {
 let shelfBoxW = 278;
 
 function renderGames(games) {
-  // On the systems screen the focused system (sysIndex) wins over a
-  // previously opened one (#30): back from a library, the focus must
-  // stay where the user left it, not jump to the old library.
-  const keepSystem = currentScreen === "systems"
-    ? (systems[sysIndex] && systems[sysIndex].id)
-    : activeSystem;
+  // Which system keeps the focus across a refresh (#29/#30, tested
+  // via RetroNav.keptSystemId): the picker's focused system wins
+  // over a previously opened one; inside a library, the open one.
+  const keepSystem = RetroNav.keptSystemId({ screen: currentScreen, systems, sysIndex, activeSystem });
   allGames = games;
   buildSystems();
   const kept = systems.findIndex((s) => s.id === keepSystem);
@@ -1193,6 +1191,13 @@ function applyScreen(name) {
   const from = currentScreen;
   if (!isHome(name) && isHome(from)) panelFrom = from;
   currentScreen = name;
+  // Landing on the picker clears the opened library (#32 Low1), no
+  // matter the path here (B/Esc, top-bar Systems button, fallback):
+  // no stale activeSystem/currentGames may survive onto the picker,
+  // where the quiet refresh-on-focus guard keys off currentGames.
+  const cleared = RetroNav.clearedForScreen({ activeSystem, currentGames }, name);
+  activeSystem = cleared.activeSystem;
+  currentGames = cleared.currentGames;
   Object.entries(screens).forEach(([key, el]) => { el.hidden = key !== name; });
   const home = isHome(name);
   appEl.toggleAttribute("data-in-menu", !home);
@@ -1868,10 +1873,8 @@ function goBack() {
   if (!isHome(currentScreen)) goHome();
   else if (topIndex() >= 0 || document.activeElement === emptyRefreshBtn) document.activeElement.blur();
   else if (currentScreen === "library") {
-    // No library is open on the systems screen (#30): clear the old
-    // one so a refresh keeps the focused system instead of jumping
-    // back to the library just left.
-    activeSystem = null;
+    // applyScreen("systems") clears the opened library (#32 Low1),
+    // so every path back to the picker leaves no stale state behind.
     navigate("systems", "back");
   }
 }

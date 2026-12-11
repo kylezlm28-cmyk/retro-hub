@@ -113,6 +113,29 @@
     return best;
   }
 
+  // Which system keeps the focus when the list refreshes (#29/#32),
+  // DOM-free so app.js applies exactly what the tests cover: on the
+  // picker the focused system (sysIndex) wins, even over a library
+  // opened before; inside a library the open system wins. Returns
+  // null when there is nothing to keep.
+  function keptSystemId(state) {
+    const { screen, systems, sysIndex, activeSystem } = state || {};
+    if (screen === "systems") {
+      const sys = (systems || [])[sysIndex];
+      return sys ? sys.id : null;
+    }
+    return activeSystem || null;
+  }
+
+  // Entering a screen (#32 Low1): the picker owns no open library,
+  // so landing there clears the opened system and its games,
+  // whichever path got there (B/Esc, the top-bar Systems button, a
+  // stale-library fallback). Other screens leave the state untouched.
+  function clearedForScreen(state, name) {
+    if (name !== "systems") return { ...state };
+    return { ...state, activeSystem: null, currentGames: [] };
+  }
+
   // Background music (issue #28): one CC0 track per system room,
   // shipped under client/src/audio/ (see audio/LICENSES.txt and
   // audio/manifest.json). A system with no entry stays silent — the
@@ -208,6 +231,8 @@
     edgePressed,
     groupSystems,
     lastPlayedSystemIndex,
+    keptSystemId,
+    clearedForScreen,
     MUSIC_TRACKS,
     musicTrackFor,
     MUSIC_VOLUME_STEPS,

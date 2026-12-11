@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(here, "..", "src", "index.html"), "utf8");
 const js = readFileSync(join(here, "..", "src", "app.js"), "utf8");
+const css = readFileSync(join(here, "..", "src", "style.css"), "utf8");
 
 test("empty library is an inline hint on the normal home screen, not a full-screen page", () => {
   // The hint lives inside the systems screen (the normal home
@@ -62,6 +63,30 @@ test("no visible UI text names a token", () => {
   assert.ok(!/\btoken\b/i.test(html), "index.html must not mention it");
   assert.ok(!js.includes("rejected the token"), "old 401 wording is gone");
   assert.ok(!js.includes("enter the server token"), "old gate wording is gone");
+});
+
+test("picker legend says LB/RB Browse (same action as the arrows), never Switch (#32 Low2)", () => {
+  const systems = html.slice(html.indexOf('id="screen-systems"'), html.indexOf('id="screen-library"'));
+  assert.ok(systems.includes("<kbd>LB</kbd><kbd>RB</kbd> Browse"), "LB/RB share the Browse label");
+  assert.ok(!systems.includes("Switch"), "no separate Switch promise");
+});
+
+test("preview badge shows on the picker and the library, preview builds only (#32 Low5)", () => {
+  // Same small top-bar badge everywhere: text only, hidden by
+  // default in markup, unhidden only behind the isPreview guard,
+  // so production (real invoke) can never show it.
+  assert.ok(html.includes('<span id="preview-badge" hidden>Preview</span>'), "text-only badge, hidden by default");
+  assert.ok(js.includes("if (isPreview) previewBadge.hidden = false"), "preview-only guard kept");
+  // No CSS hides it on the systems picker any more; the in-menu
+  // hide (Settings/Profile) still applies.
+  assert.ok(!/#screen-systems:not\(\[hidden\]\)\) #preview-badge/.test(css), "picker no longer hides the badge");
+  assert.ok(css.includes('#app[data-in-menu] #preview-badge { display: none; }'), "menu still hides it");
+  assert.ok(css.includes("#top-right #preview-badge { font-size: calc(24 * var(--u));"), "small 24px top-bar badge");
+});
+
+test("picker state clearing and focus keeping go through the tested helpers (#32 Lows 1+3)", () => {
+  assert.ok(js.includes("RetroNav.clearedForScreen({ activeSystem, currentGames }, name)"), "applyScreen clears on landing");
+  assert.ok(js.includes("RetroNav.keptSystemId({ screen: currentScreen, systems, sysIndex, activeSystem })"), "renderGames uses the helper");
 });
 
 test("focus stays sensible on the empty home screen", () => {
