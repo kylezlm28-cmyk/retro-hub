@@ -57,7 +57,7 @@ Environment variables the server reads:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RETRO_HUB_TOKEN` | *(unset)* | Optional override: use this exact token instead of the generated one. Pairing is then disabled and you paste this token into the client's Settings instead. |
+| `RETRO_HUB_TOKEN` | *(unset)* | Optional override: use this exact value instead of the generated one. Pairing is then disabled and you enter this value in the client's **Manual sign-in** setting instead (step 4). |
 | `RETRO_HUB_TOKEN_FILE` | `retro-hub-token.txt` | Where the generated token is stored (only used when `RETRO_HUB_TOKEN` is unset). |
 | `RETRO_HUB_LIBRARY_DIR` | `library` | Folder scanned at startup (relative to where you run the exe). |
 | `PORT` | `3000` | Port on `http://127.0.0.1:3000`. |
@@ -106,8 +106,15 @@ server {
 }
 ```
 
+`<proxy-port>` and `<server-pc>` below are placeholders you must
+substitute before using them: replace `<proxy-port>` with a free
+port number on the server PC (nginx will not accept the angle
+brackets as written), and `<server-pc>` with your server PC's
+name or LAN address.
+
 Then enter the proxy address as the client's **Server URL**
-(step 4), for example `http://<server-pc>:<proxy-port>`. The
+(step 4), for example `http://<server-pc>:<proxy-port>` (with
+both placeholders substituted as above). The
 client accepts a LAN address in that setting; it only checks
 that the value looks like an `http://` or `https://` URL.
 
@@ -161,14 +168,17 @@ are launched from Xenia's own folder, so it finds its
      or the proxy address from step 1 when the client runs on
      another PC on the home LAN.
    - **Pairing code:** the code from the server console or
-     service log (step 1). Type the Server URL + code and press
+     service log (step 1). The normal flow is: enter the
+     **Server URL**, enter the **Pairing code**, and press
      **Pair with server**: the client stores the pairing result
      for you and never shows it. (Only if you started the server
      with the `RETRO_HUB_TOKEN` override from the environment
-     table do you paste that value into **Token** instead; it is
-     then stored plain-text in the client's local config file,
-     sent only as an `Authorization: Bearer` header, and never
-     shown back.)
+     table do you use the collapsed **Advanced sign-in** section
+     instead: open it and type that override value into
+     **Manual sign-in**. Leave **Manual sign-in** empty to pair
+     normally. The value is then stored plain-text in the
+     client's local config file, sent only as an
+     `Authorization: Bearer` header, and never shown back.)
    - **Xenia executable:** leave blank for the automatic download
      (step 3), or type a full path to override it.
    - **Cache limit (MiB):** default `20480` (~20 GiB); `0` means
@@ -179,10 +189,12 @@ are launched from Xenia's own folder, so it finds its
 
 ## 5. Play
 
-**Play works for Xbox 360 games only.** SNES and GBA games can
-appear in the game list, but they do not launch yet: no emulator
-is wired up for them. Click **Play** on an Xbox 360 game. The
-client fetches the manifest,
+**Use Play for Xbox 360 games only.** Play is unsupported for
+SNES and GBA games: they can appear in the game list, but there
+is no SNES or GBA emulator wired up, and pressing Play on one
+today still hands its file to Xenia, which cannot run it, so the
+launch fails. Click **Play** on an Xbox 360 game. The client
+fetches the manifest,
 downloads each file into the cache with resume (an interrupted
 download continues where it stopped), verifies the SHA-256 of
 everything downloaded, and only then launches Xenia with the game
@@ -197,8 +209,8 @@ Play downloads it clean.
 |---|---|
 | Client: "Could not load the library" | Server running? `http://127.0.0.1:3000/health` answering on the server PC? Server URL in Settings matches how you run it: `http://127.0.0.1:3000` on the same PC, or the proxy address from step 1 on the home LAN? |
 | Game list empty | Server console or service log's `library scan` line; library layout in step 2; you restarted the server after adding files; `RETRO_HUB_LIBRARY_DIR` points where you think it does. |
-| Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). If the server was started with the `RETRO_HUB_TOKEN` override, pairing answers 503 by design; paste that override value into Settings instead (step 4). |
-| Play fails right away with an auth/503 error | Pair again with a fresh code from the server console or service log (see above). A 503 means the server has pairing disabled via the `RETRO_HUB_TOKEN` override; use that exact override value in Settings. |
+| Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). If the server was started with the `RETRO_HUB_TOKEN` override, pairing answers 503 by design; enter that override value under **Advanced sign-in** > **Manual sign-in** in Settings instead (step 4). |
+| Play fails right away with an auth/503 error | Pair again with a fresh code from the server console or service log (see above). A 503 means the server has pairing disabled via the `RETRO_HUB_TOKEN` override; use that exact override value under **Advanced sign-in** > **Manual sign-in**. |
 | Download fails or restarts from zero | Same pairing check; free disk space (games are several GB); if a file changed on the server mid-download the hash check discards it and the next Play re-downloads. |
 | Problem message above the game list | The client names the problem it found: pairing not done, server unreachable, 401, 503 (pairing disabled by the override above), or an empty library. Follow that text first. Exactly how an empty library is shown may vary; if no games appear, check the layout in step 2. |
 | "Xenia download failed" / checksum mismatch | Check internet access (the download is ~5 MB from GitHub). A checksum mismatch means the file changed in transit; nothing was unpacked. Press Play or the Settings button to retry. If you typed a manual Xenia path, check that file exists. |
@@ -230,7 +242,9 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    O código vale uma vez, por 10 minutos; reinicie o servidor
    para gerar outro. (Opcional, só na seção técnica de variáveis:
    com `RETRO_HUB_TOKEN` definida, o pareamento desliga e você
-   cola esse valor no cliente.) Ele escuta só em loopback
+   digita esse valor em **Manual sign-in**, dentro da seção
+   recolhida **Advanced sign-in** das configurações.) Ele escuta
+   só em loopback
    (127.0.0.1, não configurável),
    `http://127.0.0.1:3000` (padrão; `PORT` troca a porta,
    `RETRO_HUB_LIBRARY_DIR` troca a pasta da biblioteca, padrão
@@ -248,20 +262,26 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    nas configurações sozinho. Um caminho digitado em **Xenia
    executable** continua valendo como manual.
 5. **Cliente:** instale o setup, abra o Retro Hub e em
-   **Settings** coloque a URL `http://127.0.0.1:3000` (mesma PC;
-   para outra PC na LAN doméstica, o endereço do proxy do passo
-   1 em inglês) e o código de pareamento do console ou do log do
-   servidor, e clique em **Pair with server**: a credencial de
-   pareamento é salva sozinha e nunca é mostrada. Ajuste o
+   **Settings** use o fluxo normal: **Server URL**
+   `http://127.0.0.1:3000` (mesma PC; para outra PC na LAN
+   doméstica, o endereço do proxy do passo 1 em inglês),
+   **Pairing code** do console ou do log do servidor, e clique
+   em **Pair with server**: a credencial de pareamento é salva
+   sozinha e nunca é mostrada. Só se o servidor tiver a variável
+   `RETRO_HUB_TOKEN` definida (seção técnica acima) é que você
+   abre a seção recolhida **Advanced sign-in** e digita o valor
+   em **Manual sign-in**. Ajuste o
    limite do cache (padrão ~20 GiB; jogos de Xbox 360 têm vários
    GB). Se algo estiver errado (sem pareamento, servidor
    desligado, código recusado 401, pareamento bloqueado 429,
    biblioteca vazia), a mensagem do cliente explica o problema;
    siga esse texto primeiro.
-6. **Play:** funciona só para Xbox 360; SNES e GBA podem aparecer
-   na lista, mas ainda não abrem. Baixa o Xenia se preciso, baixa
-   o jogo para o cache com retomada, confere o SHA-256 e só então
-   abre o Xenia.
+6. **Play:** use só para Xbox 360. SNES e GBA não têm suporte:
+   podem aparecer na lista, mas não há emulador para eles, e o
+   Play de hoje ainda entrega o arquivo ao Xenia, que não roda
+   esses jogos, então a abertura falha. Para Xbox 360: baixa o
+   Xenia se preciso, baixa o jogo para o cache com retomada,
+   confere o SHA-256 e só então abre o Xenia.
 7. **Metadados (opcional):** um arquivo `metadata.json` ao lado da
    biblioteca (`library\.retro-hub\metadata.json`, ou a variável
    `RETRO_HUB_METADATA_FILE`) pode trazer gênero, ano, desenvolvedor,
