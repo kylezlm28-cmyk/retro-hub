@@ -114,16 +114,19 @@ pub struct CacheEntry {
 }
 
 /// Oldest-first eviction plan: game ids to delete so the total fits
-/// `limit_bytes` (0 = unlimited). The game being played now is never
-/// evicted, even if it alone exceeds the limit.
-pub fn plan_evictions(entries: &[CacheEntry], limit_bytes: u64, keep_game_id: i64) -> Vec<i64> {
+/// `limit_bytes` (0 = unlimited). Protected games are never
+/// evicted, even if they alone exceed the limit: the game being
+/// played now, plus every game whose emulator is still running
+/// from an earlier Play (#13 — on Windows their open files are
+/// locked, so evicting one would half-delete its folder).
+pub fn plan_evictions(entries: &[CacheEntry], limit_bytes: u64, protected: &[i64]) -> Vec<i64> {
     if limit_bytes == 0 {
         return Vec::new();
     }
     let mut total: u64 = entries.iter().map(|e| e.size_bytes).sum();
     let mut candidates: Vec<&CacheEntry> = entries
         .iter()
-        .filter(|e| e.game_id != keep_game_id)
+        .filter(|e| !protected.contains(&e.game_id))
         .collect();
     candidates.sort_by_key(|e| e.last_used_unix);
     let mut evict = Vec::new();
@@ -181,10 +184,10 @@ pub fn cached_game_ids(cache_root: &Path) -> std::collections::HashSet<i64> {
         .collect()
 }
 
-/// Evict oldest games until the cache fits the limit. Returns the
-/// evicted game ids.
-pub fn evict(cache_root: &Path, limit_bytes: u64, keep_game_id: i64) -> Vec<i64> {
-    let evicted = plan_evictions(&scan_entries(cache_root), limit_bytes, keep_game_id);
+/// Evict oldest games until the cache fits the limit, skipping
+/// every protected game id. Returns the evicted game ids.
+pub fn evict(cache_root: &Path, limit_bytes: u64, protected: &[i64]) -> Vec<i64> {
+    let evicted = plan_evictions(&scan_entries(cache_root), limit_bytes, protected);
     for game_id in &evicted {
         let dir = cache_root.join(game_id.to_string());
         if let Err(e) = fs::remove_dir_all(&dir) {
@@ -258,11 +261,29 @@ mod tests {
             entry(4, 100, 40),
         ];
         // playing game 1 (the oldest): evict 2 then 3 to fit 200.
-        assert_eq!(plan_evictions(&entries, 200, 1), vec![2, 3]);
-        assert_eq!(plan_evictions(&entries, 0, 1), Vec::<i64>::new());
-        assert_eq!(plan_evictions(&entries, 10_000, 1), Vec::<i64>::new());
+        assert_eq!(plan_evictions(&entries, 200, &[1]), vec![2, 3]);
+        assert_eq!(plan_evictions(&entries, 0, &[1]), Vec::<i64>::new());
+        assert_eq!(plan_evictions(&entries, 10_000, &[1]), Vec::<i64>::new());
         // current game alone over the limit: everything else goes.
-        assert_eq!(plan_evictions(&entries, 50, 4), vec![1, 2, 3]);
+        assert_eq!(plan_evictions(&entries, 50, &[4]), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn eviction_never_takes_a_still_running_game() {
+        // Game 1 is the oldest but its emulator from an earlier Play
+        // is still running; game 4 is being played now (#13).
+        let entries = vec![
+            entry(1, 100, 10),
+            entry(2, 100, 20),
+            entry(3, 100, 30),
+            entry(4, 100, 40),
+        ];
+        assert_eq!(plan_evictions(&entries, 200, &[4, 1]), vec![2, 3]);
+        // Protected games alone over the limit: only unprotected go.
+        assert_eq!(plan_evictions(&entries, 50, &[4, 1]), vec![2, 3]);
+        // Running game protected, current game the previously
+        // evictable oldest: eviction reaches for the next oldest.
+        assert_eq!(plan_evictions(&entries, 200, &[2, 1]), vec![3, 4]);
     }
 
     #[test]
@@ -358,7 +379,7 @@ mod tests {
             2,
             "only marked game folders count: {entries:?}"
         );
-        let evicted = evict(&root, 1, 2); // keep game 2, evict game 1
+        let evicted = evict(&root, 1, &[2]); // keep game 2, evict game 1
         assert_eq!(evicted, vec![1]);
         assert!(user_dir.join("keep.txt").exists(), "user folder untouched");
         assert!(!root.join("1").exists());

@@ -3,7 +3,8 @@
 //! game path is passed as its first argument.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 
 use retro_hub_core::GameManifest;
 
@@ -42,7 +43,10 @@ pub fn pick_launch_target<'a>(
     Ok(&paths[0])
 }
 
-pub fn launch(exe: &Path, target: &Path) -> Result<(), String> {
+/// Spawn the emulator and hand back its handle so the caller can
+/// keep it registered (see `RunningGames`): a game whose emulator
+/// is still running must not be evicted from the cache (#13).
+pub fn launch(exe: &Path, target: &Path) -> Result<Child, String> {
     if exe.as_os_str().is_empty() {
         return Err("Xenia path is not set (Settings: Xenia executable)".to_string());
     }
@@ -66,8 +70,83 @@ pub fn launch(exe: &Path, target: &Path) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("cannot start Xenia: {e}"))?;
-    Ok(())
+        .map_err(|e| format!("cannot start Xenia: {e}"))
+}
+
+/// Drop the entries `is_exited` reports as exited.
+fn prune_exited<T>(entries: &mut Vec<T>, mut is_exited: impl FnMut(&mut T) -> bool) {
+    let mut kept = Vec::with_capacity(entries.len());
+    for mut entry in entries.drain(..) {
+        if !is_exited(&mut entry) {
+            kept.push(entry);
+        }
+    }
+    *entries = kept;
+}
+
+/// Game ids in order, first occurrence only (a game can be
+/// launched again while an earlier emulator still runs).
+fn unique_ids<T>(entries: &[T], game_id: impl Fn(&T) -> i64) -> Vec<i64> {
+    let mut ids: Vec<i64> = Vec::new();
+    for entry in entries {
+        let id = game_id(entry);
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// Emulator processes this client has spawned and not yet seen
+/// exit, keyed by game. Dropping a `Child` does not stop the
+/// process, so handles must be kept to know what is still running.
+#[derive(Default)]
+pub struct RunningGames(Vec<(i64, Child)>);
+
+impl RunningGames {
+    fn prune_exited(&mut self) {
+        prune_exited(&mut self.0, |(_, child)| match child.try_wait() {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            // Unknown: keep protecting the game rather than risk
+            // evicting files a live emulator still has open.
+            Err(e) => {
+                eprintln!("launch: cannot poll emulator process: {e}");
+                false
+            }
+        });
+    }
+
+    fn register(&mut self, game_id: i64, child: Child) {
+        self.prune_exited();
+        self.0.push((game_id, child));
+    }
+
+    /// Still-running game ids, pruning the ones that already exited.
+    fn protected_ids(&mut self) -> Vec<i64> {
+        self.prune_exited();
+        unique_ids(&self.0, |(id, _)| *id)
+    }
+}
+
+static RUNNING_GAMES: Mutex<RunningGames> = Mutex::new(RunningGames(Vec::new()));
+
+fn running_games() -> std::sync::MutexGuard<'static, RunningGames> {
+    RUNNING_GAMES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Remember a spawned emulator so cache eviction protects its game
+/// until the process exits (#13).
+pub fn register_running(game_id: i64, child: Child) {
+    running_games().register(game_id, child);
+}
+
+/// Game ids whose emulator is still running (exited ones are
+/// pruned). Pass these to the eviction planner as protected.
+pub fn running_game_ids() -> Vec<i64> {
+    running_games().protected_ids()
 }
 
 #[cfg(test)]
@@ -129,6 +208,22 @@ mod tests {
         assert!(pick_launch_target(&manifest(&names), &paths(&names))
             .expect("target")
             .ends_with("only.bin"));
+    }
+
+    #[test]
+    fn prune_exited_drops_exited_and_unique_ids_dedupes() {
+        // Fake entries (game id, exited?): the second element stands
+        // in for a Child that try_wait reports as exited (#13).
+        let mut entries: Vec<(i64, bool)> = vec![(1, false), (2, true), (1, false), (3, true)];
+        prune_exited(&mut entries, |(_, exited)| *exited);
+        assert_eq!(entries, vec![(1, false), (1, false)]);
+        // Relaunching a still-running game must not duplicate it in
+        // the protected set.
+        assert_eq!(unique_ids(&entries, |(id, _)| *id), vec![1]);
+        assert_eq!(
+            unique_ids::<(i64, bool)>(&[], |(id, _)| *id),
+            Vec::<i64>::new()
+        );
     }
 
     #[test]
