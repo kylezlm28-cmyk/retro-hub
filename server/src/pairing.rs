@@ -424,6 +424,8 @@ mod tests {
             root: PathBuf::from("."),
             token: Some("download-token-abc".to_string()),
             pairing: Arc::new(Mutex::new(ps)),
+            metadata: Arc::new(crate::metadata::MetadataStore::empty()),
+            online: Arc::new(crate::providers::OnlineProvider::disabled()),
         });
         let pair = |code: &'static str| {
             Request::builder()

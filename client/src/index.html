@@ -7,65 +7,134 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <!-- Plain functional view. The console look comes later; all
-         logic lives in the Rust commands, this page only renders
-         results and sends button presses. Dynamic text is always
-         inserted with textContent, never as HTML. -->
-    <header>
-      <h1>Retro Hub</h1>
-      <button id="refresh" type="button">Refresh library</button>
-    </header>
+    <!-- Console-style shell (issue #18): the focused game's art fills
+         the screen, what we know about it sits on the left, and the
+         game boxes stand on a shelf along the bottom. A opens the
+         focused game, so there is no Play button. Up reaches the
+         profile and Settings icons. All logic lives in the Rust
+         commands (plus the mock preview layer in app.js); dynamic
+         text is textContent. No inline styles (CSP). -->
+    <div id="bg" aria-hidden="true"></div>
 
-    <main>
-      <section id="games-section" aria-label="Games">
-        <p id="state-message" role="alert" hidden></p>
-        <p id="games-empty">Press Refresh to load the library from the server.</p>
-        <ul id="games"></ul>
+    <div id="app">
+      <header id="topbar">
+        <button id="profile-btn" class="top-btn" type="button" tabindex="-1">
+          <span class="avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4.2" /><path d="M3.6 25v-2.5a8.4 8.4 0 0 1 16.8 0v2.5z" /></svg></span>
+          <span id="profile-name"></span>
+        </button>
+        <button id="back-btn" class="top-btn icon" type="button" tabindex="-1" aria-label="Back" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        <div id="top-right">
+          <p id="status" role="status"></p>
+          <span id="preview-badge" hidden>Preview, sample data</span>
+          <button id="settings-btn" class="top-btn icon" type="button" tabindex="-1" aria-label="Settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="stroke" cx="12" cy="12" r="3.2" /><path class="stroke" d="M10.3 3h3.4l.5 2.6 1.7.7 2.2-1.5 2.4 2.4-1.5 2.2.7 1.7 2.6.5v3.4l-2.6.5-.7 1.7 1.5 2.2-2.4 2.4-2.2-1.5-1.7.7-.5 2.6h-3.4l-.5-2.6-1.7-.7-2.2 1.5-2.4-2.4 1.5-2.2-.7-1.7L1.7 15v-3.4l2.6-.5.7-1.7-1.5-2.2 2.4-2.4 2.2 1.5 1.7-.7z" transform="translate(.6 -.6) scale(.95)" /></svg>
+          </button>
+          <span id="clock" aria-hidden="true">--:--</span>
+        </div>
+      </header>
+
+      <section id="screen-library" class="screen" aria-label="Library">
+        <div id="shelf">
+          <div id="info">
+            <h2 id="detail-title" aria-live="polite"></h2>
+            <p id="detail-text"></p>
+            <dl id="facts"></dl>
+            <div id="job" hidden>
+              <p id="job-text"></p>
+              <div id="job-bar" aria-hidden="true"><span></span></div>
+            </div>
+          </div>
+          <ul id="games" role="listbox" aria-label="Games"></ul>
+          <div id="shelf-line" aria-hidden="true"></div>
+        </div>
+
+        <!-- Replaces the shelf when there is nothing to play: no token,
+             server unreachable, empty library, first load. -->
+        <div id="notice" role="alert" hidden>
+          <h2 id="notice-title"></h2>
+          <p id="notice-text"></p>
+          <button id="notice-btn" class="notice-btn" type="button"></button>
+        </div>
       </section>
 
-      <section id="status-section" aria-label="Status">
-        <progress id="progress" max="100" value="0" hidden></progress>
-        <p id="status" role="status">Ready.</p>
-      </section>
-
-      <section id="settings-section" aria-label="Settings">
-        <h2>Settings</h2>
+      <section id="screen-settings" class="screen" aria-label="Settings" hidden>
+        <h2 class="screen-title">Settings</h2>
         <form id="settings">
-          <label>
-            Server URL
-            <input id="server-url" type="url" placeholder="http://192.168.1.10:3000" required />
-          </label>
-          <label>
-            Pairing code (printed by the server)
-            <input id="pair-code" type="text" inputmode="numeric" autocomplete="off"
-              placeholder="4821-7730" />
-          </label>
-          <button id="pair" type="button">Pair with server</button>
-          <p class="hint">Easiest first setup: type the server URL and the one-time
-            code from the server window, then Pair. The token is saved for you
-            and never shown. Paste a token below only if your server was started
-            with RETRO_HUB_TOKEN.</p>
-          <label>
-            Token
-            <input id="token" type="password" autocomplete="off"
-              placeholder="Leave blank to keep the saved token" />
-          </label>
-          <label>
-            Xenia Canary executable
-            <input id="xenia-path" type="text" placeholder="Leave blank: downloaded automatically on first Play" />
-          </label>
-          <button id="install-xenia" type="button">Download Xenia Canary now</button>
-          <p class="hint">Xenia is fetched automatically the first time you press
-            Play (pinned version, checksum-verified). A path typed here overrides it.</p>
-          <label>
-            Cache limit (MB, 0 = unlimited)
-            <input id="cache-limit" type="number" min="0" step="1" />
-          </label>
-          <p id="cache-dir" class="hint"></p>
-          <button type="submit">Save settings</button>
+          <div class="card">
+            <h3>Server</h3>
+            <label>
+              Server URL
+              <input id="server-url" type="url" placeholder="http://127.0.0.1:3000" required />
+            </label>
+            <label>
+              Pairing code (shown in the server window)
+              <input id="pair-code" type="text" inputmode="numeric" autocomplete="off" data-osk="code"
+                placeholder="4821-7730" />
+            </label>
+            <button id="pair" type="button" class="btn">Pair with server</button>
+            <p class="hint">Type the server URL and the one-time code, then Pair.
+              The token is saved for you and never shown.</p>
+            <label>
+              Token (only if the server uses RETRO_HUB_TOKEN)
+              <input id="token" type="password" autocomplete="off"
+                placeholder="Leave blank to keep the saved token" />
+            </label>
+          </div>
+          <div class="card">
+            <h3>Emulator and storage</h3>
+            <label>
+              Xenia Canary executable
+              <input id="xenia-path" type="text" placeholder="Leave blank: downloaded with the first game" />
+            </label>
+            <button id="install-xenia" type="button" class="btn">Download Xenia Canary now</button>
+            <p class="hint">Xenia downloads by itself the first time you open a game
+              (pinned version, checksum-verified). A path typed here overrides it.</p>
+            <label>
+              Cache limit (MB, 0 = unlimited)
+              <input id="cache-limit" type="number" min="0" step="1" />
+            </label>
+            <p id="cache-dir" class="hint"></p>
+            <p id="token-state" class="hint"></p>
+            <button type="submit" class="btn btn-primary">Save settings</button>
+          </div>
         </form>
       </section>
-    </main>
+
+      <section id="screen-profile" class="screen" aria-label="Profile" hidden>
+        <h2 class="screen-title">Profile</h2>
+        <div id="profile">
+          <span class="avatar big"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4.2" /><path d="M3.6 25v-2.5a8.4 8.4 0 0 1 16.8 0v2.5z" /></svg></span>
+          <div>
+            <label>
+              Name
+              <input id="profile-input" type="text" maxlength="16" autocomplete="off" />
+            </label>
+            <p class="field-name">Color</p>
+            <div id="profile-colors"></div>
+            <p class="hint">Saved on this PC only.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+    <!-- On-screen keyboard for text fields: opens from Settings with the
+         gamepad A button. Keys are built in app.js. -->
+    <div id="osk" role="dialog" aria-modal="true" aria-label="On-screen keyboard" hidden>
+      <div class="osk-panel">
+        <p id="osk-label"></p>
+        <p id="osk-value" aria-live="polite"></p>
+        <div id="osk-keys"></div>
+        <span class="promptline osk-hints">
+          <span class="prompt"><span class="key">A</span>Type</span>
+          <span class="prompt"><span class="key">B</span>Delete</span>
+          <span class="prompt"><span class="key">X</span>Space</span>
+          <span class="prompt"><span class="key">Y</span>Shift</span>
+          <span class="prompt"><span class="key">Menu</span>Done</span>
+        </span>
+      </div>
+    </div>
+    <script src="nav.js"></script>
     <script src="app.js" defer></script>
   </body>
 </html>
