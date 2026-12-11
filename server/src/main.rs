@@ -37,6 +37,14 @@ struct AppState {
     /// cached in the metadata_cache table + local cover files.
     /// Disabled unless RETRO_HUB_METADATA_KEYLESS=1.
     keyless: std::sync::Arc<keyless::KeylessMatcher>,
+    /// Per-game locks for deferred hashing (issue #11): one lock per
+    /// game id, created on first use and kept for the server's life
+    /// (bounded by the number of games ever manifest-requested while
+    /// deferred). Concurrent first manifest calls for the same game
+    /// queue on its lock instead of hashing the file twice.
+    hash_locks: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    >,
 }
 
 impl AppState {
@@ -45,6 +53,16 @@ impl AppState {
             .lock()
             .expect("pairing lock poisoned")
             .enabled()
+    }
+
+    /// The deferred-hash lock for one game, creating it on first use.
+    fn hash_lock(&self, game_id: i64) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+        self.hash_locks
+            .lock()
+            .expect("hash lock map poisoned")
+            .entry(game_id)
+            .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 }
 
@@ -321,6 +339,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             metadata: std::sync::Arc::new(metadata_store),
             online: std::sync::Arc::new(online),
             keyless: std::sync::Arc::new(keyless),
+            hash_locks: Default::default(),
         }),
     )
     .await?;
@@ -348,6 +367,7 @@ mod tests {
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
         })
     }
 
@@ -434,6 +454,7 @@ mod tests {
             metadata: std::sync::Arc::new(store),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
         });
 
         let response = app
@@ -558,6 +579,7 @@ mod tests {
                 std::sync::Arc::new(tokio::sync::Notify::new()),
             )),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
         });
         let response = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -742,6 +764,7 @@ mod tests {
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
         });
 
         let (status, _, bytes) = get(app.clone(), &format!("/api/games/{}/detail", god.id)).await;
@@ -849,6 +872,7 @@ mod tests {
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(matcher),
+            hash_locks: Default::default(),
         });
 
         let (status, _, bytes) = get(app.clone(), "/api/games").await;
@@ -941,6 +965,7 @@ mod tests {
             metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
         });
 
         let (status, _, bytes) = get(app.clone(), "/api/systems").await;
