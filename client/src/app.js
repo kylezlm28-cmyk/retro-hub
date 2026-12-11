@@ -801,7 +801,11 @@ function renderShelf(games) {
     clip.className = "box-clip";
     box.appendChild(clip);
 
-    if (game.cover) {
+    // Only data:/blob: sources ever reach an <img> (issue #21): the
+    // Rust shell inlines server bytes that way; anything else is
+    // hidden and the game keeps its typeset cover.
+    const coverSrc = RetroNav.displayImageSrc(game.cover);
+    if (coverSrc) {
       const img = document.createElement("img");
       img.alt = "";
       img.decoding = "async";
@@ -815,13 +819,14 @@ function renderShelf(games) {
         img.replaceWith(boxFace(game));
         if (currentGames[focusedIndex] === game) paintBackdrop();
       });
-      img.src = game.cover;
+      img.src = coverSrc;
       clip.appendChild(img);
     } else {
       clip.appendChild(boxFace(game));
     }
 
-    if (game.art) new Image().src = game.art;
+    const artSrc = RetroNav.displayImageSrc(game.art);
+    if (artSrc) new Image().src = artSrc;
 
     const progress = document.createElement("div");
     progress.className = "box-progress";
@@ -854,12 +859,14 @@ function paintBackdrop() {
     setBackdrop(hexToRgb(surround), null, "stage", undefined, light);
   } else {
     const game = currentGames[focusedIndex];
+    const coverSrc = game ? RetroNav.displayImageSrc(game.cover) : null;
+    const artSrc = game ? RetroNav.displayImageSrc(game.art) : null;
     if (!game) plain();
-    else if (!game.cover) {
-      setBackdrop(hexToRgb(tileColor(game)), game.art, game.art ? "wide" : "plain",
-        game.art ? "" : systemName(game.system_id));
+    else if (!coverSrc) {
+      setBackdrop(hexToRgb(tileColor(game)), artSrc, artSrc ? "wide" : "plain",
+        artSrc ? "" : systemName(game.system_id));
     } else if (game._rgb) {
-      setBackdrop(game._rgb, game.art || game.cover, game.art ? "wide" : "cover");
+      setBackdrop(game._rgb, artSrc || coverSrc, artSrc ? "wide" : "cover");
     }
     // Cover still loading: keep the current color, its load event paints.
   }

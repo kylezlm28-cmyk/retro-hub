@@ -191,6 +191,19 @@
     }
   }
 
+  // Game image source the UI may actually render (issue #21): the
+  // Rust shell inlines server cover/art bytes as data: URLs (blob:
+  // is allowed by the CSP too), so only those schemes may reach an
+  // <img>. Anything else (a server http URL, a bare server path, an
+  // empty value) returns null and the caller hides the image and
+  // shows the typeset fallback instead. Pure, so it is unit-testable
+  // without a DOM.
+  function displayImageSrc(src) {
+    if (typeof src !== "string") return null;
+    const value = src.trim();
+    return /^(data|blob):/i.test(value) ? value : null;
+  }
+
   // Element gain for a settings object: 0 when music is off or the
   // volume is 0, else the percentage as a 0..1 gain.
   function musicGain(raw) {
@@ -216,6 +229,7 @@
     nextVolumeStep,
     musicGain,
     loadErrorCopy,
+    displayImageSrc,
   };
 
   if (typeof module !== "undefined" && module.exports) {
