@@ -169,6 +169,18 @@ pub fn scan_entries(cache_root: &Path) -> Vec<CacheEntry> {
     entries
 }
 
+/// Game ids already on this PC (issue #21): a marked game folder
+/// holding at least one byte. Partial downloads have no marker yet
+/// and empty folders hold nothing, so neither counts as cached.
+/// This is client-local knowledge, never server data.
+pub fn cached_game_ids(cache_root: &Path) -> std::collections::HashSet<i64> {
+    scan_entries(cache_root)
+        .into_iter()
+        .filter(|e| e.size_bytes > 0)
+        .map(|e| e.game_id)
+        .collect()
+}
+
 /// Evict oldest games until the cache fits the limit. Returns the
 /// evicted game ids.
 pub fn evict(cache_root: &Path, limit_bytes: u64, keep_game_id: i64) -> Vec<i64> {
@@ -266,6 +278,13 @@ mod tests {
                 modified_unix: 0,
                 sha256: None,
                 hash_state: HashState::Deferred,
+                genre: None,
+                year: None,
+                developer: None,
+                description: None,
+                cover: None,
+                art: None,
+                last_played_unix: None,
             },
             files: vec![
                 ManifestFile {
@@ -347,6 +366,30 @@ mod tests {
         remove_game(&root, 2);
         assert!(!root.join("2").exists());
         assert!(user_dir.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cached_ids_need_marker_and_content() {
+        let root = temp_root("cached");
+        // Downloaded before: marker + an actual disc file.
+        let full = root.join("3");
+        fs::create_dir_all(&full).expect("full dir");
+        fs::write(full.join("disc.iso"), b"12345").expect("disc");
+        fs::write(full.join(LAST_USED_FILE), "10").expect("marker");
+        // Marker but no content: not cached.
+        let empty = root.join("4");
+        fs::create_dir_all(&empty).expect("empty dir");
+        fs::write(empty.join(LAST_USED_FILE), "10").expect("marker");
+        // Content but no marker (interrupted download): not cached.
+        let partial = root.join("5");
+        fs::create_dir_all(&partial).expect("partial dir");
+        fs::write(partial.join("disc.iso"), b"123").expect("partial disc");
+
+        let ids = cached_game_ids(&root);
+        assert!(ids.contains(&3), "downloaded game is cached: {ids:?}");
+        assert!(!ids.contains(&4), "empty folder is not cached");
+        assert!(!ids.contains(&5), "unmarked partial is not cached");
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -1,6 +1,8 @@
 mod db;
 mod download;
+mod metadata;
 mod pairing;
+mod providers;
 mod scan;
 mod systems;
 
@@ -23,6 +25,11 @@ struct AppState {
     /// First-run pairing state (issue #5 part 3); disabled when the
     /// token comes from `RETRO_HUB_TOKEN`.
     pairing: pairing::SharedPairing,
+    /// Optional display metadata from the local sidecar (issue #21).
+    metadata: std::sync::Arc<metadata::MetadataStore>,
+    /// Opt-in no-account online metadata (issue #21 phase 2);
+    /// disabled unless RETRO_HUB_METADATA_ONLINE=1.
+    online: std::sync::Arc<providers::OnlineProvider>,
 }
 
 impl AppState {
@@ -59,16 +66,38 @@ async fn list_games(
     State(state): State<AppState>,
     Query(query): Query<GamesQuery>,
 ) -> Result<Json<Vec<Game>>, (axum::http::StatusCode, String)> {
-    db::list_games(&state.pool, query.system.as_deref())
+    let mut games = db::list_games(&state.pool, query.system.as_deref())
         .await
-        .map(Json)
         .map_err(|e| {
             eprintln!("games query failed: {e}");
             (
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 "internal error".to_string(),
             )
-        })
+        })?;
+    // Merge optional display metadata; games without an entry keep
+    // the fields absent (None fields are skipped in the JSON). The
+    // sidecar wins; the opt-in online provider (off by default)
+    // only fills fields still empty from its in-memory cache. The
+    // list never waits on the network: games still missing facts
+    // are warmed in a background task (throttled, written back
+    // once per batch) for the next listing. Downloads never
+    // depend on any of this.
+    let mut warm_items: Vec<(String, String)> = Vec::new();
+    for game in &mut games {
+        state.metadata.apply_to(game);
+        state.online.apply_cached(game);
+        if state.online.needs_warm(game) {
+            warm_items.push((game.rel_path.clone(), game.title.clone()));
+        }
+    }
+    if !warm_items.is_empty() {
+        let online = state.online.clone();
+        tokio::spawn(async move {
+            online.warm(warm_items).await;
+        });
+    }
+    Ok(Json(games))
 }
 
 fn app(state: AppState) -> Router {
@@ -78,6 +107,7 @@ fn app(state: AppState) -> Router {
         .route("/api/games", get(list_games))
         .route("/api/games/{id}/manifest", get(download::manifest))
         .route("/api/games/{id}/download", get(download::download))
+        .route("/api/games/{id}/image/{kind}", get(metadata::game_image))
         .route("/api/pair", post(pairing::pair))
         .with_state(state)
 }
@@ -141,6 +171,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             (Some(token), ps)
         }
     };
+    // Optional display metadata sidecar (issue #21 phase 1):
+    // RETRO_HUB_METADATA_FILE wins; otherwise
+    // <library>/.retro-hub/metadata.json. Missing = no metadata.
+    let metadata_path = std::env::var("RETRO_HUB_METADATA_FILE")
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(".retro-hub").join("metadata.json"));
+    let metadata_store = metadata::MetadataStore::load(&metadata_path);
+    println!("metadata sidecar: {}", metadata_path.display());
+    // Opt-in online metadata (issue #21 phase 2): off unless
+    // RETRO_HUB_METADATA_ONLINE=1. Wikidata facts are CC0.
+    let online_enabled = std::env::var("RETRO_HUB_METADATA_ONLINE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    let online_cache_path = metadata_path
+        .parent()
+        .map(|p| p.join("online-cache").join("wikidata.json"))
+        .unwrap_or_else(|| PathBuf::from("online-cache/wikidata.json"));
+    let online = providers::OnlineProvider::new(online_enabled, online_cache_path);
+    if online_enabled {
+        println!("online metadata: Wikidata (CC0) enabled, cached on disk");
+    }
+
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -154,6 +208,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             root: root.to_path_buf(),
             token,
             pairing: std::sync::Arc::new(std::sync::Mutex::new(pairing_state)),
+            metadata: std::sync::Arc::new(metadata_store),
+            online: std::sync::Arc::new(online),
         }),
     )
     .await?;
@@ -178,6 +234,8 @@ mod tests {
             root: PathBuf::from("."),
             token: None,
             pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
         })
     }
 
@@ -220,6 +278,187 @@ mod tests {
             .await
             .expect("body");
         assert!(String::from_utf8_lossy(&bytes).contains("xbox360"));
+    }
+
+    #[tokio::test]
+    async fn games_list_merges_metadata_and_image_endpoint_needs_token() {
+        use axum::http::header;
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("retro-hub-meta-api-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("covers")).expect("covers dir");
+        // Generated placeholder bytes only (never preview-covers).
+        fs::write(dir.join("covers/full.jpg"), b"fake-jpeg-bytes").expect("cover");
+        fs::write(
+            dir.join("metadata.json"),
+            r#"{"xbox360/Full.iso": {"genre": "Shooter", "year": 2007,
+                "developer": "Example Studio", "description": "One short sentence.",
+                "cover": "covers/full.jpg", "last_played_unix": 1700000100}}"#,
+        )
+        .expect("sidecar");
+
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        for (title, rel_path) in [("Full", "xbox360/Full.iso"), ("Bare", "xbox360/Bare.iso")] {
+            sqlx::query(
+                "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state)
+                 VALUES ('xbox360', ?, ?, 'file', 10, 0, NULL, 'deferred')",
+            )
+            .bind(title)
+            .bind(rel_path)
+            .execute(&pool)
+            .await
+            .expect("insert game");
+        }
+        let store = metadata::MetadataStore::load(&dir.join("metadata.json"));
+        let app = app(AppState {
+            pool: pool.clone(),
+            root: PathBuf::from("."),
+            token: Some("secret".to_string()),
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(store),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+        });
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/games?system=xbox360")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let games: Vec<Game> = serde_json::from_slice(&bytes).expect("games json");
+        assert_eq!(games.len(), 2);
+        let full = games.iter().find(|g| g.title == "Full").expect("full");
+        assert_eq!(full.genre.as_deref(), Some("Shooter"));
+        assert_eq!(full.year, Some(2007));
+        assert_eq!(full.developer.as_deref(), Some("Example Studio"));
+        assert_eq!(full.description.as_deref(), Some("One short sentence."));
+        assert_eq!(full.last_played_unix, Some(1_700_000_100));
+        assert_eq!(
+            full.cover.as_deref(),
+            Some(format!("/api/games/{}/image/cover", full.id).as_str())
+        );
+        assert_eq!(full.art, None);
+        // Server never reports the client-side `cached` field.
+        assert!(!String::from_utf8_lossy(&bytes).contains("cached"));
+        let bare = games.iter().find(|g| g.title == "Bare").expect("bare");
+        assert_eq!(bare.genre, None);
+        assert_eq!(bare.cover, None);
+        assert_eq!(bare.year, None);
+
+        let image_uri = format!("/api/games/{}/image/cover", full.id);
+        for (token, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some("secret"), StatusCode::OK),
+        ] {
+            let mut builder = Request::builder().uri(&image_uri);
+            if let Some(t) = token {
+                builder = builder.header(header::AUTHORIZATION, format!("Bearer {t}"));
+            }
+            let response = app
+                .clone()
+                .oneshot(builder.body(Body::empty()).expect("request"))
+                .await
+                .expect("response");
+            assert_eq!(response.status(), expected, "token: {token:?}");
+            if expected == StatusCode::OK {
+                assert_eq!(
+                    response.headers().get(header::CONTENT_TYPE).unwrap(),
+                    "image/jpeg"
+                );
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .expect("body");
+                assert_eq!(&bytes[..], b"fake-jpeg-bytes");
+            }
+        }
+        // Unknown kind / missing art: 404, never a filesystem leak.
+        for uri in [
+            format!("/api/games/{}/image/banner", full.id),
+            format!("/api/games/{}/image/art", full.id),
+            "/api/games/9999/image/cover".to_string(),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(&uri)
+                        .header(header::AUTHORIZATION, "Bearer secret")
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "uri {uri}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+        let _ = pool;
+    }
+
+    /// Regression (PR #22 review, Medium 2): with the online
+    /// provider enabled and nothing cached, the list must answer
+    /// from sidecar+cache (i.e. without the facts) instead of
+    /// blocking on provider fetches; warming happens in the
+    /// background for a later listing.
+    #[tokio::test]
+    async fn games_list_does_not_wait_on_online_provider() {
+        let dir =
+            std::env::temp_dir().join(format!("retro-hub-online-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        sqlx::query(
+            "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state)
+             VALUES ('xbox360', 'Uncached Game', 'xbox360/Uncached.iso', 'file', 10, 0, NULL, 'deferred')",
+        )
+        .execute(&pool)
+        .await
+        .expect("insert game");
+        let app = app(AppState {
+            pool,
+            root: PathBuf::from("."),
+            token: Some("secret".to_string()),
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            // Enabled, empty cache: an inline fetch would add
+            // fields (or at least seconds); the list must not wait.
+            online: std::sync::Arc::new(providers::OnlineProvider::new(
+                true,
+                dir.join("wikidata-cache.json"),
+            )),
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/games?system=xbox360")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let games: Vec<Game> = serde_json::from_slice(&bytes).expect("games json");
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].genre, None, "list answered without provider facts");
+        assert_eq!(games[0].year, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

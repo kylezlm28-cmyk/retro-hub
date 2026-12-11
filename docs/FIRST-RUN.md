@@ -50,6 +50,17 @@ Environment variables the server reads:
 | `RETRO_HUB_LIBRARY_DIR` | `library` | Folder scanned at startup (relative to where you run the exe). |
 | `PORT` | `3000` | Port on `http://127.0.0.1:3000`. |
 | `DATABASE_URL` | `sqlite://retro-hub.db?mode=rwc` | SQLite database file, created on first run next to where you run the exe. Delete it to force a full rescan/hash. |
+| `RETRO_HUB_METADATA_FILE` | `library\.retro-hub\metadata.json` | Optional per-game display metadata (genre, year, developer, description, cover/art image paths) keyed by library-relative path. Missing file = games show without that info. |
+| `RETRO_HUB_METADATA_ONLINE` | *(unset)* | Set `1` to also fill missing genre/year/developer/description from Wikidata (CC0 facts, no account; results cached on disk next to the metadata file). Off by default; downloads never depend on it. |
+
+Cover/art images from the sidecar must sit next to the metadata
+file (paths in it are relative to that folder). They are served
+to the client only through the paired channel and shown from an
+in-memory `data:` URL, never as a server URL. Note: with
+`RETRO_HUB_METADATA_ONLINE=1`, the server sends each game title
+that still needs facts to wikidata.org to look them up (results
+are then cached on disk; the lookup runs in the background and
+never blocks the game list or downloads).
 
 You should see a `Pairing code: ...` line, a `library scan of
 library: ...` line, and `retro-hub-server listening on
@@ -191,6 +202,17 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    problema.
 6. **Play:** baixa o Xenia se preciso, baixa o jogo para o cache
    com retomada, confere o SHA-256 e só então abre o Xenia.
+7. **Metadados (opcional):** um arquivo `metadata.json` ao lado da
+   biblioteca (`library\.retro-hub\metadata.json`, ou a variável
+   `RETRO_HUB_METADATA_FILE`) pode trazer gênero, ano, desenvolvedor,
+   descrição e capas por jogo; sem o arquivo, o jogo aparece só com
+   o nome. Com `RETRO_HUB_METADATA_ONLINE=1` o servidor também
+   completa gênero/ano/desenvolvedor/descrição pelo Wikidata
+   (fatos CC0, sem conta, com cache em disco); desligado por padrão
+   e nunca necessário para baixar ou jogar. Com essa opção ligada,
+   o título de cada jogo que ainda precisa de informações é
+   enviado ao wikidata.org; a busca roda em segundo plano e nada
+   trava por causa dela.
 
 Limites desta primeira versão: servidor e cliente na **mesma
 PC** (o servidor só escuta em `127.0.0.1`), token trafega em
