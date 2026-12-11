@@ -30,6 +30,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,11 @@ const API: &str = "https://www.wikidata.org/w/api.php";
 const USER_AGENT: &str = "RetroHub/0.1 (self-hosted local server; wikidata metadata opt-in)";
 const MIN_REQUEST_INTERVAL: Duration = Duration::from_millis(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// After a batch hit a transient failure (offline, 429/5xx,
+/// timeout), calm down this long before warming retries: while
+/// offline every refresh would otherwise stack another warm task
+/// and hammer the provider (issue #23).
+const TRANSIENT_BACKOFF: Duration = Duration::from_secs(60);
 
 /// One short description at most this many chars (char boundary safe).
 const MAX_DESCRIPTION_CHARS: usize = 300;
@@ -65,6 +71,29 @@ pub struct OnlineProvider {
     cache_path: PathBuf,
     cache: Mutex<CacheMap>,
     last_request: Mutex<Option<Instant>>,
+    /// Single-flight guard (issue #23): at most one warm batch runs
+    /// at a time, so refreshes cannot stack warmers (and two
+    /// warmers can never write the cache `.tmp` file at once).
+    warming: AtomicBool,
+    /// Earliest instant a new warm batch may start after a batch
+    /// hit a transient failure; `None` = no backoff.
+    retry_after: Mutex<Option<Instant>>,
+    retry_backoff: Duration,
+    /// Test-only gate: when set, warming waits on it before
+    /// fetching, so a test can prove the list endpoint never waits
+    /// on the provider (issue #23). Always `None` in production.
+    #[cfg(test)]
+    warm_gate: Option<std::sync::Arc<tokio::sync::Notify>>,
+}
+
+/// Releases the single-flight guard on drop, including on an early
+/// return or a panic inside the batch.
+struct WarmingGuard<'a>(&'a AtomicBool);
+
+impl Drop for WarmingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl OnlineProvider {
@@ -80,7 +109,34 @@ impl OnlineProvider {
             cache_path,
             cache: Mutex::new(cache),
             last_request: Mutex::new(None),
+            warming: AtomicBool::new(false),
+            retry_after: Mutex::new(None),
+            retry_backoff: TRANSIENT_BACKOFF,
+            #[cfg(test)]
+            warm_gate: None,
         }
+    }
+
+    /// Test-only provider whose warming blocks on `gate` before any
+    /// fetch (issue #23): a listing that (incorrectly) waited on
+    /// warming would hang, which the endpoint test detects.
+    #[cfg(test)]
+    pub fn with_warm_gate(
+        enabled: bool,
+        cache_path: PathBuf,
+        gate: std::sync::Arc<tokio::sync::Notify>,
+    ) -> Self {
+        let mut provider = OnlineProvider::new(enabled, cache_path);
+        provider.warm_gate = Some(gate);
+        provider
+    }
+
+    /// True while a transient-failure backoff is still running.
+    fn backing_off(&self) -> bool {
+        self.retry_after
+            .lock()
+            .expect("retry lock")
+            .is_some_and(|until| Instant::now() < until)
     }
 
     #[cfg(test)]
@@ -124,6 +180,7 @@ impl OnlineProvider {
     /// (a cached miss counts as decided and is not refetched).
     pub fn needs_warm(&self, game: &Game) -> bool {
         self.enabled
+            && !self.backing_off()
             && !(game.genre.is_some()
                 && game.year.is_some()
                 && game.developer.is_some()
@@ -150,7 +207,24 @@ impl OnlineProvider {
         if !self.enabled {
             return;
         }
+        // Single-flight (issue #23): a second batch while one is
+        // running returns at once instead of stacking fetchers
+        // that would also race on the cache `.tmp` write. The
+        // guard is the chosen fix for the tmp race, so the tmp
+        // name stays the fixed `<cache>.tmp`.
+        if self.warming.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let _guard = WarmingGuard(&self.warming);
+        if self.backing_off() {
+            return;
+        }
+        #[cfg(test)]
+        if let Some(gate) = &self.warm_gate {
+            gate.notified().await;
+        }
         let mut changed = false;
+        let mut transient = false;
         for (rel_path, title) in items {
             if self
                 .cache
@@ -176,11 +250,19 @@ impl OnlineProvider {
                     changed = true;
                 }
                 FetchOutcome::Transient => {
+                    transient = true;
                     eprintln!(
                         "metadata provider: transient failure, will retry on a later listing"
                     );
                 }
             }
+        }
+        // Back off after any transient failure in the batch; a
+        // fully decided batch (hits/misses only) clears any older
+        // backoff so the next listing warms right away.
+        {
+            let mut retry_after = self.retry_after.lock().expect("retry lock");
+            *retry_after = transient.then(|| Instant::now() + self.retry_backoff);
         }
         if changed {
             self.persist();
@@ -188,7 +270,9 @@ impl OnlineProvider {
     }
 
     /// Write the cache once, atomically (temp file + rename), so a
-    /// crash mid-write cannot corrupt earlier results.
+    /// crash mid-write cannot corrupt earlier results. Only ever
+    /// called from `warm_with`, whose single-flight guard keeps
+    /// two writers off the fixed `.tmp` name (issue #23).
     fn persist(&self) {
         if self.cache_path.as_os_str().is_empty() {
             return;
@@ -611,8 +695,26 @@ mod tests {
         );
         assert!(!cache_path.with_extension("json.tmp").exists());
 
-        // Second warm: only the transient game is retried; the
-        // cached hit and cached miss are not refetched.
+        // Issue #23 backoff: the transient failure arms the retry
+        // backoff, and an immediate second batch is turned away
+        // without fetching anything.
+        assert!(provider.backing_off(), "transient failure must arm backoff");
+        provider
+            .warm_with(items.clone(), |title| {
+                let calls = &calls;
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let _ = title;
+                    FetchOutcome::Found(MetadataEntry::default())
+                }
+            })
+            .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "backoff blocks the retry");
+
+        // Backoff expired (simulated by clearing the deadline):
+        // second warm retries only the transient game; the cached
+        // hit and cached miss are not refetched.
+        *provider.retry_after.lock().expect("retry lock") = None;
         provider
             .warm_with(items, |title| {
                 let calls = &calls;
@@ -631,6 +733,122 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&cache_path).expect("cache file"))
                 .expect("cache json");
         assert!(on_disk.contains_key("xbox360/Flaky.iso"));
+        assert!(!provider.backing_off(), "a decided batch clears backoff");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #23 regression: two concurrent warm batches must not
+    /// both fetch. The fetch blocks on a barrier until the test
+    /// arrives as the second party, so without the single-flight
+    /// guard the second batch fetches too (calls == 2) and this
+    /// test fails; with the guard it returns at once (calls == 1).
+    #[tokio::test]
+    async fn concurrent_warm_batches_are_single_flight() {
+        let dir = std::env::temp_dir().join(format!(
+            "retro-hub-provider-singleflight-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let provider =
+            std::sync::Arc::new(OnlineProvider::new(true, dir.join("wikidata-cache.json")));
+        let calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let items = vec![("xbox360/Blocked.iso".to_string(), "Blocked".to_string())];
+
+        let make_fetch = {
+            let calls = calls.clone();
+            let barrier = barrier.clone();
+            move |_title: String| {
+                let calls = calls.clone();
+                let barrier = barrier.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    barrier.wait().await;
+                    FetchOutcome::Transient
+                }
+            }
+        };
+        let first = {
+            let provider = provider.clone();
+            let fetch = make_fetch.clone();
+            let first_items = items.clone();
+            tokio::spawn(async move { provider.warm_with(first_items, fetch).await })
+        };
+        // Wait until the first batch is inside its (blocked) fetch.
+        for _ in 0..1000 {
+            if calls.load(Ordering::SeqCst) >= 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "first batch must be fetching"
+        );
+
+        let second = {
+            let provider = provider.clone();
+            tokio::spawn(async move {
+                provider.warm_with(items, make_fetch).await;
+            })
+        };
+        // With the guard the second batch returns without fetching
+        // (and without reaching the barrier). Without it, its
+        // fetch trips the barrier and calls becomes 2.
+        let _ = tokio::time::timeout(Duration::from_secs(5), second)
+            .await
+            .expect("second batch finishes promptly");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "single-flight guard must turn the second batch away"
+        );
+        // Release the first fetch and let its batch finish.
+        barrier.wait().await;
+        first.await.expect("first batch");
+        assert!(!provider.warming.load(Ordering::SeqCst), "guard released");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #23 regression: the cache write must stay atomic
+    /// (temp file + rename). Blocking the `.tmp` path makes the
+    /// persist fail, and the previous cache file must survive
+    /// byte-for-byte; a direct write to the cache path would
+    /// overwrite it and fail this test.
+    #[tokio::test]
+    async fn blocked_tmp_write_leaves_previous_cache_intact() {
+        let dir =
+            std::env::temp_dir().join(format!("retro-hub-provider-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let cache_path = dir.join("wikidata-cache.json");
+        let seeded = r#"{"xbox360/Old.iso":null}"#;
+        std::fs::write(&cache_path, seeded).expect("seed cache");
+        // Occupy the temp path persist() writes to.
+        let tmp = PathBuf::from(format!("{}.tmp", cache_path.display()));
+        std::fs::create_dir_all(&tmp).expect("tmp blocker dir");
+
+        let provider = OnlineProvider::new(true, cache_path.clone());
+        provider
+            .warm_with(
+                vec![("xbox360/New.iso".to_string(), "New".to_string())],
+                |_title| async {
+                    FetchOutcome::Found(MetadataEntry {
+                        genre: Some("Puzzle".to_string()),
+                        ..Default::default()
+                    })
+                },
+            )
+            .await;
+
+        assert_eq!(
+            std::fs::read_to_string(&cache_path).expect("cache file"),
+            seeded,
+            "atomic persist must not clobber the cache when the tmp write fails"
+        );
+        assert!(tmp.is_dir(), "blocker dir untouched");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
