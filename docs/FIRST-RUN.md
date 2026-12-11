@@ -82,8 +82,8 @@ http://127.0.0.1:3000`. Quick check in another PowerShell:
 
 ### Server address and home LAN
 
-By default the server listens on the loopback address only
-(`127.0.0.1`, the address that means "this same PC"), so the
+The server listens only on loopback (127.0.0.1, not
+configurable; that address means "this same PC"), so the
 simplest setup is the client on the same PC with the default
 Server URL `http://127.0.0.1:3000`.
 
@@ -230,7 +230,8 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    O código vale uma vez, por 10 minutos; reinicie o servidor
    para gerar outro. (Opcional, só na seção técnica de variáveis:
    com `RETRO_HUB_TOKEN` definida, o pareamento desliga e você
-   cola esse valor no cliente.) Ele escuta só em loopback,
+   cola esse valor no cliente.) Ele escuta só em loopback
+   (127.0.0.1, não configurável),
    `http://127.0.0.1:3000` (padrão; `PORT` troca a porta,
    `RETRO_HUB_LIBRARY_DIR` troca a pasta da biblioteca, padrão
    `library`).
@@ -273,8 +274,9 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    enviado ao wikidata.org; a busca roda em segundo plano e nada
    trava por causa dela.
 
-Limites desta primeira versão: por padrão o servidor só escuta
-em `127.0.0.1`, então cliente e servidor na **mesma PC**; para
+Limites desta primeira versão: o servidor escuta só em loopback
+(127.0.0.1, não configurável), então cliente e servidor na
+**mesma PC**; para
 outra PC na LAN doméstica, um proxy na frente do servidor (sem
 suporte e sem proteção, HTTP puro, só LAN confiável, nunca
 internet). O Play abre só jogos de Xbox 360. Se a biblioteca

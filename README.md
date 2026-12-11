@@ -11,10 +11,10 @@
 > - **Not security-hardened.** The admin web UI is read-only and has
 >   **no authentication**. It is meant for a trusted home LAN only:
 >   never expose this server to the internet. The server listens
->   on loopback by default; from another PC it is reached through
->   a reverse proxy in front of it (plain HTTP, unsupported and
->   unhardened, never internet-facing), or run the client on the
->   same PC. See `docs/FIRST-RUN.md`.
+>   only on loopback (127.0.0.1, not configurable); from another PC
+>   it is reached through a reverse proxy in front of it (plain
+>   HTTP, unsupported and unhardened, never internet-facing), or
+>   run the client on the same PC. See `docs/FIRST-RUN.md`.
 > - The Windows installer is **unsigned**; a SmartScreen warning is
 >   expected. Verify `SHA256SUMS.txt` before running anything.
 
