@@ -1,8 +1,10 @@
 # First run (Windows test build)
 
-For the first hands-on test: one Windows PC, the server and the
-client on the same machine, one Xbox 360 game. Xenia Canary is
-fetched automatically by the client (step 3).
+For the first hands-on test: one Windows PC running both the
+server and the client, one Xbox 360 game. Xenia Canary is
+fetched automatically by the client (step 3). Running the client
+on a second PC on your home network is also possible behind a
+proxy; see "Server address and home LAN" in step 1.
 
 > **Unverified yet:** this test build has not been run on a real
 > Windows install, and no real Xenia launch has been tried. The
@@ -31,15 +33,25 @@ mkdir library\xbox360
 .\retro-hub-server.exe
 ```
 
-No token to invent or type. On first start the server generates
-its own random download token, stores it in
-`retro-hub-token.txt` next to the exe (owner-only permissions;
-never printed), and prints a **pairing code** like
-`Pairing code: 4821-7730` in its window. In the client you will
-enter that code once (step 4); the client exchanges it for the
-token, stores the token itself, and never shows it. The code is
-single-use, expires after 10 minutes, and wrong guesses lock
+No pairing credential to invent or type. On first start the
+server generates its own random pairing credential, stores it
+next to the exe with owner-only permissions (never printed; see
+the environment table below for the file setting), and prints a
+**pairing code** like `Pairing code: 4821-7730`. In the client
+you enter that code once (step 4); the client exchanges it during
+pairing, stores the result itself, and never shows it. The code
+is single-use, expires after 10 minutes, and wrong guesses lock
 pairing for a few minutes; restart the server to print a new one.
+
+Where you see the pairing code depends on how the server runs:
+
+- **Console window:** the `Pairing code: ...` line appears in
+  the window, next to the `listening on ...` line.
+- **As a service:** there is no console window. Look for the same
+  `Pairing code: ...` line in the service log, that is, wherever
+  the service runner sends the server's standard output (the
+  service journal on Linux, or a redirected log file, for
+  example, on Windows). Restart the service to mint a fresh code.
 
 Environment variables the server reads:
 
@@ -68,10 +80,43 @@ http://127.0.0.1:3000`. Quick check in another PowerShell:
 `Invoke-RestMethod http://127.0.0.1:3000/health` should answer
 `status: ok`.
 
-**First-test limit:** the server binds `127.0.0.1` only, so the
-client must run on the same PC. A second PC on the LAN cannot
-reach it yet. Also, the token travels over plain HTTP on
-localhost; do not expose this server beyond your own machine.
+### Server address and home LAN
+
+The server listens only on loopback (127.0.0.1, not
+configurable; that address means "this same PC"), so the
+simplest setup is the client on the same PC with the default
+Server URL `http://127.0.0.1:3000`.
+
+To use the client from another PC on your home network, put a
+reverse proxy (a small forwarding program such as Caddy or
+nginx) in front of the server on the server PC. The proxy
+listens on the LAN and forwards every request unchanged to the
+server on loopback, for example:
+
+```text
+client PC --HTTP on home LAN--> proxy on server PC --> http://127.0.0.1:3000
+```
+
+```nginx
+server {
+    listen <proxy-port>;
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+    }
+}
+```
+
+Then enter the proxy address as the client's **Server URL**
+(step 4), for example `http://<server-pc>:<proxy-port>`. The
+client accepts a LAN address in that setting; it only checks
+that the value looks like an `http://` or `https://` URL.
+
+This path is plain HTTP, trusted home LAN only, and it is
+unsupported and unhardened: the pairing exchange and downloads
+travel unencrypted, and the proxy adds no login of its own. Never
+expose this server, directly or through a proxy, to the
+internet. If you do not want a proxy, run the client on the same
+PC as the server.
 
 ## 2. Lay out one Xbox 360 game
 
@@ -112,15 +157,18 @@ are launched from Xenia's own folder, so it finds its
 
 1. Run the `Retro Hub ...-setup.exe` installer.
 2. Open Retro Hub. In **Settings**:
-   - **Server URL:** `http://127.0.0.1:3000` (default).
-   - **Pairing code:** the code from the server window (step 1).
-     Type the Server URL + code and press **Pair with server**:
-     the client stores the token for you and never shows it.
-     (Only if you started the server with a `RETRO_HUB_TOKEN`
-     override do you paste that value into **Token** instead;
-     it is then stored plain-text in the client's local config
-     file, sent only as an `Authorization: Bearer` header, and
-     never shown back.)
+   - **Server URL:** `http://127.0.0.1:3000` (default, same PC),
+     or the proxy address from step 1 when the client runs on
+     another PC on the home LAN.
+   - **Pairing code:** the code from the server console or
+     service log (step 1). Type the Server URL + code and press
+     **Pair with server**: the client stores the pairing result
+     for you and never shows it. (Only if you started the server
+     with the `RETRO_HUB_TOKEN` override from the environment
+     table do you paste that value into **Token** instead; it is
+     then stored plain-text in the client's local config file,
+     sent only as an `Authorization: Bearer` header, and never
+     shown back.)
    - **Xenia executable:** leave blank for the automatic download
      (step 3), or type a full path to override it.
    - **Cache limit (MiB):** default `20480` (~20 GiB); `0` means
@@ -131,7 +179,10 @@ are launched from Xenia's own folder, so it finds its
 
 ## 5. Play
 
-Click **Play** on a game. The client fetches the manifest,
+**Play works for Xbox 360 games only.** SNES and GBA games can
+appear in the game list, but they do not launch yet: no emulator
+is wired up for them. Click **Play** on an Xbox 360 game. The
+client fetches the manifest,
 downloads each file into the cache with resume (an interrupted
 download continues where it stopped), verifies the SHA-256 of
 everything downloaded, and only then launches Xenia with the game
@@ -144,18 +195,19 @@ Play downloads it clean.
 
 | Symptom | Check |
 |---|---|
-| Client: "Could not load the library" | Server running? `http://127.0.0.1:3000/health` answering? Server URL in Settings exactly `http://127.0.0.1:3000`? Remember: same PC only for now. |
-| Game list empty | Server console's `library scan` line; library layout in step 2; you restarted the server after adding files; `RETRO_HUB_LIBRARY_DIR` points where you think it does. |
-| Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). If the server was started with `RETRO_HUB_TOKEN`, pairing answers 503 by design; paste that token into Settings instead. |
-| Play fails right away with an auth/503 error | Pair again with a fresh code from the server window (see above). A 503 means the server has pairing disabled via `RETRO_HUB_TOKEN`; use that exact value in the client's Token setting. |
-| Download fails or restarts from zero | Same token check; free disk space (games are several GB); if a file changed on the server mid-download the hash check discards it and the next Play re-downloads. |
-| Red box above the game list | The client now names the problem: token not set, server unreachable, 401 (wrong token), 503 (server started without `RETRO_HUB_TOKEN`), or empty library (with the expected folder layout). Follow that text first. |
+| Client: "Could not load the library" | Server running? `http://127.0.0.1:3000/health` answering on the server PC? Server URL in Settings matches how you run it: `http://127.0.0.1:3000` on the same PC, or the proxy address from step 1 on the home LAN? |
+| Game list empty | Server console or service log's `library scan` line; library layout in step 2; you restarted the server after adding files; `RETRO_HUB_LIBRARY_DIR` points where you think it does. |
+| Pairing rejected (401) or locked (429) | The code is single-use and expires after 10 minutes: restart the server to print a fresh one. Five wrong codes lock pairing for a few minutes (429). If the server was started with the `RETRO_HUB_TOKEN` override, pairing answers 503 by design; paste that override value into Settings instead (step 4). |
+| Play fails right away with an auth/503 error | Pair again with a fresh code from the server console or service log (see above). A 503 means the server has pairing disabled via the `RETRO_HUB_TOKEN` override; use that exact override value in Settings. |
+| Download fails or restarts from zero | Same pairing check; free disk space (games are several GB); if a file changed on the server mid-download the hash check discards it and the next Play re-downloads. |
+| Problem message above the game list | The client names the problem it found: pairing not done, server unreachable, 401, 503 (pairing disabled by the override above), or an empty library. Follow that text first. Exactly how an empty library is shown may vary; if no games appear, check the layout in step 2. |
 | "Xenia download failed" / checksum mismatch | Check internet access (the download is ~5 MB from GitHub). A checksum mismatch means the file changed in transit; nothing was unpacked. Press Play or the Settings button to retry. If you typed a manual Xenia path, check that file exists. |
 | Xenia opens but the game does not start | Outside Retro Hub's control for now: check Xenia's own window/log, your GPU drivers (Xenia Canary needs Vulkan or D3D12), and whether Xenia can run that game at all (per-game compatibility varies). Try launching the same file directly with `xenia_canary.exe <path>` outside Retro Hub to separate the two. |
 | Windows SmartScreen warning on the installer/exe | Expected for an unsigned test build. Verify `SHA256SUMS.txt`, then "More info → Run anyway". |
 
 Please report back: what you clicked, the exact error text, and
-the server console output. That is the test result we need.
+the server console or service log output. That is the test
+result we need.
 
 ---
 
@@ -168,14 +220,18 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    `retro-hub-server.exe` e confira o `SHA256SUMS.txt`
    (`Get-FileHash <arquivo> -Algorithm SHA256` no PowerShell).
 2. **Servidor:** numa pasta sua (ex.: `C:\retro-hub`), crie
-   `library\xbox360` e rode `.\retro-hub-server.exe`. Nenhum token
-   para inventar ou digitar: na primeira execução o servidor gera
-   o token sozinho (guardado em `retro-hub-token.txt`, nunca
-   impresso) e mostra um **código de pareamento** na janela, ex.
-   `Pairing code: 4821-7730`. O código vale uma vez, por 10
-   minutos; reinicie o servidor para gerar outro. (Opcional: com
-   `RETRO_HUB_TOKEN` definida no PowerShell, o pareamento desliga
-   e você cola esse token no cliente.) Ele escuta em
+   `library\xbox360` e rode `.\retro-hub-server.exe`. Nada de
+   credencial para inventar ou digitar: na primeira execução o
+   servidor gera a credencial de pareamento sozinho, guarda sem
+   imprimir (arquivo configurável na tabela de variáveis do texto
+   em inglês) e mostra um **código de pareamento**, ex.
+   `Pairing code: 4821-7730`, na janela do console ou, rodando
+   como serviço, na linha correspondente do log do serviço.
+   O código vale uma vez, por 10 minutos; reinicie o servidor
+   para gerar outro. (Opcional, só na seção técnica de variáveis:
+   com `RETRO_HUB_TOKEN` definida, o pareamento desliga e você
+   cola esse valor no cliente.) Ele escuta só em loopback
+   (127.0.0.1, não configurável),
    `http://127.0.0.1:3000` (padrão; `PORT` troca a porta,
    `RETRO_HUB_LIBRARY_DIR` troca a pasta da biblioteca, padrão
    `library`).
@@ -192,16 +248,20 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    nas configurações sozinho. Um caminho digitado em **Xenia
    executable** continua valendo como manual.
 5. **Cliente:** instale o setup, abra o Retro Hub e em
-   **Settings** coloque a URL `http://127.0.0.1:3000` e o código
-   de pareamento da janela do servidor, e clique em **Pair with
-   server**: o token é salvo sozinho e nunca é mostrado. Ajuste o
+   **Settings** coloque a URL `http://127.0.0.1:3000` (mesma PC;
+   para outra PC na LAN doméstica, o endereço do proxy do passo
+   1 em inglês) e o código de pareamento do console ou do log do
+   servidor, e clique em **Pair with server**: a credencial de
+   pareamento é salva sozinha e nunca é mostrada. Ajuste o
    limite do cache (padrão ~20 GiB; jogos de Xbox 360 têm vários
    GB). Se algo estiver errado (sem pareamento, servidor
    desligado, código recusado 401, pareamento bloqueado 429,
-   biblioteca vazia), uma caixa vermelha acima da lista explica o
-   problema.
-6. **Play:** baixa o Xenia se preciso, baixa o jogo para o cache
-   com retomada, confere o SHA-256 e só então abre o Xenia.
+   biblioteca vazia), a mensagem do cliente explica o problema;
+   siga esse texto primeiro.
+6. **Play:** funciona só para Xbox 360; SNES e GBA podem aparecer
+   na lista, mas ainda não abrem. Baixa o Xenia se preciso, baixa
+   o jogo para o cache com retomada, confere o SHA-256 e só então
+   abre o Xenia.
 7. **Metadados (opcional):** um arquivo `metadata.json` ao lado da
    biblioteca (`library\.retro-hub\metadata.json`, ou a variável
    `RETRO_HUB_METADATA_FILE`) pode trazer gênero, ano, desenvolvedor,
@@ -214,10 +274,15 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    enviado ao wikidata.org; a busca roda em segundo plano e nada
    trava por causa dela.
 
-Limites desta primeira versão: servidor e cliente na **mesma
-PC** (o servidor só escuta em `127.0.0.1`), token trafega em
-HTTP puro no localhost, e nada disso foi testado ainda numa
-instalação Windows real nem com um Xenia de verdade. Se falhar,
-anote o erro exato, o passo em que falhou e a saída do console
-do servidor; a tabela "If something fails" acima ajuda a
+Limites desta primeira versão: o servidor escuta só em loopback
+(127.0.0.1, não configurável), então cliente e servidor na
+**mesma PC**; para
+outra PC na LAN doméstica, um proxy na frente do servidor (sem
+suporte e sem proteção, HTTP puro, só LAN confiável, nunca
+internet). O Play abre só jogos de Xbox 360. Se a biblioteca
+estiver vazia, siga a mensagem do cliente e confira o layout do
+passo 3. Nada disso foi testado ainda numa instalação Windows
+real nem com um Xenia de verdade. Se falhar, anote o erro exato,
+o passo em que falhou e a saída do console ou do log do
+servidor; a tabela "If something fails" acima ajuda a
 diagnosticar.
