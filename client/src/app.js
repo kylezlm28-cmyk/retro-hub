@@ -15,10 +15,10 @@ const realListen = window.__TAURI__?.event?.listen;
 const isPreview = !realInvoke;
 
 // `cover` is an optional field (relative image path). When it is
-// absent the tile falls back to the title typeset on a color. The
-// preview build ships a few third-party boxarts under covers/ for
-// design mockups only (client/preview-covers/, copied by
-// build-preview.sh, never part of the app bundle).
+// absent the tile falls back to the title typeset on a color —
+// the neutral slot. Real covers arrive from the server at runtime
+// (scraper/sidecar metadata), never from files bundled here, so
+// the preview mock games below intentionally carry no cover/art.
 // `cached` is optional too: true/false when the backend knows whether
 // the game is already on this PC. Absent = the line stays silent.
 // `art` (wide picture), `genre`, `year`, `developer`, `description` and
@@ -27,26 +27,26 @@ const MOCK_GAMES = [
   { id: 1, title: "Halo 3", system_id: "xbox360", size_bytes: 7300000000, hash_state: "done", cached: true,
     genre: "Shooter", year: 2007, developer: "Bungie", last_played_unix: Math.floor(Date.now() / 1000) - 172800,
     description: "Master Chief returns to Earth to stop the Covenant and end the war." },
-  { id: 2, title: "Bayonetta", system_id: "xbox360", size_bytes: 6900000000, hash_state: "done", cached: true, cover: "covers/bayonetta.png",
-    genre: "Action", year: 2009, developer: "PlatinumGames", art: "covers/bayonetta-art.jpg", last_played_unix: Math.floor(Date.now() / 1000) - 18000,
+  { id: 2, title: "Bayonetta", system_id: "xbox360", size_bytes: 6900000000, hash_state: "done", cached: true,
+    genre: "Action", year: 2009, developer: "PlatinumGames", last_played_unix: Math.floor(Date.now() / 1000) - 18000,
     description: "A witch with guns on her heels fights angels to recover her lost memory." },
-  { id: 3, title: "Portal 2", system_id: "xbox360", size_bytes: 6500000000, hash_state: "deferred", cached: false, cover: "covers/portal-2.png",
-    genre: "Puzzle", year: 2011, developer: "Valve", art: "covers/portal-2-art.jpg",
+  { id: 3, title: "Portal 2", system_id: "xbox360", size_bytes: 6500000000, hash_state: "deferred", cached: false,
+    genre: "Puzzle", year: 2011, developer: "Valve",
     description: "Bend space with a portal gun to escape the ruins of Aperture Science, alone or with a friend." },
-  { id: 4, title: "Dead Rising", system_id: "xbox360", size_bytes: 5800000000, hash_state: "done", cached: false, cover: "covers/dead-rising.png",
-    genre: "Action", year: 2006, developer: "Capcom", art: "covers/dead-rising-art.jpg",
+  { id: 4, title: "Dead Rising", system_id: "xbox360", size_bytes: 5800000000, hash_state: "done", cached: false,
+    genre: "Action", year: 2006, developer: "Capcom",
     description: "A photojournalist has 72 hours to survive a shopping mall full of zombies." },
   { id: 5, title: "Fable II", system_id: "xbox360", size_bytes: 6200000000, hash_state: "deferred", cached: false,
     genre: "Role-playing", year: 2008, developer: "Lionhead Studios",
     description: "Grow from a street child into the hero, or the villain, of Albion." },
-  { id: 6, title: "Catherine", system_id: "xbox360", size_bytes: 7600000000, hash_state: "done", cached: false, cover: "covers/catherine.png",
-    genre: "Puzzle", year: 2011, developer: "Atlus", art: "covers/catherine-art.jpg",
+  { id: 6, title: "Catherine", system_id: "xbox360", size_bytes: 7600000000, hash_state: "done", cached: false,
+    genre: "Puzzle", year: 2011, developer: "Atlus",
     description: "Climb collapsing towers by night, and sort out your love life by day." },
-  { id: 7, title: "Dead or Alive 5", system_id: "xbox360", size_bytes: 6800000000, hash_state: "done", cached: true, cover: "covers/doa5.png",
-    genre: "Fighting", year: 2012, developer: "Team Ninja", art: "covers/doa5-art.jpg", last_played_unix: Math.floor(Date.now() / 1000) - 777600,
+  { id: 7, title: "Dead or Alive 5", system_id: "xbox360", size_bytes: 6800000000, hash_state: "done", cached: true,
+    genre: "Fighting", year: 2012, developer: "Team Ninja", last_played_unix: Math.floor(Date.now() / 1000) - 777600,
     description: "Fast martial arts bouts in arenas that fall apart around the fighters." },
-  { id: 8, title: "Final Fantasy XIII", system_id: "xbox360", size_bytes: 11000000000, hash_state: "done", cached: false, cover: "covers/ffxiii.png",
-    genre: "Role-playing", year: 2010, developer: "Square Enix", art: "covers/ffxiii-art.jpg",
+  { id: 8, title: "Final Fantasy XIII", system_id: "xbox360", size_bytes: 11000000000, hash_state: "done", cached: false,
+    genre: "Role-playing", year: 2010, developer: "Square Enix",
     description: "Lightning and five strangers turn against the gods who marked them." },
 ];
 // Preview only: more systems, to design the system picker. Facts are
