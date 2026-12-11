@@ -56,7 +56,11 @@ Environment variables the server reads:
 Cover/art images from the sidecar must sit next to the metadata
 file (paths in it are relative to that folder). They are served
 to the client only through the paired channel and shown from an
-in-memory `data:` URL, never as a server URL.
+in-memory `data:` URL, never as a server URL. Note: with
+`RETRO_HUB_METADATA_ONLINE=1`, the server sends each game title
+that still needs facts to wikidata.org to look them up (results
+are then cached on disk; the lookup runs in the background and
+never blocks the game list or downloads).
 
 You should see a `Pairing code: ...` line, a `library scan of
 library: ...` line, and `retro-hub-server listening on
@@ -205,7 +209,10 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    o nome. Com `RETRO_HUB_METADATA_ONLINE=1` o servidor também
    completa gênero/ano/desenvolvedor/descrição pelo Wikidata
    (fatos CC0, sem conta, com cache em disco); desligado por padrão
-   e nunca necessário para baixar ou jogar.
+   e nunca necessário para baixar ou jogar. Com essa opção ligada,
+   o título de cada jogo que ainda precisa de informações é
+   enviado ao wikidata.org; a busca roda em segundo plano e nada
+   trava por causa dela.
 
 Limites desta primeira versão: servidor e cliente na **mesma
 PC** (o servidor só escuta em `127.0.0.1`), token trafega em

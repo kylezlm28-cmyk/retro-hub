@@ -132,7 +132,18 @@ pub struct ClientGame {
 }
 
 /// Largest cover/art the client will inline as a data URL.
-const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Data URLs already fetched, keyed by server image path (which
+/// embeds the game id), so a Refresh does not refetch covers that
+/// are already loaded. Bounded loosely: cleared when full.
+static IMAGE_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, String>>,
+> = std::sync::OnceLock::new();
+
+fn image_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    IMAGE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
 
 const IMAGE_MIMES: [&str; 5] = [
     "image/jpeg",
@@ -207,6 +218,14 @@ async fn fetch_image_data_url(cfg: &ClientConfig, server_path: &str) -> Option<S
     if !is_safe_image_path(server_path) {
         return None;
     }
+    if let Some(hit) = image_cache()
+        .lock()
+        .expect("image cache lock")
+        .get(server_path)
+        .cloned()
+    {
+        return Some(hit);
+    }
     let client = client().ok()?;
     let url = format!("{}{server_path}", cfg.server_url);
     let response = authed(client.get(url), cfg).send().await.ok()?;
@@ -226,7 +245,13 @@ async fn fetch_image_data_url(cfg: &ClientConfig, server_path: &str) -> Option<S
         })
         .filter(|m| IMAGE_MIMES.contains(&m.as_str()))?;
     let bytes = response.bytes().await.ok()?;
-    data_url(&mime, &bytes)
+    let url = data_url(&mime, &bytes)?;
+    let mut cache = image_cache().lock().expect("image cache lock");
+    if cache.len() >= 512 {
+        cache.clear();
+    }
+    cache.insert(server_path.to_string(), url.clone());
+    Some(url)
 }
 
 /// The list the UI gets: server games + optional metadata, images
@@ -625,7 +650,9 @@ mod tests {
         let addr = listener.local_addr().expect("addr");
         let handle = tokio::spawn(async move {
             let mut seen = Vec::new();
-            for _ in 0..3 {
+            // Two list calls: list+cover+art, then list+art again
+            // (the loaded cover comes from the client image cache).
+            for _ in 0..5 {
                 let (mut socket, _) = listener.accept().await.expect("accept");
                 let mut buf = vec![0u8; 8192];
                 let mut request = Vec::new();
@@ -693,6 +720,16 @@ mod tests {
         let games = list_games_for_ui(&cfg, Some("xbox360"), &root)
             .await
             .expect("ui list");
+        // Second listing (Refresh): the already-loaded cover must
+        // come from the client image cache, not the server again.
+        let games_again = list_games_for_ui(&cfg, Some("xbox360"), &root)
+            .await
+            .expect("ui list again");
+        assert_eq!(
+            games_again[0].game.cover.as_deref(),
+            Some("data:image/jpeg;base64,/9j/"),
+            "cover still inlined on refresh"
+        );
         let requests = server.await.expect("server");
         let _ = std::fs::remove_dir_all(&root);
 
@@ -727,9 +764,18 @@ mod tests {
         assert!(json.contains("\"genre\":\"Shooter\""), "{json}");
         assert!(json.contains("data:image/jpeg;base64,/9j/"), "{json}");
 
-        // Exactly 3 requests (list + cover + art): the hostile cover
-        // was never fetched, and the image fetch carried the token.
-        assert_eq!(requests.len(), 3, "requests: {requests:?}");
+        // Exactly 5 requests (list+cover+art, then list+art): the
+        // hostile cover was never fetched, the cover was fetched
+        // only once across both listings, and it carried the token.
+        assert_eq!(requests.len(), 5, "requests: {requests:?}");
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.contains("/image/cover"))
+                .count(),
+            1,
+            "loaded cover is not refetched on refresh: {requests:?}"
+        );
         assert!(
             requests.iter().all(|r| !r.contains("evil.example")),
             "no request to the hostile URL: {requests:?}"

@@ -37,8 +37,8 @@ use crate::download;
 use crate::AppState;
 
 /// Largest image served to the client (covers are a few hundred KB;
-/// 16 MiB leaves headroom for wide art without unbounded reads).
-pub const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+/// 4 MiB leaves headroom for wide art without unbounded reads).
+pub const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MetadataEntry {

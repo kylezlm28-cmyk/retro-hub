@@ -78,11 +78,24 @@ async fn list_games(
     // Merge optional display metadata; games without an entry keep
     // the fields absent (None fields are skipped in the JSON). The
     // sidecar wins; the opt-in online provider (off by default)
-    // only fills fields still empty, quietly, from its disk cache
-    // or Wikidata. Downloads never depend on it.
+    // only fills fields still empty from its in-memory cache. The
+    // list never waits on the network: games still missing facts
+    // are warmed in a background task (throttled, written back
+    // once per batch) for the next listing. Downloads never
+    // depend on any of this.
+    let mut warm_items: Vec<(String, String)> = Vec::new();
     for game in &mut games {
         state.metadata.apply_to(game);
-        state.online.fill_missing(game).await;
+        state.online.apply_cached(game);
+        if state.online.needs_warm(game) {
+            warm_items.push((game.rel_path.clone(), game.title.clone()));
+        }
+    }
+    if !warm_items.is_empty() {
+        let online = state.online.clone();
+        tokio::spawn(async move {
+            online.warm(warm_items).await;
+        });
     }
     Ok(Json(games))
 }
@@ -391,6 +404,61 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&dir);
         let _ = pool;
+    }
+
+    /// Regression (PR #22 review, Medium 2): with the online
+    /// provider enabled and nothing cached, the list must answer
+    /// from sidecar+cache (i.e. without the facts) instead of
+    /// blocking on provider fetches; warming happens in the
+    /// background for a later listing.
+    #[tokio::test]
+    async fn games_list_does_not_wait_on_online_provider() {
+        let dir =
+            std::env::temp_dir().join(format!("retro-hub-online-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        sqlx::query(
+            "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state)
+             VALUES ('xbox360', 'Uncached Game', 'xbox360/Uncached.iso', 'file', 10, 0, NULL, 'deferred')",
+        )
+        .execute(&pool)
+        .await
+        .expect("insert game");
+        let app = app(AppState {
+            pool,
+            root: PathBuf::from("."),
+            token: Some("secret".to_string()),
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            // Enabled, empty cache: an inline fetch would add
+            // fields (or at least seconds); the list must not wait.
+            online: std::sync::Arc::new(providers::OnlineProvider::new(
+                true,
+                dir.join("wikidata-cache.json"),
+            )),
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/games?system=xbox360")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let games: Vec<Game> = serde_json::from_slice(&bytes).expect("games json");
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].genre, None, "list answered without provider facts");
+        assert_eq!(games[0].year, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
