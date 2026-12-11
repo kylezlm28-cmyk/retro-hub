@@ -28,7 +28,8 @@
 //!
 //! Outbound safety: every fetch is streamed with a hard byte cap
 //! (`MAX_IMAGE_BYTES` for covers, `MAX_JSON_BYTES` for Hasheous),
-//! never buffered whole first; redirects are not followed. Cover
+//! never buffered whole first; Hasheous follows no redirects and
+//! thumbnails follow only same-host ones (issue #45, L9). Cover
 //! bytes must sniff as a real image, cover files live under one
 //! server-owned dir named by hash (never by user input), and ROM
 //! files are only ever read. Transient failures (offline, 5xx,
@@ -555,11 +556,41 @@ fn parse_hasheous(json: &serde_json::Value) -> Result<HasheousHit, ()> {
 /// Shared outbound client settings: short timeout and redirects
 /// never followed (a 3xx is surfaced to the caller as a transient
 /// outcome, so hashes/names never leak to a redirect target).
+/// This is the Hasheous client; thumbnails use
+/// `thumbnail_client` below (issue #45, L9).
 fn outbound_client() -> Result<reqwest::Client, ()> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| ())
+}
+
+/// Thumbnail client (issue #45, L9): same timeout/UA, but follows
+/// redirects only to the same host as the original URL (at most
+/// 5 hops), so a legitimate CDN 301/302 on the thumbnail host
+/// lands instead of reading as transient forever. A cross-host
+/// redirect stops here and surfaces as the 3xx response
+/// (transient at the caller, bounded by the L7 attempt cap);
+/// canonical names never leak to another host.
+fn thumbnail_client(url: &str) -> Result<reqwest::Client, ()> {
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .ok_or(())?;
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.stop();
+            }
+            match attempt.url().host_str() {
+                Some(h) if h == host.as_str() => attempt.follow(),
+                _ => attempt.stop(),
+            }
+        }))
         .build()
         .map_err(|_| ())
 }
@@ -662,7 +693,7 @@ async fn fetch_thumbnail(system_id: &str, canonical_name: &str) -> ThumbOutcome 
 }
 
 async fn fetch_thumbnail_url(url: &str) -> ThumbOutcome {
-    let client = match outbound_client() {
+    let client = match thumbnail_client(url) {
         Ok(c) => c,
         Err(()) => return ThumbOutcome::Transient,
     };
@@ -1735,6 +1766,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Issue #45, L10: startup housekeeping drops leftover
+    /// `*.tmp` cover writes and keeps real covers.
+    #[tokio::test]
+    async fn init_store_removes_leftover_tmp_cover_writes() {
+        let root = tmpdir("init-tmp");
+        let covers = root.join("covers");
+        std::fs::create_dir_all(&covers).expect("mkdir");
+        std::fs::write(covers.join("keep.png"), b"png-bytes").expect("keep");
+        std::fs::write(covers.join("abc123.png.tmp"), b"partial").expect("tmp png");
+        std::fs::write(covers.join("orphan.tmp"), b"partial").expect("tmp orphan");
+        let matcher = KeylessMatcher::with_dats(covers.clone(), DatIndex::default());
+        let pool = memory_pool().await;
+        matcher.init_store(&pool).await;
+        assert!(
+            !covers.join("abc123.png.tmp").exists(),
+            "leftover cover tmp removed at startup"
+        );
+        assert!(
+            !covers.join("orphan.tmp").exists(),
+            "any leftover .tmp removed at startup"
+        );
+        assert!(covers.join("keep.png").exists(), "real cover kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #45, L10: startup housekeeping enforces the cover
+    /// store cap once (oldest first), via `init_store`.
+    #[tokio::test]
+    async fn init_store_enforces_cover_cap_at_startup() {
+        let root = tmpdir("init-cap");
+        let covers = root.join("covers");
+        std::fs::create_dir_all(&covers).expect("mkdir");
+        // Sparse files: metadata length is what the cap reads, so
+        // 600 MiB of store costs no real disk writes.
+        let sparse = |name: &str| {
+            let f = std::fs::File::create(covers.join(name)).expect("create");
+            f.set_len(300 * 1024 * 1024).expect("sparse size");
+        };
+        sparse("old.png");
+        sparse("new.png");
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(covers.join("old.png"))
+            .expect("open old")
+            .set_modified(old)
+            .expect("age old.png");
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(covers.join("new.png"))
+            .expect("open new")
+            .set_modified(std::time::SystemTime::now())
+            .expect("stamp new.png");
+        let matcher = KeylessMatcher::with_dats(covers.clone(), DatIndex::default());
+        let pool = memory_pool().await;
+        matcher.init_store(&pool).await;
+        assert!(
+            !covers.join("old.png").exists(),
+            "oldest cover evicted by the startup cap pass"
+        );
+        let remaining = std::fs::metadata(covers.join("new.png")).expect("new meta");
+        assert!(remaining.is_file(), "newest cover kept");
+        assert!(
+            remaining.len() <= MAX_CACHE_BYTES,
+            "store within cap after startup pass"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn dat_scanner_ignores_gameboy_lookalikes() {
         let text = r#"<datafile><gameboy name="FakeGame"><rom name="Fake (USA).sfc" crc="00000001"/></gameboy><game name="Real"><rom name="Real (USA).sfc" crc="00000002"/></game></datafile>"#;
@@ -1857,6 +1957,77 @@ mod tests {
         )
     }
 
+    /// Loopback redirector for the L9 tests: serves `requests`
+    /// requests; any path other than `/target` answers 301 to
+    /// `http://{target_host}:{port}/target`, and `/target`
+    /// answers 200 with PNG bytes. Returns the start URL, the
+    /// PNG bytes, a hit counter, and the server task handle.
+    async fn serve_redirector(
+        requests: usize,
+        target_host: &str,
+    ) -> (
+        String,
+        Vec<u8>,
+        std::sync::Arc<AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let port = addr.port();
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let handle = {
+            let hits = hits.clone();
+            let png = png.clone();
+            let target_host = target_host.to_string();
+            tokio::spawn(async move {
+                for _ in 0..requests {
+                    let Ok((mut sock, _)) = listener.accept().await else {
+                        return;
+                    };
+                    let mut buf = [0u8; 1024];
+                    let mut req: Vec<u8> = Vec::new();
+                    loop {
+                        match sock.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => {
+                                req.extend_from_slice(&buf[..n]);
+                                if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let text = String::from_utf8_lossy(&req);
+                    let path = text.split_whitespace().nth(1).unwrap_or("");
+                    let response = if path.starts_with("/target") {
+                        let mut r = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+                            png.len()
+                        )
+                        .into_bytes();
+                        r.extend_from_slice(&png);
+                        r
+                    } else {
+                        format!(
+                            "HTTP/1.1 301 Moved Permanently\r\nLocation: http://{target_host}:{port}/target\r\nContent-Length: 0\r\n\r\n"
+                        )
+                        .into_bytes()
+                    };
+                    if sock.write_all(&response).await.is_err() {
+                        return;
+                    }
+                    let _ = sock.shutdown().await;
+                }
+            })
+        };
+        (format!("http://{addr}/start"), png, hits, handle)
+    }
+
     fn chunked_response(body: &[u8], chunk: usize) -> Vec<u8> {
         let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         for part in body.chunks(chunk) {
@@ -1915,6 +2086,53 @@ mod tests {
             .await
             .expect("redirect surfaces, not followed");
         assert_eq!(status, 302);
+    }
+
+    /// Issue #45, L9: a same-host 301 from the thumbnail CDN is
+    /// followed and lands the cover instead of reading transient.
+    #[tokio::test]
+    async fn thumbnail_same_host_redirect_is_followed() {
+        let (url, png, hits, server) = serve_redirector(2, "127.0.0.1").await;
+        match fetch_thumbnail_url(&url).await {
+            ThumbOutcome::Found(bytes) => assert_eq!(bytes, png),
+            ThumbOutcome::NoHit => panic!("same-host redirect must land, got NoHit"),
+            ThumbOutcome::Transient => {
+                panic!("same-host redirect must land, got Transient")
+            }
+        }
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("redirector finishes")
+            .expect("redirector task");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            2,
+            "redirect request then target request"
+        );
+    }
+
+    /// Issue #45, L9: a cross-host redirect is not followed; the
+    /// 3xx surfaces as transient (bounded by the L7 attempt cap)
+    /// and the target is never requested from us.
+    #[tokio::test]
+    async fn thumbnail_cross_host_redirect_is_not_followed() {
+        let (url, _png, hits, server) = serve_redirector(1, "localhost").await;
+        match fetch_thumbnail_url(&url).await {
+            ThumbOutcome::Transient => {}
+            ThumbOutcome::Found(_) => {
+                panic!("cross-host redirect must not be followed")
+            }
+            ThumbOutcome::NoHit => panic!("cross-host redirect must not read as NoHit"),
+        }
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("redirector finishes")
+            .expect("redirector task");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "only the original request, no cross-host follow"
+        );
     }
 
     #[tokio::test]
