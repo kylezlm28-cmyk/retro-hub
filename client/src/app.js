@@ -333,13 +333,13 @@ function sysInfo(id) {
 const STAGE_ROOMS = {
   xbox360: ["#10301a", "#4f8f46"],
   snes: ["#3a3236", "#9a8d92"],
-  gba: ["#140d3c", "#2b1f78"],
+  gba: ["#140d3c", "#7388dc"],
   ps1: ["#3a1d12", "#a85a36"],
   ps2: ["#1d5199", "#aad0fb"],
   n64: ["#0f3333", "#3a9088"],
   genesis: ["#5a1a2e", "#ffc2d2"],
   nes: ["#3a2c0a", "#9a7a2c"],
-  gamecube: ["#2e1240", "#8a44a8"],
+  gamecube: ["#2e1240", "#b48ad4"],
 };
 function setBackdrop(rgb, art, kind, word, stageLight) {
   const color = "rgb(" + (kind === "menu" || kind === "stage" ? rgb : roomColor(rgb, 0.19)).join(",") + ")";
@@ -635,7 +635,7 @@ function countText(n) {
 
 function systemCount(sys) {
   const here = sys.games.filter((g) => g.cached === true || g.id === startedId).length;
-  return {games: countText(sys.games.length), local: here ? here + " on this PC" : "None on this PC"};
+  return {games: countText(sys.games.length), local: here + " on this PC"};
 }
 
 function fillFacts(list, facts) {
@@ -707,6 +707,8 @@ function selectSystem(index, swap) {
   const counts = sys ? systemCount(sys) : {games: "", local: ""};
   sysGameCount.textContent = counts.games;
   sysLocalCount.textContent = counts.local;
+  // R7c: a zero local count sits quieter than a real one.
+  sysLocalCount.parentElement.classList.toggle("is-none", !!sys && !/^[1-9]/.test(counts.local));
   sysText.textContent = !sys ? "" : playedAt(lead)
     ? "Last played: " + lead.title + " (" + playedText(lead) + ")"
     : "Nothing played yet";
@@ -758,7 +760,12 @@ function boxSize(info) {
 let shelfBoxW = 278;
 
 function renderGames(games) {
-  const keepSystem = activeSystem || (systems[sysIndex] && systems[sysIndex].id);
+  // On the systems screen the focused system (sysIndex) wins over a
+  // previously opened one (#30): back from a library, the focus must
+  // stay where the user left it, not jump to the old library.
+  const keepSystem = currentScreen === "systems"
+    ? (systems[sysIndex] && systems[sysIndex].id)
+    : activeSystem;
   allGames = games;
   buildSystems();
   const kept = systems.findIndex((s) => s.id === keepSystem);
@@ -1706,7 +1713,13 @@ function goBack() {
   if (busy) return;
   if (!isHome(currentScreen)) goHome();
   else if (topIndex() >= 0) document.activeElement.blur();
-  else if (currentScreen === "library") navigate("systems", "back");
+  else if (currentScreen === "library") {
+    // No library is open on the systems screen (#30): clear the old
+    // one so a refresh keeps the focused system instead of jumping
+    // back to the library just left.
+    activeSystem = null;
+    navigate("systems", "back");
+  }
 }
 
 // A / Enter on the focused item: open the system, or start the game.
@@ -1813,12 +1826,21 @@ function pollGamepad() {
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3)) oskAction("shift");
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) closeOsk(true);
   } else {
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && currentScreen === "library" && !playing) {
+    // Y refreshes on both home screens (#30), like the R key.
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing) {
       refreshGames();
     }
-    // LB / RB: the previous / next system, from inside a library.
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4)) switchSystem(-1);
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5)) switchSystem(1);
+    // LB / RB: the previous / next system. Inside a library that
+    // switches shelf (#30: on the systems screen it moves the focus,
+    // wrapping like the D-pad, so the legend can show it there too).
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4)) {
+      if (currentScreen === "library") switchSystem(-1);
+      else if (currentScreen === "systems") handleDirection("left");
+    }
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5)) {
+      if (currentScreen === "library") switchSystem(1);
+      else if (currentScreen === "systems") handleDirection("right");
+    }
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy) {
       if (cacheOpen) closeCache();
       else if (isHome(currentScreen)) openSettings();

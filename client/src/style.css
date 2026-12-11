@@ -1380,10 +1380,11 @@ button.menu-row:focus .row-value { color: #344940; }
 .bg-layer.stage {
   background-image:
     linear-gradient(to bottom, transparent 51%, rgb(0 0 0 / .12) 67%, rgb(0 0 0 / .50) 100%),
-    radial-gradient(ellipse 63% 62% at 50% 39%, var(--stage-light) 0%, transparent 84%);
+    radial-gradient(ellipse 80% 76% at 50% 40%, var(--stage-light) 0%, var(--stage-light) 34%, transparent 94%);
 }
 #screen-systems .stage-floor { display: none; }
-#screen-systems .stage-item.side { opacity: .70; }
+#screen-systems .stage-item.side { opacity: .86; }
+#screen-systems .stage-item { top: calc(var(--u) * 116); }
 #screen-systems .stage-item::after {
   left: calc(50% - var(--u) * var(--shadow-half, 319) * .74);
   width: calc(2 * var(--u) * var(--shadow-half, 319) * .74);
@@ -1393,7 +1394,7 @@ button.menu-row:focus .row-value { color: #344940; }
   background: rgb(0 0 0 / .46);
 }
 #screen-systems .stage-info {
-  top: calc(var(--u) * 740);
+  top: calc(var(--u) * 716);
   left: calc(var(--u) * 96);
   right: calc(var(--u) * 96);
 }
@@ -1434,30 +1435,33 @@ button.menu-row:focus .row-value { color: #344940; }
   margin-top: calc(var(--u) * 14);
 }
 .stage-dots {
-  bottom: calc(var(--u) * 59);
+  left: auto;
+  right: calc(var(--u) * 80);
+  justify-content: flex-end;
+  bottom: calc(var(--u) * 74);
   align-items: center;
-  gap: calc(var(--u) * 6);
+  gap: calc(var(--u) * 4);
 }
 .stage-dots span,
 .stage-dots span.on {
   display: grid;
   place-items: center;
-  height: calc(var(--u) * 14);
-  width: calc(var(--u) * 29);
+  height: calc(var(--u) * 18);
+  width: calc(var(--u) * 40);
   background: transparent;
   transform: none;
   opacity: 1;
 }
 .stage-dots span::before {
   content: "";
-  width: calc(var(--u) * 12);
-  height: calc(var(--u) * 11);
+  width: calc(var(--u) * 16);
+  height: calc(var(--u) * 16);
   border-radius: calc(var(--u) * 8);
   background: #fff;
-  opacity: .44;
+  opacity: .5;
   transition: transform var(--ring), opacity var(--ring);
 }
-.stage-dots span.on::before { transform: scaleX(2.15); opacity: 1; }
+.stage-dots span.on::before { transform: scaleX(2.5); opacity: 1; }
 #app:has(#screen-systems:not([hidden])) #topbar .top-btn:not(:focus) {
   background: rgb(0 0 0 / .35);
 }
@@ -1465,19 +1469,30 @@ button.menu-row:focus .row-value { color: #344940; }
   .stage-dots span::before { transition: none; }
 }
 
-/* Legend (QA 7): bottom left, hidden while the top bar shows its own. */
+/* Legend: bottom left, larger (R7c); the main action is the brightest
+   item. Hidden while the top bar shows its own. */
 #screen-systems .stage-legend {
   position: absolute;
   left: calc(var(--u) * 96);
-  bottom: calc(var(--u) * 41);
-  height: calc(var(--u) * 38);
-  gap: calc(var(--u) * 34);
-  color: rgb(255 255 255 / .72);
+  bottom: calc(var(--u) * 56);
+  height: calc(var(--u) * 52);
+  gap: calc(var(--u) * 40);
+  color: rgb(255 255 255 / .86);
+  font-size: calc(var(--u) * 32);
+  font-weight: 600;
 }
+#screen-systems .stage-legend > span { gap: calc(var(--u) * 12); }
+#screen-systems .stage-legend > span:first-child { color: #fff; font-size: calc(var(--u) * 34); font-weight: 700; }
 #app:has(#topbar .top-btn:focus) .stage-legend { visibility: hidden; }
-.stage-legend kbd { background: rgb(0 0 0 / .30); border-color: rgb(255 255 255 / .42); }
-.stage-legend kbd.arrows { min-width: calc(var(--u) * 38); padding: 0; }
-.stage-legend kbd.arrows svg { width: calc(var(--u) * 16); height: calc(var(--u) * 16); fill: currentColor; }
+.stage-legend kbd { background: rgb(0 0 0 / .34); border-color: rgb(255 255 255 / .5); min-width: calc(var(--u) * 48); min-height: calc(var(--u) * 48); border-radius: calc(var(--u) * 8); }
+.stage-legend kbd.key-a { border-radius: 50%; width: calc(var(--u) * 48); padding: 0; border-width: 2px; border-color: #fff; }
+.stage-legend kbd.arrows { min-width: calc(var(--u) * 48); padding: 0; }
+.stage-legend kbd.arrows svg { width: calc(var(--u) * 22); height: calc(var(--u) * 22); fill: currentColor; }
+/* Top bar on the picker: inside the title-safe area (R7c). */
+#app:has(#screen-systems:not([hidden])) #topbar { top: calc(var(--u) * 56); }
+#app:has(#screen-systems:not([hidden])) #preview-badge { display: none; }
+#app:has(#screen-systems:not([hidden])) #topbar .top-btn:not(:focus) { color: #fff; font-weight: 600; }
+.stage-metric.is-none { opacity: .72; }
 
 /* R5 refinements: larger status chips, filled profile pane. */
 .status-chip {
