@@ -1,0 +1,117 @@
+//! Embedded read-only web admin (issue #36, slice S1).
+//!
+//! The admin UI is served same-origin from this server at
+//! `/admin` (hash routing, so one page serves every screen): HTML,
+//! CSS and JS are embedded at compile time, and platform photos are
+//! the same public-domain controller cutouts the client ships.
+//! Read-only by design in S1: only GET routes live here, no auth
+//! (accepted for the LAN until slice S6), and the data comes from
+//! the existing `/api/systems` + `/api/games` endpoints.
+
+use axum::body::Body;
+use axum::extract::Path;
+use axum::http::{header, HeaderValue, Response, StatusCode};
+use axum::response::IntoResponse;
+
+const INDEX_HTML: &str = include_str!("../admin/index.html");
+const STYLE_CSS: &str = include_str!("../admin/style.css");
+const I18N_JS: &str = include_str!("../admin/i18n.js");
+const LOGIC_JS: &str = include_str!("../admin/logic.js");
+const APP_JS: &str = include_str!("../admin/app.js");
+
+// The same controller photos the Windows client ships
+// (client/src/controllers/, Evan-Amos public-domain cutouts; see
+// Shared/eng/retro-hub/ART-SOURCES.md). Systems without a file
+// here render a letter tile instead (see admin/app.js).
+const XBOX360_PNG: &[u8] = include_bytes!("../../client/src/controllers/xbox360.png");
+const SNES_PNG: &[u8] = include_bytes!("../../client/src/controllers/snes.png");
+const GBA_PNG: &[u8] = include_bytes!("../../client/src/controllers/gba.png");
+
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
+img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; \
+form-action 'none'";
+
+fn asset_response(body: &'static str, content_type: &str, cache: &str) -> Response<Body> {
+    let mut response = Body::from(body).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(content_type).expect("static content type"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_str(cache).expect("static cache value"),
+    );
+    response
+}
+
+pub async fn index() -> Response<Body> {
+    asset_response(INDEX_HTML, "text/html; charset=utf-8", "no-cache")
+}
+
+/// Browsers ask for /favicon.ico automatically; answer 204
+/// instead of a noisy 404 in the console.
+pub async fn favicon() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+pub async fn style() -> Response<Body> {
+    asset_response(STYLE_CSS, "text/css; charset=utf-8", "public, max-age=3600")
+}
+
+pub async fn i18n_js() -> Response<Body> {
+    asset_response(
+        I18N_JS,
+        "text/javascript; charset=utf-8",
+        "public, max-age=3600",
+    )
+}
+
+pub async fn logic_js() -> Response<Body> {
+    asset_response(
+        LOGIC_JS,
+        "text/javascript; charset=utf-8",
+        "public, max-age=3600",
+    )
+}
+
+pub async fn app_js() -> Response<Body> {
+    asset_response(
+        APP_JS,
+        "text/javascript; charset=utf-8",
+        "public, max-age=3600",
+    )
+}
+
+/// Platform photo by system id (`/admin/assets/{system}.png`).
+/// Only ids with a shipped photo answer; everything else is 404,
+/// never a path lookup.
+pub async fn asset(Path(system): Path<String>) -> Response<Body> {
+    let id = system.strip_suffix(".png").unwrap_or(system.as_str());
+    let bytes: &[u8] = match id {
+        "xbox360" => XBOX360_PNG,
+        "snes" => SNES_PNG,
+        "gba" => GBA_PNG,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let mut response = Body::from(bytes).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    response
+}
