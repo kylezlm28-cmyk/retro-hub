@@ -260,12 +260,12 @@ body {
 /* Same slot for a game without art: a typeset card in the tile color,
    so the layout does not jump when the focus moves between games. */
 #hub-card {
-  position: fixed;
-  right: calc(var(--u) * 96);
-  top: calc(var(--u) * 120);
+  position: absolute;
+  right: calc(var(--u) * 24);
+  top: calc(var(--u) * 24);
+  bottom: calc(var(--u) * 24);
   z-index: 0;
-  width: calc(var(--u) * 376);
-  height: calc(var(--u) * 500);
+  width: calc(var(--u) * 340);
   box-sizing: border-box;
   padding: calc(var(--u) * 36);
   display: flex;
@@ -276,7 +276,7 @@ body {
 }
 
 #hub-card-mark {
-  font-size: calc(var(--u) * 220);
+  font-size: calc(var(--u) * 190);
   line-height: 0.9;
   font-weight: 800;
   color: rgba(255, 255, 255, 0.32);
@@ -291,11 +291,11 @@ body {
 
 /* Large cover on the right of the hub (replaces the initials). */
 #hub-cover {
-  position: fixed;
-  right: calc(var(--u) * 96);
-  top: calc(var(--u) * 120);
+  position: absolute;
+  right: calc(var(--u) * 24);
+  top: calc(var(--u) * 24);
   z-index: 0;
-  height: calc(var(--u) * 500);
+  height: calc(100% - var(--u) * 48);
   width: auto;
   border-radius: calc(var(--u) * 22);
   pointer-events: none;
@@ -324,8 +324,11 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  max-width: calc(var(--u) * 1180);
-  padding-bottom: calc(var(--u) * 24);
+  position: relative;
+  margin: calc(var(--u) * 16) 0 calc(var(--u) * 24);
+  padding: 0 calc(var(--u) * 480) 0 calc(var(--u) * 56);
+  border-radius: calc(var(--u) * 28);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .chips {
