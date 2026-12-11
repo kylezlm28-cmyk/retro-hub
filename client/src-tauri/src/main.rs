@@ -14,6 +14,7 @@ mod config;
 mod launch;
 mod library;
 mod saves;
+mod update;
 mod xenia;
 
 use std::path::{Path, PathBuf};
@@ -44,6 +45,13 @@ struct PlayResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct XeniaProgressEvent {
+    downloaded_bytes: u64,
+    total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressEvent {
     downloaded_bytes: u64,
     total_bytes: u64,
 }
@@ -207,6 +215,42 @@ async fn pair_server(
     Ok(view(&cfg, &root))
 }
 
+/// In-app update check (issue #35, slice 1): never errors for
+/// network/feed problems — see `update::UpdateStatus`.
+#[tauri::command]
+async fn check_for_update() -> update::UpdateStatus {
+    update::check().await
+}
+
+/// Download one verified update installer into the known temp
+/// location (see `update::download`). The installer is never
+/// executed by the client in this slice.
+#[tauri::command]
+async fn download_update(
+    app: AppHandle,
+    tag: String,
+    installer_name: String,
+) -> Result<update::DownloadedUpdate, String> {
+    let app2 = app.clone();
+    update::download(&tag, &installer_name, move |downloaded, total| {
+        let _ = app2.emit(
+            "update-progress",
+            UpdateProgressEvent {
+                downloaded_bytes: downloaded,
+                total_bytes: total,
+            },
+        );
+    })
+    .await
+}
+
+/// Open Explorer with the verified installer selected, so the
+/// user can run it manually. Never executes the installer.
+#[tauri::command]
+async fn show_update_file(path: String) -> Result<(), String> {
+    update::show_in_folder(&path)
+}
+
 /// Settings button: fetch Xenia Canary now (the same automatic
 /// install Play performs when no valid Xenia path is set).
 #[tauri::command]
@@ -364,7 +408,10 @@ fn main() {
             list_games,
             play_game,
             install_xenia,
-            pair_server
+            pair_server,
+            check_for_update,
+            download_update,
+            show_update_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Retro Hub");

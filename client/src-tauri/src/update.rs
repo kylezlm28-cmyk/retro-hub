@@ -1,0 +1,776 @@
+//! In-app update check + download (issue #35, slice 1).
+//!
+//! Slice 1 is check + download + verify only: nothing here executes
+//! an installer, installs the Tauri updater plugin, or generates
+//! signing keys (all slice 2). The verified installer lands in a
+//! known temp location (`<temp>/retro-hub-update/<tag>/<file>`) with
+//! its SHA-256, ready for the user to run manually and for slice 2
+//! to swap in the plugin's apply step without rework.
+//!
+//! Check channel: the pinned prerelease-inclusive GitHub releases
+//! feed of this repo (decided on #35). Deliberately not GitHub's
+//! `releases/latest` URL, which only ever serves the latest stable
+//! release and would hide prerelease test builds, and no moving
+//! `latest` tag is created. Slice 2 replaces this hand-rolled
+//! check/download with the Tauri updater plugin pointed at a
+//! pinned versioned `latest.json`.
+//!
+//! Integrity in this slice: the downloaded installer's SHA-256
+//! must match the release's published `SHA256SUMS.txt` before the
+//! file is kept. That proves the bytes match what the release
+//! published; it does not prove publisher identity (builds are
+//! unsigned for now, accepted on #35).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
+
+const REPO: &str = "kylezlm28-cmyk/retro-hub";
+/// GitHub API base for this repo's releases (prereleases included).
+const API_BASE: &str = "https://api.github.com";
+/// The pinned update feed: newest releases of this repo, test
+/// (prerelease) builds included. See the module docs.
+const RELEASES_FEED_PATH: &str = "/repos/kylezlm28-cmyk/retro-hub/releases?per_page=20";
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
+/// The Windows installer asset suffix (NSIS setup executable).
+const SETUP_SUFFIX: &str = "-setup.exe";
+/// Real installers are ~5 MiB today; 256 MiB is generous headroom
+/// and refuses a runaway or wrong-asset download before it fills
+/// the disk (same guardrail shape as the Xenia download).
+const MAX_INSTALLER_BYTES: u64 = 256 * 1024 * 1024;
+/// `SHA256SUMS.txt` is a few short lines; cap it small.
+const MAX_CHECKSUMS_BYTES: u64 = 64 * 1024;
+
+pub fn current_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// One newer release the UI can offer, in the shape the page needs.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCandidate {
+    pub tag: String,
+    /// Tag without the leading `v` (may carry a suffix, e.g. `0.1.1-test`).
+    pub version: String,
+    /// Release body ("what's new"), shown as plain text.
+    pub notes: Option<String>,
+    pub published_at: Option<String>,
+    pub installer_name: String,
+    pub installer_size: u64,
+}
+
+/// Result of one check. `state` is `available`, `current`, or
+/// `unavailable`; the command never errors for network/feed
+/// problems, so the startup caller can fail open silently and the
+/// Settings caller can show `message` as-is.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatus {
+    pub state: String,
+    pub current_version: String,
+    pub candidate: Option<UpdateCandidate>,
+    pub message: Option<String>,
+}
+
+/// A downloaded and checksum-verified installer in the known temp
+/// location, ready for the user to run manually (slice 1) or for
+/// slice 2's apply step to consume.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadedUpdate {
+    pub tag: String,
+    pub version: String,
+    pub file_name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubAsset {
+    name: String,
+    #[serde(default)]
+    size: u64,
+    browser_download_url: String,
+}
+
+/// Numeric `maj.min.z` core of a version/tag: leading `v` optional,
+/// any `-suffix` ignored (`v0.1.1-test` -> `(0, 1, 1)`).
+fn parse_version(input: &str) -> (u64, u64, u64) {
+    let core = input.trim().trim_start_matches(['v', 'V']);
+    let core = core.split('-').next().unwrap_or(core);
+    let mut parts = [0u64; 3];
+    for (slot, part) in parts.iter_mut().zip(core.split('.')) {
+        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+        *slot = digits.parse().unwrap_or(0);
+    }
+    (parts[0], parts[1], parts[2])
+}
+
+fn version_label(tag: &str) -> String {
+    tag.trim().trim_start_matches(['v', 'V']).to_string()
+}
+
+fn setup_asset(release: &GithubRelease) -> Option<&GithubAsset> {
+    release
+        .assets
+        .iter()
+        .find(|a| a.name.ends_with(SETUP_SUFFIX))
+}
+
+/// Newest non-draft release newer than `current` that ships a
+/// Windows installer asset. Feed order is not trusted; selection
+/// is by published time, then version.
+fn pick_candidate(releases: &[GithubRelease], current: (u64, u64, u64)) -> Option<UpdateCandidate> {
+    let mut best: Option<(&GithubRelease, &GithubAsset)> = None;
+    for release in releases {
+        if release.draft {
+            continue;
+        }
+        if parse_version(&release.tag_name) <= current {
+            continue;
+        }
+        let Some(asset) = setup_asset(release) else {
+            continue;
+        };
+        let better = match best {
+            None => true,
+            Some((best_release, _)) => {
+                let stamp = release.published_at.as_deref().unwrap_or("");
+                let best_stamp = best_release.published_at.as_deref().unwrap_or("");
+                stamp > best_stamp
+                    || (stamp == best_stamp
+                        && parse_version(&release.tag_name) > parse_version(&best_release.tag_name))
+            }
+        };
+        if better {
+            best = Some((release, asset));
+        }
+    }
+    best.map(|(release, asset)| UpdateCandidate {
+        tag: release.tag_name.clone(),
+        version: version_label(&release.tag_name),
+        notes: release.body.clone().filter(|b| !b.trim().is_empty()),
+        published_at: release.published_at.clone(),
+        installer_name: asset.name.clone(),
+        installer_size: asset.size,
+    })
+}
+
+fn unavailable(message: String) -> UpdateStatus {
+    UpdateStatus {
+        state: "unavailable".to_string(),
+        current_version: current_version().to_string(),
+        candidate: None,
+        message: Some(message),
+    }
+}
+
+fn api_client(timeout: Option<std::time::Duration>) -> Result<reqwest::Client, String> {
+    let mut builder =
+        reqwest::Client::builder().user_agent(format!("RetroHub/{}", current_version()));
+    if let Some(t) = timeout {
+        builder = builder.timeout(t);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("cannot create HTTP client: {e}"))
+}
+
+/// One update check against the pinned feed. Never errors: every
+/// failure (offline, rate-limited, bad feed) comes back as
+/// `unavailable` so startup can fail open and Settings can explain.
+pub async fn check() -> UpdateStatus {
+    check_from(&format!("{API_BASE}{RELEASES_FEED_PATH}")).await
+}
+
+async fn check_from(feed_url: &str) -> UpdateStatus {
+    let client = match api_client(Some(CHECK_TIMEOUT)) {
+        Ok(c) => c,
+        Err(e) => return unavailable(e),
+    };
+    let response = match client
+        .get(feed_url)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => {
+            return unavailable(
+                "Couldn't reach GitHub to check for updates. You can keep playing; \
+                 try again from Settings when you're back online."
+                    .to_string(),
+            )
+        }
+    };
+    let status = response.status();
+    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+    {
+        return unavailable("GitHub rate-limited the update check; try again later.".to_string());
+    }
+    if !status.is_success() {
+        return unavailable(format!("Update check failed (server answered {status})."));
+    }
+    let releases: Vec<GithubRelease> = match response.json().await {
+        Ok(r) => r,
+        Err(_) => return unavailable("The update feed answered with unreadable data.".to_string()),
+    };
+    match pick_candidate(&releases, parse_version(current_version())) {
+        Some(candidate) => UpdateStatus {
+            state: "available".to_string(),
+            current_version: current_version().to_string(),
+            candidate: Some(candidate),
+            message: None,
+        },
+        None => UpdateStatus {
+            state: "current".to_string(),
+            current_version: current_version().to_string(),
+            candidate: None,
+            message: Some(format!(
+                "You're on the latest version ({})",
+                current_version()
+            )),
+        },
+    }
+}
+
+/// A release tag safe to use in a URL and as a folder name.
+fn valid_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= 100
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn valid_installer_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\']) && name.ends_with(SETUP_SUFFIX)
+}
+
+/// Expected lowercase SHA-256 for `file_name` from a
+/// `SHA256SUMS.txt` body (`<hash>  <name>` lines; a `*` binary
+/// marker before the name is tolerated).
+fn parse_checksums(text: &str, file_name: &str) -> Option<String> {
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(hash), Some(name)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let name = name.trim_start_matches('*');
+        if name == file_name && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(hash.to_lowercase());
+        }
+    }
+    None
+}
+
+/// `<temp>/retro-hub-update/<tag>/` — the known slice-1 landing
+/// spot for verified downloads.
+fn update_dir(tag: &str) -> PathBuf {
+    std::env::temp_dir().join("retro-hub-update").join(tag)
+}
+
+async fn fetch_release_by_tag(
+    client: &reqwest::Client,
+    api_base: &str,
+    tag: &str,
+) -> Result<GithubRelease, String> {
+    let url = format!("{api_base}/repos/{REPO}/releases/tags/{tag}");
+    let response = client
+        .get(&url)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("couldn't reach GitHub for the release: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "release {tag} answered {} while looking up the download",
+            response.status()
+        ));
+    }
+    response
+        .json()
+        .await
+        .map_err(|e| format!("release {tag} answered with unreadable data: {e}"))
+}
+
+/// Download one release's installer to the known temp location and
+/// verify it against the release's `SHA256SUMS.txt`. The asset URL
+/// and expected hash are re-read from the release itself (never
+/// trusted from the caller beyond tag + asset name). On any
+/// failure the partial/mismatched file is deleted and nothing is
+/// kept. `on_progress(downloaded, total)` fires per chunk.
+pub async fn download<F>(
+    tag: &str,
+    installer_name: &str,
+    on_progress: F,
+) -> Result<DownloadedUpdate, String>
+where
+    F: Fn(u64, u64),
+{
+    download_from(API_BASE, tag, installer_name, on_progress).await
+}
+
+async fn download_from<F>(
+    api_base: &str,
+    tag: &str,
+    installer_name: &str,
+    on_progress: F,
+) -> Result<DownloadedUpdate, String>
+where
+    F: Fn(u64, u64),
+{
+    if !valid_tag(tag) {
+        return Err(format!("invalid release tag {tag:?}"));
+    }
+    if !valid_installer_name(installer_name) {
+        return Err(format!("invalid installer name {installer_name:?}"));
+    }
+    let api = api_client(Some(CHECK_TIMEOUT))?;
+    let release = fetch_release_by_tag(&api, api_base, tag).await?;
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == installer_name)
+        .ok_or_else(|| format!("installer {installer_name} not found in release {tag}"))?;
+    if asset.size > MAX_INSTALLER_BYTES {
+        return Err(format!(
+            "installer is {} bytes, over the {} byte limit; refusing to download",
+            asset.size, MAX_INSTALLER_BYTES
+        ));
+    }
+    let checksums_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == CHECKSUMS_NAME)
+        .ok_or_else(|| {
+            format!("release {tag} has no {CHECKSUMS_NAME}; refusing an unverified download")
+        })?;
+
+    let client = api_client(None)?;
+    // Expected hash first (fail fast before the big download).
+    let mut sums_response = client
+        .get(&checksums_asset.browser_download_url)
+        .send()
+        .await
+        .map_err(|e| format!("couldn't download {CHECKSUMS_NAME}: {e}"))?;
+    if !sums_response.status().is_success() {
+        return Err(format!(
+            "{CHECKSUMS_NAME} answered {}",
+            sums_response.status()
+        ));
+    }
+    let mut sums: Vec<u8> = Vec::new();
+    while let Some(chunk) = sums_response
+        .chunk()
+        .await
+        .map_err(|e| format!("{CHECKSUMS_NAME} download interrupted: {e}"))?
+    {
+        if sums.len() as u64 + chunk.len() as u64 > MAX_CHECKSUMS_BYTES {
+            return Err(format!(
+                "{CHECKSUMS_NAME} is over the size limit; refusing it"
+            ));
+        }
+        sums.extend_from_slice(&chunk);
+    }
+    let sums_text = String::from_utf8_lossy(&sums);
+    let expected = parse_checksums(&sums_text, installer_name).ok_or_else(|| {
+        format!("no checksum entry for {installer_name} in {CHECKSUMS_NAME}; refusing the download")
+    })?;
+
+    let dir = update_dir(tag);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("cannot create download folder: {e}"))?;
+    let dest = dir.join(installer_name);
+    let part = dir.join(format!("{installer_name}.part"));
+
+    let mut response = client
+        .get(&asset.browser_download_url)
+        .send()
+        .await
+        .map_err(|e| format!("couldn't start the installer download: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("installer download answered {}", response.status()));
+    }
+    let total = response.content_length().unwrap_or(asset.size);
+    let mut downloaded: u64 = 0;
+    let mut hasher = Sha256::new();
+    let mut too_large = false;
+    {
+        let mut file = tokio::fs::File::create(&part)
+            .await
+            .map_err(|e| format!("cannot create download file: {e}"))?;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("installer download interrupted: {e}"))?
+        {
+            downloaded += chunk.len() as u64;
+            if downloaded > MAX_INSTALLER_BYTES {
+                too_large = true;
+                break;
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("cannot write download file: {e}"))?;
+            on_progress(downloaded, total);
+        }
+        if !too_large {
+            file.flush()
+                .await
+                .map_err(|e| format!("cannot finish download file: {e}"))?;
+        }
+    }
+    if too_large {
+        tokio::fs::remove_file(&part).await.ok();
+        return Err(format!(
+            "installer download refused: over the {MAX_INSTALLER_BYTES} byte limit"
+        ));
+    }
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if !actual.eq_ignore_ascii_case(&expected) {
+        tokio::fs::remove_file(&part).await.ok();
+        return Err(format!(
+            "checksum mismatch for {installer_name}: the downloaded file was deleted and \
+             nothing was installed"
+        ));
+    }
+    tokio::fs::remove_file(&dest).await.ok();
+    tokio::fs::rename(&part, &dest)
+        .await
+        .map_err(|e| format!("cannot keep the downloaded installer: {e}"))?;
+    on_progress(downloaded, total);
+    Ok(DownloadedUpdate {
+        tag: tag.to_string(),
+        version: version_label(tag),
+        file_name: installer_name.to_string(),
+        path: dest.display().to_string(),
+        size_bytes: downloaded,
+        sha256: actual,
+    })
+}
+
+/// Open Explorer with the verified installer selected. Refuses any
+/// path outside the update download folder. This never executes
+/// the installer itself: running it stays a manual user decision.
+pub fn show_in_folder(path: &str) -> Result<(), String> {
+    let root = std::env::temp_dir().join("retro-hub-update");
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| "update download folder not found".to_string())?;
+    let canonical = Path::new(path)
+        .canonicalize()
+        .map_err(|_| "downloaded installer not found".to_string())?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err("refusing to open a file outside the update download folder".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", canonical.display()))
+            .spawn()
+            .map_err(|e| format!("cannot open the folder: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = canonical;
+        Err("opening the download folder is only available on Windows".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex as StdMutex;
+
+    #[test]
+    fn version_core_ignores_prefix_and_suffix() {
+        assert_eq!(parse_version("v0.1.1-test"), (0, 1, 1));
+        assert_eq!(parse_version("0.2.0"), (0, 2, 0));
+        assert_eq!(parse_version("v1"), (1, 0, 0));
+        assert_eq!(parse_version("v0.1.0-test"), (0, 1, 0));
+        assert!(parse_version("v0.1.1-test") > parse_version("v0.1.0"));
+        assert_eq!(version_label("v0.1.1-test"), "0.1.1-test");
+    }
+
+    fn release(
+        tag: &str,
+        published: &str,
+        draft: bool,
+        installer: Option<(&str, u64)>,
+    ) -> GithubRelease {
+        let mut assets = vec![GithubAsset {
+            name: "retro-hub-server.exe".to_string(),
+            size: 10,
+            browser_download_url: "https://example.invalid/server.exe".to_string(),
+        }];
+        if let Some((name, size)) = installer {
+            assets.push(GithubAsset {
+                name: name.to_string(),
+                size,
+                browser_download_url: format!("https://example.invalid/{name}"),
+            });
+        }
+        GithubRelease {
+            tag_name: tag.to_string(),
+            body: Some("notes".to_string()),
+            published_at: Some(published.to_string()),
+            draft,
+            assets,
+        }
+    }
+
+    #[test]
+    fn pick_candidate_skips_drafts_older_and_installerless_releases() {
+        let releases = vec![
+            release(
+                "v9.9.9",
+                "2026-12-12T00:00:00Z",
+                true,
+                Some(("New-setup.exe", 1)),
+            ),
+            release(
+                "v0.1.0-test",
+                "2026-12-10T21:00:00Z",
+                false,
+                Some(("Old-setup.exe", 1)),
+            ),
+            release("v0.2.0", "2026-12-11T00:00:00Z", false, None),
+            release(
+                "v0.1.1-test",
+                "2026-12-10T22:00:00Z",
+                false,
+                Some(("Retro.Hub_0.1.0_x64-setup.exe", 4998615)),
+            ),
+        ];
+        let picked = pick_candidate(&releases, (0, 1, 0)).expect("candidate");
+        assert_eq!(picked.tag, "v0.1.1-test");
+        assert_eq!(picked.version, "0.1.1-test");
+        assert_eq!(picked.installer_name, "Retro.Hub_0.1.0_x64-setup.exe");
+        assert_eq!(picked.installer_size, 4998615);
+        assert_eq!(picked.notes.as_deref(), Some("notes"));
+        // Nothing newer than 0.2.0 in this feed.
+        assert!(pick_candidate(&releases, (0, 2, 0)).is_none());
+        assert!(pick_candidate(&releases, (9, 9, 9)).is_none());
+    }
+
+    #[test]
+    fn checksums_parse_finds_installer_and_rejects_junk() {
+        let text = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  Retro.Hub_0.1.0_x64-setup.exe\n\
+                    deadbeef  other.bin\n\
+                    not-a-hash  Retro.Hub_0.1.0_x64-setup.exe\n";
+        assert_eq!(
+            parse_checksums(text, "Retro.Hub_0.1.0_x64-setup.exe").as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+        );
+        assert_eq!(parse_checksums(text, "missing-setup.exe"), None);
+        // Binary-marker form.
+        let text2 =
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *Retro.Hub-setup.exe\n";
+        assert_eq!(
+            parse_checksums(text2, "Retro.Hub-setup.exe").as_deref(),
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        );
+    }
+
+    #[test]
+    fn tag_and_installer_name_validation() {
+        assert!(valid_tag("v0.1.1-test"));
+        assert!(!valid_tag("../evil"));
+        assert!(!valid_tag("a/b"));
+        assert!(!valid_tag(""));
+        assert!(valid_installer_name("Retro.Hub_0.1.0_x64-setup.exe"));
+        assert!(!valid_installer_name("dir/evil-setup.exe"));
+        assert!(!valid_installer_name("retro-hub-server.exe"));
+    }
+
+    #[test]
+    fn show_in_folder_rejects_paths_outside_the_update_folder() {
+        let outside = std::env::temp_dir().join(format!(
+            "retro-hub-update-outside-test-{}-{:?}.exe",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::write(&outside, b"x").expect("write outside");
+        // Ensure the update root exists so only the prefix check
+        // can reject this (not a missing-folder error).
+        let root = update_dir("v0.0.0-test");
+        std::fs::create_dir_all(&root).expect("update root");
+        let err = show_in_folder(&outside.display().to_string())
+            .expect_err("outside path must be refused");
+        assert!(err.contains("outside"), "unexpected error: {err}");
+        let _ = std::fs::remove_file(&outside);
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// Slice-1 download flow against the loopback stand-in: the
+    /// verified installer lands in the known temp location with
+    /// progress reported; a wrong checksum deletes the file.
+    #[tokio::test]
+    async fn download_verifies_checksums_and_lands_in_temp() {
+        let tag = "v0.1.1-test";
+        let installer = "Retro.Hub_0.1.0_x64-setup.exe";
+        let payload: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
+        let good_hash = sha256_hex(&payload);
+
+        let (base, handle) = serve_download_fixture(tag, installer, &payload, &good_hash, 3).await;
+        let progress = std::sync::Arc::new(StdMutex::new(Vec::new()));
+        let seen = progress.clone();
+        let result = download_from(&base, tag, installer, move |downloaded, total| {
+            seen.lock()
+                .expect("progress lock")
+                .push((downloaded, total));
+        })
+        .await
+        .expect("download verifies");
+        let expected_path = update_dir(tag).join(installer);
+        assert_eq!(result.path, expected_path.display().to_string());
+        assert_eq!(result.file_name, installer);
+        assert_eq!(result.version, "0.1.1-test");
+        assert_eq!(result.size_bytes, payload.len() as u64);
+        assert_eq!(result.sha256, good_hash);
+        assert_eq!(
+            std::fs::read(&expected_path).expect("landed installer"),
+            payload,
+            "verified file lands in the known temp location"
+        );
+        let last_progress = {
+            let guard = progress.lock().expect("progress lock");
+            guard.last().copied()
+        };
+        assert_eq!(
+            last_progress,
+            Some((payload.len() as u64, payload.len() as u64)),
+            "progress reaches completion"
+        );
+        handle.await.expect("fixture task");
+        let _ = std::fs::remove_dir_all(update_dir(tag));
+
+        // Mismatch: same flow with a wrong expected hash must
+        // error and keep no installer file.
+        let (base, handle) =
+            serve_download_fixture(tag, installer, &payload, &"0".repeat(64), 3).await;
+        let err = download_from(&base, tag, installer, |_, _| {})
+            .await
+            .expect_err("mismatched checksum must fail");
+        assert!(err.contains("checksum mismatch"), "unexpected error: {err}");
+        assert!(
+            !expected_path.exists(),
+            "mismatched download is deleted, nothing kept"
+        );
+        let _ = std::fs::remove_file(expected_path.with_file_name(format!("{installer}.part")));
+        handle.await.expect("fixture task");
+        let _ = std::fs::remove_dir_all(update_dir(tag));
+    }
+
+    /// Serve the three requests of `download_from` (release JSON
+    /// by tag, checksums, installer) on loopback. `requests` must
+    /// be 3 (checksums + release + installer; order is release,
+    /// checksums, installer by the code flow — the router answers
+    /// by path regardless of order).
+    async fn serve_download_fixture(
+        tag: &str,
+        installer: &str,
+        payload: &[u8],
+        expected_hash: &str,
+        requests: usize,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        // Std listener on a blocking thread: the fixture must not
+        // depend on tokio's `net` feature being enabled in the
+        // client-only build.
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let base = format!("http://{addr}");
+        let release_path = format!("/repos/{REPO}/releases/tags/{tag}");
+        let release_json = serde_json::json!({
+            "tag_name": tag,
+            "body": "test release",
+            "published_at": "2026-12-10T22:19:01Z",
+            "draft": false,
+            "prerelease": true,
+            "assets": [
+                {"name": installer, "size": payload.len(), "browser_download_url": format!("{base}/dl/{installer}")},
+                {"name": CHECKSUMS_NAME, "size": 100, "browser_download_url": format!("{base}/dl/{CHECKSUMS_NAME}")},
+            ]
+        })
+        .to_string();
+        let sums = format!("{expected_hash}  {installer}\n");
+        let mut routes: HashMap<String, (u16, Vec<u8>)> = HashMap::new();
+        routes.insert(release_path, (200, release_json.into_bytes()));
+        routes.insert(format!("/dl/{CHECKSUMS_NAME}"), (200, sums.into_bytes()));
+        routes.insert(format!("/dl/{installer}"), (200, payload.to_vec()));
+        let handle = tokio::task::spawn_blocking(move || {
+            for _ in 0..requests {
+                let Ok((mut sock, _)) = listener.accept() else {
+                    return;
+                };
+                let mut buf = [0u8; 8192];
+                let mut req: Vec<u8> = Vec::new();
+                loop {
+                    match sock.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&req);
+                let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (status, body) = routes
+                    .get(&path)
+                    .cloned()
+                    .unwrap_or((404, b"nope".to_vec()));
+                let header = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                if sock.write_all(header.as_bytes()).is_err() {
+                    return;
+                }
+                if sock.write_all(&body).is_err() {
+                    return;
+                }
+                let _ = sock.shutdown(std::net::Shutdown::Both);
+            }
+        });
+        (base, handle)
+    }
+}
