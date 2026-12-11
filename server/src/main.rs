@@ -11,7 +11,7 @@ mod systems;
 
 use std::path::{Path, PathBuf};
 
-use axum::extract::{DefaultBodyLimit, Query, State};
+use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use retro_hub_core::{Game, Health, SystemInfo};
@@ -199,10 +199,7 @@ fn app(state: AppState) -> Router {
             "/api/games/{id}/saves/latest/{index}",
             get(saves::latest_file),
         )
-        .route(
-            "/api/games/{id}/saves/file",
-            post(saves::upload_file).layer(DefaultBodyLimit::max(saves::MAX_FILE_BYTES as usize)),
-        )
+        .route("/api/games/{id}/saves/file", post(saves::upload_file))
         .route("/api/games/{id}/saves/commit", post(saves::commit))
         .route(
             "/admin/games/{id}/image/{kind}",
@@ -327,6 +324,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Startup housekeeping: clear leftover temp cover writes and
     // enforce the cover-store cap once.
     keyless.init_store(&pool).await;
+    // Save sync housekeeping (issue #6): sweep staged uploads
+    // abandoned for over a day; only successful commits clean up
+    // after themselves, so failures would otherwise pile up.
+    saves::sweep_staging_at_startup(root);
     if keyless_enabled {
         println!(
             "keyless metadata: DAT identity + Hasheous + libretro-thumbnails enabled (DAT dir {})",

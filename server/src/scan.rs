@@ -87,6 +87,16 @@ fn walk_entries(
             continue;
         }
         if metadata.is_dir() {
+            // The server's own state folder (save sync sidecars
+            // under <library>/.retro-hub/, issue #6) is never a
+            // game, whatever extensions the files inside happen
+            // to have: do not descend into it, and do not let it
+            // match as a folder rom either.
+            let is_state_dir =
+                path.parent() == Some(root) && path.file_name().is_some_and(|n| n == ".retro-hub");
+            if is_state_dir {
+                continue;
+            }
             match folder_rom(root, &path, systems) {
                 Ok(Some(rom)) => {
                     out.push(rom);
@@ -358,6 +368,31 @@ mod tests {
             .iter()
             .any(|r| r.system_id == "snes" && r.title == "Chrono"));
         assert!(roms.iter().any(|r| r.system_id == "gba"));
+    }
+
+    #[test]
+    fn retro_hub_state_folder_is_never_scanned_as_games() {
+        let tmp = Tmp::new("statefolder");
+        write(&tmp.path().join("Real Game.sfc"), b"rom");
+        // Save sync stores files under .retro-hub/saves/, including
+        // names that carry ROM extensions; none may be indexed.
+        write(
+            &tmp.path().join(".retro-hub/saves/7/mach-a/v1/Game.sfc"),
+            b"save bytes",
+        );
+        write(
+            &tmp.path().join(".retro-hub/saves/7/mach-a/v1/Game.iso"),
+            b"save bytes",
+        );
+        write(
+            &tmp.path().join(".retro-hub/online-cache/covers/cover.iso"),
+            b"cover bytes",
+        );
+
+        let roms = discover(tmp.path()).expect("scan");
+        assert_eq!(roms.len(), 1);
+        assert_eq!(roms[0].title, "Real Game");
+        assert!(!roms[0].rel_path.starts_with(".retro-hub"));
     }
 
     #[test]

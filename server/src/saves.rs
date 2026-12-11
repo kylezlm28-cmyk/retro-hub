@@ -18,10 +18,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::body::Bytes;
+use axum::body::{Body, HttpBody as _};
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -29,7 +30,7 @@ use axum::Json;
 use retro_hub_core::{SaveCommitRequest, SaveCommitResponse, SaveFileInfo, SaveManifest};
 use sha2::Digest;
 use sqlx::SqlitePool;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::download::{err, require_token, ApiResult};
 use crate::AppState;
@@ -38,6 +39,66 @@ pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_VERSION_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_FILES_PER_VERSION: usize = 32;
 pub const KEEP_VERSIONS: i64 = 10;
+/// Staged uploads abandoned for longer than this are swept at
+/// startup (a day is far longer than any real upload session).
+pub const STAGING_TTL_SECS: i64 = 24 * 60 * 60;
+
+fn mtime_unix(path: &Path) -> i64 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Newest mtime inside one staging upload folder, over its
+/// direct files (staged writes update the file). An empty folder
+/// has no files and counts as abandoned.
+fn newest_mtime_in(dir: &Path) -> i64 {
+    let mut newest = 0;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            newest = newest.max(mtime_unix(&entry.path()));
+        }
+    }
+    newest
+}
+
+/// Startup housekeeping (issue #6 follow-up, same pattern as the
+/// cover `*.tmp` pass in `keyless::init_store`): delete staged
+/// upload folders under `.retro-hub/saves/.staging` that have been
+/// abandoned for longer than `STAGING_TTL_SECS`. Failed or
+/// abandoned uploads otherwise pile up forever, since only a
+/// successful commit cleans its staging folder. Safe at startup:
+/// the server is not listening yet, so no upload can be in flight.
+pub fn sweep_staging_at_startup(library_root: &Path) {
+    let staging = library_root
+        .join(".retro-hub")
+        .join("saves")
+        .join(".staging");
+    let Ok(games) = fs::read_dir(&staging) else {
+        return;
+    };
+    let cutoff = now_unix() - STAGING_TTL_SECS;
+    for game in games.flatten() {
+        let Ok(machines) = fs::read_dir(game.path()) else {
+            continue;
+        };
+        for machine in machines.flatten() {
+            let Ok(uploads) = fs::read_dir(machine.path()) else {
+                continue;
+            };
+            for upload in uploads.flatten() {
+                let path = upload.path();
+                if newest_mtime_in(&path) < cutoff {
+                    eprintln!("saves: sweeping stale staging upload {}", path.display());
+                    let _ = fs::remove_dir_all(&path);
+                }
+            }
+        }
+    }
+}
 
 fn commit_lock() -> &'static tokio::sync::Mutex<()> {
     static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
@@ -242,6 +303,7 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .map(str::trim)
 }
 
+#[cfg(test)]
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = sha2::Sha256::digest(bytes);
     digest.iter().map(|b| format!("{b:02x}")).collect()
@@ -267,14 +329,15 @@ async fn sha256_of_file(path: &Path) -> std::io::Result<String> {
 
 /// `POST /api/games/{id}/saves/file` — stage one file of an upload.
 /// Headers: `x-machine-id`, `x-upload-id`, `x-save-name`,
-/// `x-save-sha256`. The body is the raw file bytes (the route caps
-/// them at `MAX_FILE_BYTES`); nothing here is visible to other
-/// clients until a commit moves it into a version.
+/// `x-save-sha256`. The token is checked before the body is read
+/// at all, and the body is then streamed to disk (never buffered
+/// whole): nothing here is visible to other clients until a
+/// commit moves it into a version.
 pub async fn upload_file(
     State(state): State<AppState>,
     headers: HeaderMap,
     AxumPath(id): AxumPath<i64>,
-    body: Bytes,
+    mut body: Body,
 ) -> ApiResult<Response> {
     require_token(&state, &headers)?;
     load_game(&state, id).await?;
@@ -291,20 +354,56 @@ pub async fn upload_file(
     if expected_sha.len() != 64 || !expected_sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(err(StatusCode::BAD_REQUEST, "invalid save hash"));
     }
-    if body.len() as u64 > MAX_FILE_BYTES {
-        return Err(err(StatusCode::PAYLOAD_TOO_LARGE, "save file too large"));
-    }
-    if sha256_hex(&body) != expected_sha.to_ascii_lowercase() {
-        return Err(err(StatusCode::BAD_REQUEST, "save hash mismatch"));
-    }
     let dir = staging_dir(&saves_dir(&state), id, machine_id, upload_id);
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| internal(&e))?;
     let part = dir.join(format!("{save_name}.part"));
-    tokio::fs::write(&part, &body)
+    let mut out = tokio::fs::File::create(&part)
         .await
         .map_err(|e| internal(&e))?;
+    let mut hasher = sha2::Sha256::new();
+    let mut total: u64 = 0;
+    let streamed = async {
+        loop {
+            let frame = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await;
+            let Some(frame) = frame else { break };
+            let frame = frame.map_err(|_| "cannot read save body")?;
+            let Ok(data) = frame.into_data() else {
+                continue;
+            };
+            total += data.len() as u64;
+            if total > MAX_FILE_BYTES {
+                return Err("save file too large");
+            }
+            hasher.update(&data);
+            out.write_all(&data)
+                .await
+                .map_err(|_| "cannot write staged save")?;
+        }
+        out.flush().await.map_err(|_| "cannot write staged save")?;
+        Ok::<(), &'static str>(())
+    }
+    .await;
+    drop(out);
+    if let Err(message) = streamed {
+        let _ = tokio::fs::remove_file(&part).await;
+        let status = if message == "save file too large" {
+            StatusCode::PAYLOAD_TOO_LARGE
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        return Err(err(status, message));
+    }
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if actual != expected_sha.to_ascii_lowercase() {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(err(StatusCode::BAD_REQUEST, "save hash mismatch"));
+    }
     tokio::fs::rename(&part, dir.join(save_name))
         .await
         .map_err(|e| internal(&e))?;
@@ -733,6 +832,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unauthenticated_upload_body_is_never_read() {
+        let fx = fixture("authbody", Some("secret")).await;
+        // The writer end stays open and nothing is ever written, so
+        // any attempt to read the body would block forever. The
+        // token check must answer 401 without touching it.
+        let (writer, reader) = tokio::io::duplex(64 * 1024);
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/games/{}/saves/file", fx.game_id))
+            .header("x-machine-id", "mach-auth")
+            .header("x-upload-id", "up-body")
+            .header("x-save-name", "game.srm")
+            .header("x-save-sha256", "0".repeat(64))
+            .body(Body::from_stream(tokio_util::io::ReaderStream::new(reader)))
+            .expect("request");
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            fx.app.clone().oneshot(req),
+        )
+        .await
+        .expect("401 must arrive without consuming the body");
+        assert_eq!(
+            response.expect("response").status(),
+            StatusCode::UNAUTHORIZED
+        );
+        drop(writer);
+    }
+
+    #[tokio::test]
     async fn upload_commit_head_and_latest_download() {
         let fx = fixture("happy", Some("secret")).await;
         assert_eq!(
@@ -955,5 +1083,34 @@ mod tests {
 
     fn saves_dir_of(root: &Path) -> PathBuf {
         root.join(".retro-hub").join("saves")
+    }
+
+    #[test]
+    fn staging_sweep_removes_only_abandoned_uploads() {
+        let tmp = Tmp::new("sweep");
+        let staging = saves_dir_of(tmp.path())
+            .join(".staging")
+            .join("7")
+            .join("mach-a");
+        let old_dir = staging.join("up-old");
+        let fresh_dir = staging.join("up-fresh");
+        fs::create_dir_all(&old_dir).expect("old dir");
+        fs::create_dir_all(&fresh_dir).expect("fresh dir");
+        fs::write(old_dir.join("game.srm"), b"abandoned").expect("old file");
+        fs::write(fresh_dir.join("game.srm"), b"recent").expect("fresh file");
+        // Age the abandoned file past the TTL.
+        let old =
+            SystemTime::now() - std::time::Duration::from_secs(STAGING_TTL_SECS as u64 + 3600);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(old_dir.join("game.srm"))
+            .expect("open old")
+            .set_modified(old)
+            .expect("age old file");
+
+        sweep_staging_at_startup(tmp.path());
+
+        assert!(!old_dir.exists(), "abandoned staging upload swept");
+        assert!(fresh_dir.join("game.srm").exists(), "recent upload kept");
     }
 }
