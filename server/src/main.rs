@@ -400,7 +400,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("retro-hub-meta-api-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("covers")).expect("covers dir");
-        // Generated placeholder bytes only (never preview-covers).
+        // Generated placeholder bytes only (no bundled artwork).
         fs::write(dir.join("covers/full.jpg"), b"fake-jpeg-bytes").expect("cover");
         fs::write(
             dir.join("metadata.json"),

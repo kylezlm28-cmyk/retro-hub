@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn per_system_folder_with_multiple_games_is_not_one_rom() {
-        // Regression (Reviewer QA, PR #9): folder markers must come from
+        // Regression (PR #9): folder markers must come from
         // direct children only, or any ancestor of a game folder (here a
         // per-system folder) becomes one giant game.
         let tmp = Tmp::new("persystem");

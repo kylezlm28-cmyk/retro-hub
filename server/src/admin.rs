@@ -21,7 +21,7 @@ const APP_JS: &str = include_str!("../admin/app.js");
 
 // The same controller photos the Windows client ships
 // (client/src/controllers/, Evan-Amos public-domain cutouts; see
-// Shared/eng/retro-hub/ART-SOURCES.md). Systems without a file
+// ART-SOURCES.md at the repository root). Systems without a file
 // here render a letter tile instead (see admin/app.js).
 const XBOX360_PNG: &[u8] = include_bytes!("../../client/src/controllers/xbox360.png");
 const SNES_PNG: &[u8] = include_bytes!("../../client/src/controllers/snes.png");

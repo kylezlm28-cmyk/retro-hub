@@ -1,7 +1,7 @@
 Background music — licenses
 Retro Hub client (client/src/audio/)
 
-One track per system room, approved by Caio on 2026-12-11 (issue #28).
+One track per system room, approved by the project owner on 2026-12-11 (issue #28).
 Every track is CC0 1.0 (Creative Commons Zero): free for commercial use,
 no attribution required. Credit is given anyway, per file below.
 

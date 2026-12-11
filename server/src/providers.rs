@@ -20,8 +20,8 @@
 //! later listing retries. The local sidecar always wins: online
 //! fills only empty fields. Downloads never depend on this.
 //!
-//! Deliberately NOT wired (listed in the PR as "needs Caio
-//! decision"): libretro-thumbnails reports no licence at all
+//! Deliberately NOT wired (each needs an owner decision on
+//! licensing/accounts): libretro-thumbnails reports no licence at all
 //! (repo metadata `license: null`, artwork sourced from
 //! publishers/third parties), Wikipedia article text is
 //! CC BY-SA (needs per-article attribution handling), and
