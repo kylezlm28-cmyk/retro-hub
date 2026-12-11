@@ -4,31 +4,32 @@ Provenance for the images shipped in this repository. Where no
 source was recorded before this file existed, the entry says so
 instead of guessing.
 
-## Controller cutouts — `client/src/controllers/`
+## Controller renders — `client/src/controllers/`
 
-- `xbox360.png`, `snes.png`, `gba.png` — console/gamepad render
-  cutouts used by the Windows client room screens and served by
-  the admin panel (`/admin/assets/{system}.png`).
-- Attribution recorded in the project (`server/src/admin.rs`):
-  Evan-Amos public-domain cutouts — recorded in the project,
-  per-file source not verified. No per-file licence document was
-  kept in the repository before this file, so no per-file source
-  link is asserted. Closest Wikimedia Commons pages found for
-  the same hardware by the same photographer (same subject,
-  not verified as the source of the bundled cutout):
-  - SNES (`snes.png`): [File:SNES-Controller-Flat.jpg](https://commons.wikimedia.org/wiki/File:SNES-Controller-Flat.jpg)
-    — same straight-on composition.
-  - Xbox 360 (`xbox360.png`): [File:Xbox-360-Wireless-Controller-White.jpg](https://commons.wikimedia.org/wiki/File:Xbox-360-Wireless-Controller-White.jpg)
-    — same white controller at a different angle; source page
-    for the exact bundled picture not found.
-  - GBA (`gba.png`): [File:Nintendo-Game-Boy-Advance-Purple-FL.png](https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Advance-Purple-FL.png)
-    — indigo unit at a different angle; source page for the
-    exact bundled picture not found.
-- The depicted hardware carries its makers' brand marks, which
-  remain trademarks of their respective owners.
+- `xbox360.png`, `snes.png`, `gba.png` — console/gamepad renders
+  used by the Windows client room screens and served by the
+  admin panel (`/admin/assets/{system}.png`).
+- All three are AI-generated renders (created 2026-12-11 by the
+  project team), keyed from a flat magenta background to
+  transparent PNG, cropped to content, checked on green. They
+  are not photographs and not cutouts of third-party photos.
+- `snes.png`: generated with OpenAI GPT Image, using a real
+  photo as shape reference ([File:Nintendo-Super-NES-Controller.jpg](https://commons.wikimedia.org/wiki/File:Nintendo-Super-NES-Controller.jpg),
+  Evan-Amos, public domain — shape reference only) plus the
+  Xbox render as style reference. The render keeps the SNES
+  wordmark and button labels.
+- `xbox360.png`: AI-generated render, front-top view, magenta
+  fringe under the inner grip cleaned afterwards. Exact
+  model/tool, prompt and reference photo: not recorded.
+- `gba.png`: AI-generated render keyed from an earlier render,
+  no bezel wordmark. Exact model/tool, prompt and reference:
+  not recorded.
+- The depicted hardware resembles real products and
+  carries/mimics makers' brand marks (SNES wordmark, Xbox
+  logo), which remain trademarks of their respective owners.
 
 There are no separate console photographs in the repository; the
-controller cutouts above are the only hardware images.
+controller renders above are the only hardware images.
 
 ## App icon — `client/src-tauri/icons/icon.ico`
 
