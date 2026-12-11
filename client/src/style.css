@@ -43,8 +43,17 @@ body {
   inset: 0;
   z-index: 0;
   background-color: #1b2a4a;
+  background-size: cover;
+  background-position: center;
   opacity: 0;
   transition: opacity 450ms ease-out;
+}
+
+/* A game with art: the cover fills the screen, blurred and pushed
+   out past the edges so the blur has no transparent rim. */
+.bg-layer.art {
+  inset: calc(var(--u) * -40);
+  filter: blur(calc(var(--u) * 12));
 }
 
 .bg-layer.on {
@@ -56,6 +65,21 @@ body {
   inset: 0;
   z-index: 0;
   background: rgba(5, 8, 16, 0.12);
+}
+
+/* Flat dark veil that only shows over cover art: keeps the title,
+   tiles and prompts readable on any picture. */
+#bg-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: rgba(5, 8, 16, 0.6);
+  opacity: 0;
+  transition: opacity 450ms ease-out;
+}
+
+#bg-veil.on {
+  opacity: 1;
 }
 
 /* Initials of the focused game, large, as the placeholder for
@@ -494,6 +518,7 @@ body {
   .tiles,
   .tile,
   .bg-layer,
+  #bg-veil,
   #bg-watermark,
   #pill-fill {
     transition: none;

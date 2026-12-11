@@ -108,6 +108,8 @@ const pillFill = document.getElementById("pill-fill");
 const pillLabel = document.getElementById("pill-label");
 const bgWatermarkEl = document.getElementById("bg-watermark");
 const hubCoverEl = document.getElementById("hub-cover");
+const bgVeilEl = document.getElementById("bg-veil");
+let bgArt = "";
 const previewBadge = document.getElementById("preview-badge");
 const clockEl = document.getElementById("clock");
 const settingsBtn = document.getElementById("settings-btn");
@@ -177,12 +179,17 @@ function dominantRgb(img) {
 function gameRgb(game) {
   return game._rgb || hexToRgb(TILE_COLORS[RetroNav.tileColorIndex(game.title, TILE_COLORS.length)]);
 }
-function setBackdrop(rgb) {
+function setBackdrop(rgb, cover) {
   const color = tint(rgb, 0.3);
-  if (color === bgColor) return;
+  const art = cover || "";
+  if (color === bgColor && art === bgArt) return;
   bgColor = color;
+  bgArt = art;
   const next = 1 - bgFront;
   bgLayers[next].style.backgroundColor = color;
+  bgLayers[next].style.backgroundImage = art ? 'url("' + art + '")' : "none";
+  bgLayers[next].classList.toggle("art", !!art);
+  bgVeilEl.classList.toggle("on", !!art);
   bgLayers[next].classList.add("on");
   bgLayers[bgFront].classList.remove("on");
   bgFront = next;
@@ -333,7 +340,7 @@ function selectGame(index) {
     detailTitle.textContent = game.title;
     // retro-hub-core serializes Game with snake_case field names.
     detailMeta.textContent = game.system_id + " · " + formatSize(game.size_bytes);
-    setBackdrop(gameRgb(game));
+    setBackdrop(gameRgb(game), game.cover);
     // Big cover on the right of the hub when there is one, else the
     // faint initials (the fallback look).
     if (game.cover) {
