@@ -22,7 +22,7 @@
 //! A missing sidecar, a missing entry, or a malformed file never
 //! breaks the server: it simply serves games without metadata.
 //! No external metadata service is wired up here (phase 2 needs
-//! Caio's account/licence decision).
+//! an owner account/licence decision).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -1,11 +1,11 @@
 # Escopo: Retro Hub (nome provisório)
 Versão 1 — 2026-12-10 — Status: Aprovado 2026-12-10 (decisões em aberto seguem os padrões sugeridos: SNES+GBA+PS1, Tauri, ScreenScraper/IGDB a validar, nome provisório Retro Hub)
 
-Problema: o Caio quer jogar jogos retrô sem montar emuladores à mão em cada PC e sem espalhar ROMs por vários computadores. O RomM organiza a biblioteca na web, mas não instala emuladores nem roda o jogo no Windows. O RetroBat instala e roda, mas guarda tudo no PC local (fonte: pedido do Caio, 10/12/2026).
+Problema: o proprietário quer jogar jogos retrô sem montar emuladores à mão em cada PC e sem espalhar ROMs por vários computadores. O RomM organiza a biblioteca na web, mas não instala emuladores nem roda o jogo no Windows. O RetroBat instala e roda, mas guarda tudo no PC local (fonte: pedido do proprietário, 10/12/2026).
 
 Dentro:
 - Servidor em Rust que guarda as ROMs, escaneia pastas e mostra capas e metadados.
-- Painel web onde o Caio configura a biblioteca e escolhe as ROMs de cada máquina.
+- Painel web onde o proprietário configura a biblioteca e escolhe as ROMs de cada máquina.
 - Cliente Windows que instala sozinho 2 ou 3 emuladores já configurados (controle incluído).
 - Botão jogar: o cliente baixa a ROM para um cache local, confere o arquivo e abre o emulador.
 - Cache com limite de espaço: apaga os jogos mais antigos sozinho, com opção de apagar ao fechar o jogo.
@@ -13,7 +13,7 @@ Dentro:
 
 Fora:
 - Jogar no navegador (EmulatorJS). Motivo: não é o foco do cliente nativo; fica para depois.
-- Multiusuário, contas e permissões. Motivo: primeiro uso é pessoal; só entra se o Caio pedir.
+- Multiusuário, contas e permissões. Motivo: primeiro uso é pessoal; só entra se o proprietário pedir.
 - Clientes Linux, macOS ou Android. Motivo: foco inicial é Windows.
 - Distribuir ou baixar ROMs de fontes externas. Motivo: o usuário usa só ROMs próprias.
 - Mais de 3 emuladores no MVP. Motivo: manter o primeiro entregável pequeno.
@@ -33,15 +33,15 @@ Riscos:
 - Saves em conflito entre dois PCs — sinal: dois saves alterados desde a última sincronização — resposta: guardar as duas versões e perguntar qual manter.
 
 Decisões necessárias:
-- Nome do projeto — opções: Retro Hub (provisório) / outro — decide: Caio — bloqueia: criar o repositório.
-- Quais emuladores e sistemas entram no MVP — opções: SNES+GBA+PS1 / outros — decide: Caio — bloqueia: primeiro entregável.
-- Tecnologia do cliente Windows — opções: Tauri (Rust + web) / Rust nativo — decide: Caio, com parecer do Software Engineer — bloqueia: primeiro entregável.
-- Fonte de metadados — opções: IGDB / ScreenScraper — decide: Caio — bloqueia: capas e metadados.
+- Nome do projeto — opções: Retro Hub (provisório) / outro — decide: o proprietário — bloqueia: criar o repositório.
+- Quais emuladores e sistemas entram no MVP — opções: SNES+GBA+PS1 / outros — decide: o proprietário — bloqueia: primeiro entregável.
+- Tecnologia do cliente Windows — opções: Tauri (Rust + web) / Rust nativo — decide: o proprietário — bloqueia: primeiro entregável.
+- Fonte de metadados — opções: IGDB / ScreenScraper — decide: o proprietário — bloqueia: capas e metadados.
 
 Responsáveis: todos os itens → não atribuído (a definir após aprovação).
 
 Suposições:
-- ROMs são do próprio Caio e ficam no servidor dele.
+- ROMs são do próprio proprietário e ficam no servidor dele.
 - O cliente tem rede estável até o servidor.
-- Backend em Rust, cliente nativo Windows e painel web (pedido do Caio).
+- Backend em Rust, cliente nativo Windows e painel web (pedido do proprietário).
 - Uso pessoal no início.
