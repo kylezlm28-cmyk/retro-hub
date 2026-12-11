@@ -35,8 +35,12 @@
 //! timeout, oversized body) cache nothing so a later listing
 //! retries; a definitive miss (DAT no hit + Hasheous 404) caches a
 //! miss row. A hit whose cover fetch fails transiently keeps its
-//! row but stays `cover_pending`, so warming retries the cover
-//! after `COVER_RETRY_SECS` instead of treating it as final.
+//! row but stays `cover_pending`, so warming retries after
+//! `COVER_RETRY_SECS`: the retry fetches only the cover (no
+//! re-hash, no second Hasheous POST) and stops after
+//! `MAX_COVER_ATTEMPTS` failed tries. A cover 404 is final for
+//! that row, and a cover evicted by the store cap is re-queued
+//! (`cover_pending` set again) so it can return the same way.
 //! Cache rows also carry the DAT fingerprint: adding or updating a
 //! DAT invalidates rows matched under the old fingerprint.
 
@@ -69,6 +73,11 @@ const MAX_JSON_BYTES: u64 = 256 * 1024;
 /// row is fresh for text metadata, but `needs_warm` asks again
 /// once the last cover attempt is this old.
 const COVER_RETRY_SECS: i64 = 3600;
+/// Total cover fetch attempts per cache row before a missing cover
+/// is final (issue #45, L7): the first try in `match_one` plus
+/// hourly cover-only retries. Reset on a stored cover and on
+/// eviction re-queue, so it caps consecutive failures only.
+const MAX_COVER_ATTEMPTS: i64 = 3;
 const USER_AGENT: &str = "RetroHub/0.1 (self-hosted local server; keyless metadata opt-in)";
 const HASHEOUS_LOOKUP: &str = "https://hasheous.org/api/v1/Lookup/ByHash";
 const THUMBNAILS_BASE: &str = "https://raw.githubusercontent.com/libretro-thumbnails";
@@ -679,7 +688,10 @@ fn cover_file_name(rel_path: &str, ext: &str) -> String {
 
 /// Evict oldest cover files until the store is within `cap`
 /// bytes; cache rows for evicted files lose their `cover_file`
-/// (text metadata stays). Returns the evicted file names.
+/// (text metadata stays) and are re-queued (`cover_pending` set,
+/// attempts reset, issue #45 L8) so warming refetches the cover
+/// instead of the evicted cover never returning. Returns the
+/// evicted file names.
 async fn enforce_cache_cap(
     pool: &SqlitePool,
     covers_dir: &Path,
@@ -719,10 +731,13 @@ async fn enforce_cache_cap(
         }
     }
     for name in &evicted {
-        sqlx::query("UPDATE metadata_cache SET cover_file = NULL WHERE cover_file = ?")
-            .bind(name)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "UPDATE metadata_cache SET cover_file = NULL, cover_pending = 1, cover_attempts = 0 \
+             WHERE cover_file = ?",
+        )
+        .bind(name)
+        .execute(pool)
+        .await?;
     }
     Ok(evicted)
 }
@@ -752,6 +767,10 @@ pub struct CacheRow {
     /// fetch, non-image bytes, or a failed store). The text
     /// metadata is final; only the cover retries, after the TTL.
     pub cover_pending: i64,
+    /// Consecutive failed cover fetch attempts for this row
+    /// (issue #45, L7); retries stop at `MAX_COVER_ATTEMPTS`.
+    /// Reset to 0 when a cover is stored or evicted-then-requeued.
+    pub cover_attempts: i64,
 }
 
 fn now_unix() -> i64 {
@@ -770,15 +789,22 @@ impl CacheRow {
     /// exact DAT set; a changed file or DAT re-matches on the
     /// next listing.
     fn fresh_for(&self, game: &Game, dat_fingerprint: &str) -> bool {
-        self.size_bytes == game.size_bytes as i64
-            && self.modified_unix == game.modified_unix
+        self.fresh_for_parts(game.size_bytes as i64, game.modified_unix, dat_fingerprint)
+    }
+
+    fn fresh_for_parts(&self, size_bytes: i64, modified_unix: i64, dat_fingerprint: &str) -> bool {
+        self.size_bytes == size_bytes
+            && self.modified_unix == modified_unix
             && self.dat_fingerprint == dat_fingerprint
     }
 
     /// A pending cover becomes retryable once its last attempt
-    /// is older than the backoff window.
+    /// is older than the backoff window, and only while the
+    /// attempt cap has not been reached (issue #45, L7).
     fn cover_retry_due(&self) -> bool {
-        self.cover_pending != 0 && now_unix().saturating_sub(self.fetched_unix) >= COVER_RETRY_SECS
+        self.cover_pending != 0
+            && self.cover_attempts < MAX_COVER_ATTEMPTS
+            && now_unix().saturating_sub(self.fetched_unix) >= COVER_RETRY_SECS
     }
 }
 
@@ -794,8 +820,8 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
         "INSERT INTO metadata_cache
              (rel_path, canonical_name, source, genre, year, developer, description,
               cover_file, crc, md5, sha1, size_bytes, modified_unix, fetched_unix,
-              dat_fingerprint, cover_pending)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              dat_fingerprint, cover_pending, cover_attempts)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(rel_path) DO UPDATE SET
              canonical_name = excluded.canonical_name,
              source = excluded.source,
@@ -811,7 +837,8 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
              modified_unix = excluded.modified_unix,
              fetched_unix = excluded.fetched_unix,
              dat_fingerprint = excluded.dat_fingerprint,
-             cover_pending = excluded.cover_pending",
+             cover_pending = excluded.cover_pending,
+             cover_attempts = excluded.cover_attempts",
     )
     .bind(&row.rel_path)
     .bind(&row.canonical_name)
@@ -829,6 +856,7 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
     .bind(row.fetched_unix)
     .bind(&row.dat_fingerprint)
     .bind(row.cover_pending)
+    .bind(row.cover_attempts)
     .execute(pool)
     .await?;
     Ok(())
@@ -1074,6 +1102,34 @@ impl KeylessMatcher {
             .unwrap_or(&item.rel_path)
             .to_string();
 
+        // Cover-only retry (issue #45, L7/L8): a fresh row whose text
+        // metadata is final but whose cover is still pending (a
+        // transient failure under the attempt cap, or a cover
+        // evicted by the store cap) retries only the cover, from
+        // the stored canonical name. No re-hash and no second
+        // Hasheous POST per hourly retry.
+        let existing =
+            sqlx::query_as::<_, CacheRow>("SELECT * FROM metadata_cache WHERE rel_path = ?")
+                .bind(&item.rel_path)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
+        if let Some(existing) = existing {
+            if existing.cover_pending != 0
+                && existing.canonical_name.is_some()
+                && existing.fresh_for_parts(
+                    item.size_bytes as i64,
+                    item.modified_unix,
+                    self.dats.fingerprint(),
+                )
+            {
+                return self
+                    .retry_pending_cover(pool, item, existing, thumbnail)
+                    .await;
+            }
+        }
+
         // Hashes only for single files within the scan limit.
         let hashes: Option<FileHashes> = if item.kind_file && path.is_file() {
             let p = path.clone();
@@ -1103,6 +1159,7 @@ impl KeylessMatcher {
             fetched_unix: now,
             dat_fingerprint: self.dats.fingerprint().to_string(),
             cover_pending: 0,
+            cover_attempts: 0,
         };
 
         // 1. Local DAT identity (hash, then exact ROM filename).
@@ -1151,30 +1208,100 @@ impl KeylessMatcher {
         row.canonical_name = Some(canonical_name.clone());
 
         // 3. Cover fallback by canonical name, capped + sniffed.
-        // No stored cover after an attempt (transient fetch,
-        // non-image bytes, failed store, or a 404) stays pending:
-        // the row keeps the text metadata, and warming retries
-        // the cover after COVER_RETRY_SECS instead of caching the
-        // missing cover as final. Systems with no thumbnail repo
-        // never attempt a cover, so they are never pending.
+        // A transient failure (or unusable/store-failed bytes)
+        // keeps the row pending for a cover-only retry after
+        // COVER_RETRY_SECS, up to MAX_COVER_ATTEMPTS total tries
+        // (issue #45, L7); a 404 is final for this row. Systems
+        // with no thumbnail repo never attempt a cover, so they
+        // are never pending.
         if thumbnail_repo(&item.system_id).is_some() {
+            row.cover_attempts = 1;
             row.cover_pending = 1;
-            if let ThumbOutcome::Found(bytes) =
-                thumbnail(item.system_id.clone(), canonical_name.clone()).await
-            {
-                if (bytes.len() as u64) <= crate::metadata::MAX_IMAGE_BYTES {
-                    if let Some((ext, _)) = sniff_image(&bytes) {
-                        let file_name = cover_file_name(&item.rel_path, ext);
-                        if self.store_cover(&file_name, &bytes) {
-                            row.cover_file = Some(file_name);
-                            row.cover_pending = 0;
-                        }
-                    }
-                }
-            }
+            let outcome = thumbnail(item.system_id.clone(), canonical_name.clone()).await;
+            self.apply_thumb_outcome(&mut row, outcome);
         }
         if upsert_row(pool, &row).await.is_ok() && row.cover_file.is_some() {
             let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
+        }
+    }
+
+    /// Retry only the cover for a pending row (see `match_one`):
+    /// counts the attempt, fetches by the stored canonical name,
+    /// and folds the outcome back into the row.
+    async fn retry_pending_cover<TF, TFut>(
+        &self,
+        pool: &SqlitePool,
+        item: &WarmItem,
+        mut row: CacheRow,
+        thumbnail: &TF,
+    ) where
+        TF: Fn(String, String) -> TFut,
+        TFut: Future<Output = ThumbOutcome>,
+    {
+        let canonical = row
+            .canonical_name
+            .clone()
+            .expect("pending-cover retry requires a canonical name");
+        if thumbnail_repo(&item.system_id).is_none() {
+            // Nowhere to fetch from: final, not pending forever.
+            row.cover_pending = 0;
+            let _ = upsert_row(pool, &row).await;
+            return;
+        }
+        row.cover_attempts += 1;
+        row.fetched_unix = now_unix();
+        let outcome = thumbnail(item.system_id.clone(), canonical).await;
+        let stored = self.apply_thumb_outcome(&mut row, outcome);
+        if upsert_row(pool, &row).await.is_ok() && stored {
+            let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
+        }
+    }
+
+    /// Fold one thumbnail fetch outcome into a cache row. The
+    /// caller has already counted this try in `cover_attempts`.
+    /// A stored cover clears the pending flag and the attempt
+    /// count; a 404 is final (`cover_pending` 0, issue #45 L7);
+    /// a transient failure or unusable bytes stays pending only
+    /// while attempts remain under the cap. Returns true when a
+    /// cover file was stored.
+    fn apply_thumb_outcome(&self, row: &mut CacheRow, outcome: ThumbOutcome) -> bool {
+        match outcome {
+            ThumbOutcome::NoHit => {
+                row.cover_pending = 0;
+                false
+            }
+            ThumbOutcome::Found(bytes) => {
+                let stored = (bytes.len() as u64) <= crate::metadata::MAX_IMAGE_BYTES
+                    && sniff_image(&bytes).is_some_and(|(ext, _)| {
+                        let file_name = cover_file_name(&row.rel_path, ext);
+                        if self.store_cover(&file_name, &bytes) {
+                            row.cover_file = Some(file_name);
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                if stored {
+                    row.cover_pending = 0;
+                    row.cover_attempts = 0;
+                    true
+                } else {
+                    row.cover_pending = if row.cover_attempts >= MAX_COVER_ATTEMPTS {
+                        0
+                    } else {
+                        1
+                    };
+                    false
+                }
+            }
+            ThumbOutcome::Transient => {
+                row.cover_pending = if row.cover_attempts >= MAX_COVER_ATTEMPTS {
+                    0
+                } else {
+                    1
+                };
+                false
+            }
         }
     }
 
@@ -1548,6 +1675,7 @@ mod tests {
                 fetched_unix: 1,
                 dat_fingerprint: String::new(),
                 cover_pending: 0,
+                cover_attempts: 0,
             },
         )
         .await
@@ -1571,6 +1699,7 @@ mod tests {
                 fetched_unix: 1,
                 dat_fingerprint: String::new(),
                 cover_pending: 0,
+                cover_attempts: 0,
             },
         )
         .await
@@ -1589,6 +1718,14 @@ mod tests {
         assert_eq!(
             rows["snes/a.sfc"].cover_file, None,
             "evicted row lost its cover file"
+        );
+        assert_eq!(
+            rows["snes/a.sfc"].cover_pending, 1,
+            "evicted cover is re-queued (issue #45, L8)"
+        );
+        assert_eq!(
+            rows["snes/a.sfc"].cover_attempts, 0,
+            "re-queued cover gets a fresh attempt budget"
         );
         assert_eq!(
             rows["snes/b.sfc"].cover_file.as_deref(),
@@ -1635,6 +1772,91 @@ mod tests {
         format!("http://{addr}/x")
     }
 
+    /// Serve a paced chunked body (`total_chunks` frames of
+    /// `chunk_len` bytes) until the client disconnects or the
+    /// whole body is sent. Returns the URL, payload bytes the
+    /// server managed to write, whether a write failed because
+    /// the client went away, whether the full body was sent, and
+    /// the server task handle. Pacing each frame gives the client
+    /// time to abort mid-body (issue #45, L6), so a
+    /// buffer-then-cap implementation (read to EOF, then reject)
+    /// finishes the body here while a streaming cap does not.
+    async fn serve_huge_chunked(
+        total_chunks: usize,
+        chunk_len: usize,
+    ) -> (
+        String,
+        std::sync::Arc<AtomicUsize>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let sent = std::sync::Arc::new(AtomicUsize::new(0));
+        let disconnected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let handle = {
+            let sent = sent.clone();
+            let disconnected = disconnected.clone();
+            let finished = finished.clone();
+            tokio::spawn(async move {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = [0u8; 1024];
+                let mut req: Vec<u8> = Vec::new();
+                loop {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    .await
+                    .is_err()
+                {
+                    disconnected.store(true, Ordering::SeqCst);
+                    return;
+                }
+                let mut frame = format!("{chunk_len:x}\r\n").into_bytes();
+                frame.extend(std::iter::repeat_n(b'a', chunk_len));
+                frame.extend_from_slice(b"\r\n");
+                let mut all_sent = true;
+                for _ in 0..total_chunks {
+                    if sock.write_all(&frame).await.is_err() {
+                        disconnected.store(true, Ordering::SeqCst);
+                        all_sent = false;
+                        break;
+                    }
+                    sent.fetch_add(chunk_len, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                if all_sent {
+                    finished.store(true, Ordering::SeqCst);
+                    let _ = sock.write_all(b"0\r\n\r\n").await;
+                }
+                let _ = sock.shutdown().await;
+            })
+        };
+        (
+            format!("http://{addr}/x"),
+            sent,
+            disconnected,
+            finished,
+            handle,
+        )
+    }
+
     fn chunked_response(body: &[u8], chunk: usize) -> Vec<u8> {
         let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         for part in body.chunks(chunk) {
@@ -1656,19 +1878,31 @@ mod tests {
         let bytes = read_capped(response, 1024).await.expect("small body");
         assert_eq!(bytes, small);
         // Chunked body with no Content-Length, far past the cap:
-        // aborted mid-stream instead of buffered whole.
-        let big = vec![b'a'; 200_000];
-        let url = serve_once(chunked_response(&big, 8192)).await;
-        let (status, result) = {
-            let request = client.get(&url);
-            match send_capped(request, 64 * 1024).await {
-                Ok((s, _)) => (s, false),
-                Err(()) => (0, true),
-            }
-        };
+        // aborted mid-body (issue #45, L6). The paced 4 MiB server
+        // body would succeed if fully buffered, so a
+        // buffer-then-cap client finishes it (finished=true);
+        // a streaming cap makes the server see the disconnect
+        // long before that.
+        let total = 512 * 8192;
+        let (url, sent, disconnected, finished, server) = serve_huge_chunked(512, 8192).await;
+        let result = send_capped(client.get(&url), 64 * 1024).await;
+        assert!(result.is_err(), "oversized chunked body rejected at cap");
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("server stops after client abort")
+            .expect("server task");
         assert!(
-            result || status == 0,
-            "oversized chunked body aborted at cap"
+            disconnected.load(Ordering::SeqCst),
+            "server saw the client disconnect mid-body"
+        );
+        assert!(
+            !finished.load(Ordering::SeqCst),
+            "server never finished sending the body (no buffer-then-cap)"
+        );
+        let sent = sent.load(Ordering::SeqCst);
+        assert!(
+            sent < total,
+            "server stopped before the full body: sent {sent} of {total}"
         );
         // Redirects are not followed: the 302 itself is the reply
         // (following it would dial the unroutable port and error).
@@ -1761,6 +1995,249 @@ mod tests {
         assert!(covers.join(&cover_file).exists());
         game.cover = None;
         assert!(!matcher.needs_warm(&game, rows.get(&game.rel_path)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #45, L7: a thumbnail 404 is final for the row. The
+    /// cover stays missing with `cover_pending` 0, and even aged
+    /// past the retry window the row never asks to warm again.
+    #[tokio::test]
+    async fn warm_thumbnail_404_is_final_not_pending() {
+        let root = tmpdir("thumb404");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes/Chrono Trigger (USA).sfc"), b"abc").expect("rom");
+        let matcher = KeylessMatcher::with_dats(
+            root.join("covers"),
+            DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT")),
+        );
+        let pool = memory_pool().await;
+        let thumb_calls = AtomicUsize::new(0);
+        matcher
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, "snes/Chrono Trigger (USA).sfc")],
+                &|_h: FileHashes| async { HasheousOutcome::NoHit },
+                &|_s: String, _n: String| {
+                    let calls = &thumb_calls;
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        ThumbOutcome::NoHit
+                    }
+                },
+            )
+            .await;
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get("snes/Chrono Trigger (USA).sfc").expect("row");
+        assert_eq!(
+            row.canonical_name.as_deref(),
+            Some("Chrono Trigger (USA).sfc")
+        );
+        assert_eq!(row.cover_file, None, "404 stored no cover");
+        assert_eq!(row.cover_pending, 0, "404 is final, not pending (L7)");
+        assert_eq!(row.cover_attempts, 1, "the 404 try is counted");
+        // Aged far past the retry window: still final.
+        sqlx::query("UPDATE metadata_cache SET fetched_unix = 0")
+            .execute(&pool)
+            .await
+            .expect("age row");
+        let rows = load_rows(&pool).await.expect("rows aged");
+        let game = bare_game("snes/Chrono Trigger (USA).sfc", 3, 1700000000);
+        assert!(
+            !matcher.needs_warm(&game, rows.get(&game.rel_path)),
+            "404 row never retries"
+        );
+        assert_eq!(thumb_calls.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #45, L7: a pending cover retries cover-only (no
+    /// re-hash, no second Hasheous POST) and stops at the attempt
+    /// cap instead of retrying every hour forever.
+    #[tokio::test]
+    async fn warm_pending_cover_retries_cover_only_until_attempt_cap() {
+        let root = tmpdir("covercap");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes/NoDat.sfc"), b"abc").expect("rom");
+        let matcher = KeylessMatcher::with_dats(root.join("covers"), DatIndex::default());
+        let pool = memory_pool().await;
+        let hasheous_calls = AtomicUsize::new(0);
+        let thumb_calls = AtomicUsize::new(0);
+        async fn warm_transient(
+            matcher: &KeylessMatcher,
+            pool: &SqlitePool,
+            root: &Path,
+            hasheous_calls: &AtomicUsize,
+            thumb_calls: &AtomicUsize,
+        ) {
+            matcher
+                .warm_with(
+                    pool,
+                    root,
+                    vec![item(root, "snes/NoDat.sfc")],
+                    &|_h: FileHashes| {
+                        let calls = hasheous_calls;
+                        async move {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            HasheousOutcome::Hit(Box::new(HasheousHit {
+                                canonical_name: "NoDat (USA)".to_string(),
+                                rom_name: Some("NoDat (USA).sfc".to_string()),
+                                description: None,
+                                year: None,
+                            }))
+                        }
+                    },
+                    &|_s: String, _n: String| {
+                        let calls = thumb_calls;
+                        async move {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            ThumbOutcome::Transient
+                        }
+                    },
+                )
+                .await;
+        }
+        let game = bare_game("snes/NoDat.sfc", 3, 1700000000);
+        warm_transient(&matcher, &pool, &root, &hasheous_calls, &thumb_calls).await;
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get("snes/NoDat.sfc").expect("row");
+        assert_eq!(row.canonical_name.as_deref(), Some("NoDat (USA).sfc"));
+        assert_eq!(row.cover_pending, 1, "first transient try stays pending");
+        assert_eq!(row.cover_attempts, 1);
+        assert_eq!(hasheous_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(thumb_calls.load(Ordering::SeqCst), 1);
+
+        // Two hourly retries: cover-only, so the Hasheous count
+        // must not move while the thumbnail count climbs to the cap.
+        for expected_attempts in [2_i64, 3_i64] {
+            sqlx::query("UPDATE metadata_cache SET fetched_unix = 0")
+                .execute(&pool)
+                .await
+                .expect("age row");
+            let rows = load_rows(&pool).await.expect("rows aged");
+            assert!(
+                matcher.needs_warm(&game, rows.get(&game.rel_path)),
+                "pending cover retryable before the cap (attempts {})",
+                expected_attempts - 1
+            );
+            warm_transient(&matcher, &pool, &root, &hasheous_calls, &thumb_calls).await;
+            let rows = load_rows(&pool).await.expect("rows after retry");
+            let row = rows.get("snes/NoDat.sfc").expect("row after retry");
+            assert_eq!(row.cover_attempts, expected_attempts);
+            assert_eq!(
+                row.cover_pending,
+                if expected_attempts >= MAX_COVER_ATTEMPTS {
+                    0
+                } else {
+                    1
+                },
+                "pending clears exactly at the attempt cap"
+            );
+            assert_eq!(
+                hasheous_calls.load(Ordering::SeqCst),
+                1,
+                "cover-only retry must not re-run the match (no second POST)"
+            );
+            assert_eq!(thumb_calls.load(Ordering::SeqCst) as i64, expected_attempts);
+        }
+        // Cap reached: aged row is final and never warms again,
+        // while its text metadata stays cached.
+        sqlx::query("UPDATE metadata_cache SET fetched_unix = 0")
+            .execute(&pool)
+            .await
+            .expect("age row final");
+        let rows = load_rows(&pool).await.expect("rows final");
+        let row = rows.get("snes/NoDat.sfc").expect("row final");
+        assert_eq!(row.cover_file, None);
+        assert_eq!(row.canonical_name.as_deref(), Some("NoDat (USA).sfc"));
+        assert!(
+            !matcher.needs_warm(&game, rows.get(&game.rel_path)),
+            "attempt cap reached: no more retries"
+        );
+        assert_eq!(thumb_calls.load(Ordering::SeqCst), 3);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #45, L8: a cover evicted by the store cap is
+    /// re-queued and refetched by a later warm instead of never
+    /// returning.
+    #[tokio::test]
+    async fn evicted_cover_is_requeued_and_refetched() {
+        let root = tmpdir("evict-refetch");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes/Chrono Trigger (USA).sfc"), b"abc").expect("rom");
+        let covers = root.join("covers");
+        let matcher = KeylessMatcher::with_dats(
+            covers.clone(),
+            DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT")),
+        );
+        let pool = memory_pool().await;
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let thumb_calls = AtomicUsize::new(0);
+        async fn warm_found(
+            matcher: &KeylessMatcher,
+            pool: &SqlitePool,
+            root: &Path,
+            thumb_calls: &AtomicUsize,
+            png: &[u8],
+        ) {
+            matcher
+                .warm_with(
+                    pool,
+                    root,
+                    vec![item(root, "snes/Chrono Trigger (USA).sfc")],
+                    &|_h: FileHashes| async { HasheousOutcome::NoHit },
+                    &|_s: String, _n: String| {
+                        let calls = thumb_calls;
+                        let png = png.to_vec();
+                        async move {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            ThumbOutcome::Found(png)
+                        }
+                    },
+                )
+                .await;
+        }
+        warm_found(&matcher, &pool, &root, &thumb_calls, &png).await;
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get("snes/Chrono Trigger (USA).sfc").expect("row");
+        let cover_file = row.cover_file.clone().expect("cover stored");
+        assert!(covers.join(&cover_file).exists());
+        assert_eq!(row.cover_pending, 0);
+        assert_eq!(row.cover_attempts, 0, "stored cover resets attempts");
+
+        // Evict everything: the row loses its file but is re-queued.
+        let evicted = enforce_cache_cap(&pool, &covers, 0).await.expect("cap");
+        assert_eq!(evicted, vec![cover_file]);
+        let rows = load_rows(&pool).await.expect("rows evicted");
+        let row = rows
+            .get("snes/Chrono Trigger (USA).sfc")
+            .expect("row evicted");
+        assert_eq!(row.cover_file, None);
+        assert_eq!(row.cover_pending, 1, "evicted cover re-queued (L8)");
+        assert_eq!(row.cover_attempts, 0);
+
+        // Aged past the backoff window, the cover asks to warm
+        // again and the refetch lands it.
+        sqlx::query("UPDATE metadata_cache SET fetched_unix = 0")
+            .execute(&pool)
+            .await
+            .expect("age row");
+        let rows = load_rows(&pool).await.expect("rows aged");
+        let game = bare_game("snes/Chrono Trigger (USA).sfc", 3, 1700000000);
+        assert!(
+            matcher.needs_warm(&game, rows.get(&game.rel_path)),
+            "evicted cover becomes warmable again"
+        );
+        warm_found(&matcher, &pool, &root, &thumb_calls, &png).await;
+        let rows = load_rows(&pool).await.expect("rows refetched");
+        let row = rows
+            .get("snes/Chrono Trigger (USA).sfc")
+            .expect("row refetched");
+        assert_eq!(row.cover_pending, 0, "refetched cover clears pending");
+        let cover_file = row.cover_file.clone().expect("cover refetched");
+        assert!(covers.join(&cover_file).exists(), "cover file returned");
+        assert_eq!(thumb_calls.load(Ordering::SeqCst), 2);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -53,7 +53,8 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
              modified_unix INTEGER NOT NULL,
              fetched_unix INTEGER NOT NULL,
              dat_fingerprint TEXT NOT NULL DEFAULT '',
-             cover_pending INTEGER NOT NULL DEFAULT 0
+             cover_pending INTEGER NOT NULL DEFAULT 0,
+             cover_attempts INTEGER NOT NULL DEFAULT 0
          )",
     )
     .execute(pool)
@@ -63,6 +64,7 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     for alter in [
         "ALTER TABLE metadata_cache ADD COLUMN dat_fingerprint TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE metadata_cache ADD COLUMN cover_pending INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE metadata_cache ADD COLUMN cover_attempts INTEGER NOT NULL DEFAULT 0",
     ] {
         if let Err(e) = sqlx::query(alter).execute(pool).await {
             if !e.to_string().contains("duplicate column") {
