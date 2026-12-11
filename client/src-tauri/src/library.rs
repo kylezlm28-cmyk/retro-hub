@@ -208,6 +208,23 @@ pub fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Read a response body as a stream, aborting as soon as more than
+/// `max` bytes arrive. A chunked or lying-`Content-Length` body can
+/// therefore never buffer unbounded data in memory before the size
+/// cap is checked (same pattern as the server's keyless fetches).
+async fn read_capped(mut response: reqwest::Response, max: usize) -> Option<Vec<u8>> {
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let chunk = response.chunk().await.ok()?;
+        let Some(chunk) = chunk else { break };
+        if out.len() + chunk.len() > max {
+            return None;
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Some(out)
+}
+
 /// Fetch one cover/art through the paired (bearer) channel and
 /// inline it as a data URL. Any failure (missing art, oversized,
 /// wrong type, unreachable) yields `None`: the UI then shows its
@@ -230,6 +247,14 @@ async fn fetch_image_data_url(cfg: &ClientConfig, server_path: &str) -> Option<S
     if !response.status().is_success() {
         return None;
     }
+    // Abort early on a declared oversized body; the streamed cap
+    // below still guards chunked or lying-length replies.
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_IMAGE_BYTES as u64)
+    {
+        return None;
+    }
     let mime = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -242,7 +267,7 @@ async fn fetch_image_data_url(cfg: &ClientConfig, server_path: &str) -> Option<S
                 .to_ascii_lowercase()
         })
         .filter(|m| IMAGE_MIMES.contains(&m.as_str()))?;
-    let bytes = response.bytes().await.ok()?;
+    let bytes = read_capped(response, MAX_IMAGE_BYTES).await?;
     let url = data_url(&mime, &bytes)?;
     let mut cache = image_cache().lock().expect("image cache lock");
     if cache.len() >= 512 {
@@ -799,6 +824,83 @@ mod tests {
                 .contains("authorization: bearer secret"),
             "image fetch uses the paired channel: {image_request}"
         );
+    }
+
+    #[tokio::test]
+    async fn oversized_image_is_dropped_without_failing_the_list() {
+        let mut full = bare_game(42, "Huge");
+        full.genre = Some("Shooter".to_string());
+        full.cover = Some("/api/games/42/image/cover".to_string());
+        let games_json = serde_json::to_string(&vec![full]).expect("games json");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 8192];
+                let mut request = Vec::new();
+                loop {
+                    let n = socket.read(&mut buf).await.expect("read");
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                    if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let is_image = text.contains("/image/cover");
+                let (content_type, body): (&str, Vec<u8>) = if is_image {
+                    // One byte past the cap, streamed without a
+                    // Content-Length: the client must abort on the
+                    // streamed cap, not buffer the body whole first.
+                    ("image/jpeg", vec![0u8; MAX_IMAGE_BYTES + 1])
+                } else {
+                    ("application/json", games_json.as_bytes().to_vec())
+                };
+                let head = if is_image {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                };
+                // The client may drop the connection once the cap is
+                // exceeded; a write error here is expected, not a fail.
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            }
+        });
+
+        let root =
+            std::env::temp_dir().join(format!("retro-hub-ui-oversized-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("cache dir");
+        let cfg = ClientConfig {
+            server_url: format!("http://{addr}"),
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        };
+        let games = list_games_for_ui(&cfg, None, &root)
+            .await
+            .expect("list still succeeds");
+        server.await.expect("server");
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].game.genre.as_deref(), Some("Shooter"));
+        assert_eq!(
+            games[0].game.cover, None,
+            "oversized cover drops to the typeset fallback"
+        );
+        assert!(!games[0].cached, "nothing downloaded locally");
     }
 
     #[test]

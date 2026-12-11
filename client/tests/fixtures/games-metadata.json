@@ -1,0 +1,25 @@
+{
+  "full": {
+    "id": 7,
+    "title": "Full Game",
+    "system_id": "xbox360",
+    "size_bytes": 123,
+    "hash_state": "done",
+    "cached": true,
+    "genre": "Shooter",
+    "year": 2007,
+    "developer": "Example Studio",
+    "description": "One short sentence.",
+    "cover": "data:image/jpeg;base64,/9j/",
+    "art": "data:image/png;base64,iVBORw0KGgo=",
+    "last_played_unix": 1700000100
+  },
+  "bare": {
+    "id": 8,
+    "title": "Bare Game",
+    "system_id": "xbox360",
+    "size_bytes": 456,
+    "hash_state": "deferred",
+    "cached": false
+  }
+}
