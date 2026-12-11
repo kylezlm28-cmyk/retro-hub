@@ -164,16 +164,21 @@ fn image_cache_key(cfg: &ClientConfig, server_path: &str, fingerprint: &str) -> 
 /// game: its updated/hash fields plus identity and size, i.e.
 /// everything list_games reports that would differ after a scan,
 /// a DB reset, or a re-hash. An unchanged listing reproduces the
-/// same fingerprint, so Refresh still hits the cache.
-fn game_image_fingerprint(game: &Game) -> String {
+/// same fingerprint, so Refresh still hits the cache. `version`
+/// is the server's per-image file marker (issue #68: mtime+size
+/// of the cover/art file), so a file replaced on disk at the
+/// same path also changes the fingerprint; old servers report
+/// none and keep the pre-#68 fingerprint.
+fn game_image_fingerprint(game: &Game, version: Option<&str>) -> String {
     format!(
-        "{}:{}:{:?}:{}:{}:{}",
+        "{}:{}:{:?}:{}:{}:{}:{}",
         game.modified_unix,
         game.sha256.as_deref().unwrap_or(""),
         game.hash_state,
         game.rel_path,
         game.title,
-        game.size_bytes
+        game.size_bytes,
+        version.unwrap_or("")
     )
 }
 
@@ -337,12 +342,14 @@ pub async fn list_games_for_ui(
     let cached_ids = crate::cache::cached_game_ids(cache_root);
     for game in &mut games {
         // Fingerprint before cover/art are replaced with data URLs
-        // (#59): a changed entry on the same URL misses the cache.
-        let fingerprint = game_image_fingerprint(game);
+        // (#59, #68): a changed entry, or a replaced image file,
+        // on the same URL misses the cache.
         if let Some(path) = game.cover.clone() {
+            let fingerprint = game_image_fingerprint(game, game.cover_version.as_deref());
             game.cover = fetch_image_data_url(cfg, &path, &fingerprint).await;
         }
         if let Some(path) = game.art.clone() {
+            let fingerprint = game_image_fingerprint(game, game.art_version.as_deref());
             game.art = fetch_image_data_url(cfg, &path, &fingerprint).await;
         }
     }
@@ -720,6 +727,8 @@ mod tests {
             art: None,
             last_played_unix: None,
             metadata_source: None,
+            cover_version: None,
+            art_version: None,
         }
     }
 
@@ -1047,10 +1056,12 @@ mod tests {
         );
     }
 
-    /// Issue #59: same server URL, same image path, but the listed
-    /// game changed (DB reset / re-scan): the cover must be
-    /// refetched. Removing the fingerprint from the cache key
-    /// serves the first cover again and fails this test.
+    /// Issues #59/#68: same server URL, same image path, but the listed
+    /// game changed (DB reset / re-scan), then only the server's
+    /// cover-version marker changed (file replaced on disk): the
+    /// cover must be refetched both times. Removing the
+    /// fingerprint (or the version) from the cache key serves a
+    /// stale cover again and fails this test.
     #[tokio::test]
     async fn image_cache_same_url_changed_game_refetches_cover() {
         let _serial = image_cache_serial().lock().await;
@@ -1063,13 +1074,24 @@ mod tests {
         let mut after = before.clone();
         after.modified_unix = 1_700_000_000;
         after.sha256 = Some("0".repeat(64));
+        after.cover_version = Some("1700000000:0:3".to_string());
+        // #68 phase: identical to `after` in every pre-#68 field;
+        // only the cover-version marker (the replaced file's
+        // mtime+size) moves.
+        let mut replaced = after.clone();
+        replaced.cover_version = Some("1700000100:0:4".to_string());
         let json_before = serde_json::to_string(&vec![before]).expect("json before");
         let json_after = serde_json::to_string(&vec![after]).expect("json after");
+        let json_replaced = serde_json::to_string(&vec![replaced]).expect("json replaced");
         let cover_before: Vec<u8> = vec![0xff, 0xd8, 0xff];
         let cover_after: Vec<u8> = vec![0xff, 0xd8, 0x00];
+        let cover_replaced: Vec<u8> = vec![0xff, 0xd8, 0x01, 0x02];
         let expect_before = data_url("image/jpeg", &cover_before).expect("before cover data url");
         let expect_after = data_url("image/jpeg", &cover_after).expect("after cover data url");
+        let expect_replaced =
+            data_url("image/jpeg", &cover_replaced).expect("replaced cover data url");
         assert_ne!(expect_before, expect_after);
+        assert_ne!(expect_after, expect_replaced);
 
         // Stateful loopback server: lists switch from the before
         // entry to the after entry, covers switch with them.
@@ -1081,7 +1103,11 @@ mod tests {
         let covers = Arc::new(AtomicUsize::new(0));
         let seen_lists = Arc::clone(&lists);
         let seen_covers = Arc::clone(&covers);
-        let (json_before, json_after) = (json_before.clone(), json_after.clone());
+        let (json_before, json_after, json_replaced) = (
+            json_before.clone(),
+            json_after.clone(),
+            json_replaced.clone(),
+        );
         let server = tokio::spawn(async move {
             loop {
                 let (mut socket, _) = match listener.accept().await {
@@ -1106,8 +1132,10 @@ mod tests {
                         "image/jpeg",
                         if n == 0 {
                             vec![0xff, 0xd8, 0xff]
-                        } else {
+                        } else if n == 1 {
                             vec![0xff, 0xd8, 0x00]
+                        } else {
+                            vec![0xff, 0xd8, 0x01, 0x02]
                         },
                     )
                 } else {
@@ -1116,8 +1144,10 @@ mod tests {
                         "application/json",
                         if n == 0 {
                             json_before.as_bytes().to_vec()
-                        } else {
+                        } else if n == 1 {
                             json_after.as_bytes().to_vec()
+                        } else {
+                            json_replaced.as_bytes().to_vec()
                         },
                     )
                 };
@@ -1154,20 +1184,34 @@ mod tests {
             Some(expect_after.as_str()),
             "changed game on the same URL must not serve the cached cover"
         );
-        // Unchanged third listing: cache hit again, no third fetch.
+        // #68: same URL, same path, every pre-#68 field identical;
+        // only cover_version moved (file replaced on disk), so
+        // the cover is refetched instead of serving `after`.
         let third = list_games_for_ui(&cfg, None, &root)
             .await
-            .expect("list after again");
-        assert_eq!(third[0].game.cover.as_deref(), Some(expect_after.as_str()));
+            .expect("list replaced");
+        assert_eq!(
+            third[0].game.cover.as_deref(),
+            Some(expect_replaced.as_str()),
+            "changed cover_version on the same URL must not serve the cached cover"
+        );
+        // Unchanged fourth listing: cache hit again, no new fetch.
+        let fourth = list_games_for_ui(&cfg, None, &root)
+            .await
+            .expect("list replaced again");
+        assert_eq!(
+            fourth[0].game.cover.as_deref(),
+            Some(expect_replaced.as_str())
+        );
 
         let (list_count, cover_count) =
             (lists.load(Ordering::SeqCst), covers.load(Ordering::SeqCst));
         server.abort();
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(list_count, 3, "three listings");
+        assert_eq!(list_count, 4, "four listings");
         assert_eq!(
-            cover_count, 2,
-            "cover fetched for before + after, then served from cache"
+            cover_count, 3,
+            "cover fetched for before + after + replaced, then served from cache"
         );
     }
 

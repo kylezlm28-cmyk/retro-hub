@@ -885,6 +885,28 @@ mod tests {
         );
         assert_eq!(g.metadata_source.as_deref(), Some("Hasheous"));
         assert_eq!(g.description.as_deref(), Some("A timeless epic."));
+        // #68: the listing carries the cover file's version
+        // marker, and replacing the file at the same path (no
+        // DB or games-field change) moves it.
+        let version_before = g.cover_version.clone().expect("cover version");
+        fs::write(
+            covers.join("cover.png"),
+            b"\x89PNG\r\n\x1a\nreplaced-cover-bytes",
+        )
+        .expect("replace cover file");
+        let (status, _, bytes) = get(app.clone(), "/api/games").await;
+        assert_eq!(status, StatusCode::OK);
+        let games: Vec<Game> = serde_json::from_slice(&bytes).expect("games json");
+        let g = &games[0];
+        assert_eq!(
+            g.cover.as_deref(),
+            Some(format!("/api/games/{}/image/cover", g.id).as_str())
+        );
+        assert_ne!(
+            g.cover_version.as_deref(),
+            Some(version_before.as_str()),
+            "replaced keyless cover file must change cover_version"
+        );
 
         // Admin image: no token needed (read-only until S6).
         let (status, headers, bytes) =
@@ -900,7 +922,7 @@ mod tests {
                 .unwrap(),
             "nosniff"
         );
-        assert_eq!(&bytes[..], png);
+        assert_eq!(&bytes[..], b"\x89PNG\r\n\x1a\nreplaced-cover-bytes");
         // Paired-client image: still token-gated.
         let (status, _, _) = get(app.clone(), &format!("/api/games/{}/image/cover", g.id)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
