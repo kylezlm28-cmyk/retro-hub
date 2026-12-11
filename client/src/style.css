@@ -1109,7 +1109,7 @@ body {
 
 #topbar { height: calc(80 * var(--u)); top: calc(40 * var(--u)); }
 #top-right { gap: calc(20 * var(--u)); }
-#top-right #preview-badge { font-size: calc(28 * var(--u)); font-weight: 500; }
+#top-right #preview-badge { font-size: calc(24 * var(--u)); font-weight: 500; }
 #topbar .top-btn {
   min-width: calc(80 * var(--u));
   height: calc(80 * var(--u));
@@ -1562,7 +1562,6 @@ button.menu-row:focus .row-value { color: #344940; }
 .stage-legend kbd.arrows svg { width: calc(var(--u) * 22); height: calc(var(--u) * 22); fill: currentColor; }
 /* Top bar on the picker: inside the title-safe area (R7c). */
 #app:has(#screen-systems:not([hidden])) #topbar { top: calc(var(--u) * 56); }
-#app:has(#screen-systems:not([hidden])) #preview-badge { display: none; }
 #app:has(#screen-systems:not([hidden])) #topbar .top-btn:not(:focus) { color: #fff; font-weight: 600; }
 .stage-metric.is-none { opacity: .72; }
 
