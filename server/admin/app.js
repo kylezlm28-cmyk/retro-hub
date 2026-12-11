@@ -1,10 +1,12 @@
 "use strict";
 
-// Admin S1 (issue #36): read-only Platforms index + one platform's
-// game grid, rendered from the real /api/systems and /api/games
-// data in the approved R3 dark design. Covers are neutral slots
-// until S4; game detail follows in S2. Hash routing mirrors the
-// R3 mock (#/platforms, #/platform/<id>).
+// Admin S1+S2 (issues #36/#37): read-only Platforms index, one
+// platform's game grid, and the game detail screens (Overview,
+// Files, Metadata), rendered from the real /api/systems,
+// /api/games and /api/games/{id}/detail data in the approved R3
+// dark design. Covers are neutral slots until S4. Hash routing
+// mirrors the R3 mock (#/platforms, #/platform/<id>,
+// #/game/<id>[/files|/metadata]).
 
 const I18n = window.RetroAdminI18n;
 const Logic = window.RetroAdminLogic;
@@ -29,9 +31,13 @@ const P = {
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   xc: '<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>',
   image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m4.5 17.5 5-5 3.5 3.5 2.5-2.5 4 4"/>',
+  copy: '<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+  file: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4.5"/>',
+  folder: '<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5H19a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
+  pin: '<path d="M12 21s6-5.4 6-10.5a6 6 0 1 0-12 0C6 15.6 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/>',
 };
 const ico = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + P[n] + "</svg>";
-const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = Logic.esc;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
@@ -64,15 +70,18 @@ function topbar() {
     '<nav class="nav" aria-label="' + esc(t("nav.main")) + '"><a href="#/platforms" aria-current="page">' + esc(t("nav.platforms")) + "</a></nav></header>";
 }
 
-function coverSlot(game) {
+function coverSlot(game, opt = {}) {
   const s = sysById()[game.system_id] || { id: game.system_id, name: game.system_id };
   const m = metaOf(s);
-  return '<div class="art' + hueClass(s) + '" aria-hidden="true">' + ico("image") + "<span>" + esc(t("cover.image")) + '</span><span class="badge">' + esc(m.short) + "</span></div>";
+  return '<div class="art' + hueClass(s) + '" aria-hidden="true">' + ico("image") + "<span>" + esc(t("cover.image")) + "</span>" +
+    (opt.badge === false ? "" : '<span class="badge">' + esc(m.short) + "</span>") + "</div>";
 }
 
 function gcard(game) {
-  return '<div class="gc" tabindex="0" data-l="' + Logic.letterOf(game.title) + '">' + coverSlot(game) +
-    '<div class="gt">' + esc(game.title) + "</div></div>";
+  // Title attribute carries the full title when the 2-line clamp
+  // truncates it (S1 review finding).
+  return '<a class="gc" href="#/game/' + game.id + '" data-l="' + Logic.letterOf(game.title) + '">' + coverSlot(game) +
+    '<div class="gt" title="' + esc(game.title) + '">' + esc(game.title) + "</div></a>";
 }
 
 function listTable(list) {
@@ -81,7 +90,7 @@ function listTable(list) {
     '</th><th>' + esc(t("list.genre")) + '</th><th class="num">' + esc(t("list.size")) + "</th></tr></thead><tbody>" +
     list.map((g) => {
       const s = sysById()[g.system_id] || { id: g.system_id, name: g.system_id };
-      return '<tr><td><span class="nm"><span class="thumb' + hueClass(s) + '"></span><span>' + esc(g.title) + "</span></span></td>" +
+      return '<tr><td><span class="nm"><span class="thumb' + hueClass(s) + '"></span><a href="#/game/' + g.id + '" title="' + esc(g.title) + '">' + esc(g.title) + "</a></span></td>" +
         '<td class="num">' + (g.year == null ? dash : esc(g.year)) + "</td>" +
         "<td>" + (g.genre ? esc(g.genre) : '<span class="mut">' + dash + "</span>") + "</td>" +
         '<td class="num">' + esc(I18n.formatSize(g.size_bytes, LANG)) + "</td></tr>";
@@ -167,6 +176,135 @@ function pPlatform(id) {
     (showRail ? railHTML(list) : "") + "</main>";
 }
 
+/* ---------- game detail (S2) ---------- */
+// Detail payloads (game + files) load on demand from
+// /api/games/{id}/detail and cache by id for the session.
+const DETAIL = new Map();
+const DETAIL_INFLIGHT = new Set();
+function ensureDetail(id) {
+  if (DETAIL.has(id) || DETAIL_INFLIGHT.has(id)) return;
+  DETAIL_INFLIGHT.add(id);
+  fetch("/api/games/" + id + "/detail")
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error("detail " + r.status))))
+    .then((d) => { DETAIL.set(id, d); })
+    .catch(() => { DETAIL.set(id, null); })
+    .finally(() => { DETAIL_INFLIGHT.delete(id); render(); });
+}
+
+function kvRow(labelKey, valueHTML) {
+  return '<div class="lbl">' + esc(t(labelKey)) + '</div><div class="val">' + valueHTML + "</div>";
+}
+function chipText(text) {
+  return '<span class="chipbtn">' + esc(text) + "</span>";
+}
+function hashChip(game) {
+  if (game.sha256) {
+    const v = game.sha256;
+    const shown = v.length > 14 ? v.slice(0, 6) + "\u2026" + v.slice(-6) : v;
+    return '<button class="hash" data-copy="' + esc(v) + '" aria-label="' + esc(t("files.copyHash")) + '"><b>' + esc(t("hash.sha256")) + "</b>" + esc(shown) + ico("copy") + "</button>";
+  }
+  return '<span class="v"><b>' + esc(t("hash.sha256")) + "</b>&nbsp;" + esc(t("hash.notComputed")) + "</span>";
+}
+function fmtDate(unix) {
+  const d = new Date(Number(unix) * 1000);
+  if (Number.isNaN(d.getTime())) return "\u2014";
+  return d.toLocaleDateString(LANG === "pt-BR" ? "pt-BR" : "en-US");
+}
+function baseName(p) {
+  const parts = String(p || "").split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : String(p || "");
+}
+
+function overviewBody(game) {
+  const desc = game.description
+    ? '<p class="desc">' + esc(game.description) + "</p>"
+    : '<p class="desc">' + esc(t("game.noDescription")) + "<small>" + esc(t("game.noDescriptionHint")) + "</small></p>";
+  const genre = game.genre ? chipText(game.genre) : chipText(t("game.unknown"));
+  const released = game.year == null ? chipText("\u2014") : chipText(game.year);
+  const developer = game.developer ? chipText(game.developer) : chipText(t("game.unknown"));
+  const type = chipText(t(game.kind === "folder" ? "game.kindFolder" : "game.kindFile"));
+  return '<div class="ov">' + desc + '<div class="kv">' +
+    kvRow("game.genre", genre) +
+    kvRow("game.released", released) +
+    kvRow("game.developer", developer) +
+    kvRow("game.type", type) +
+    kvRow("game.visibleOn", chipText(t("game.notYet"))) +
+    "</div></div>";
+}
+
+function filesBody(game, detail) {
+  if (!detail) return '<div class="empty"><b>' + esc(t("loading")) + "</b></div>";
+  const files = detail.files || [];
+  if (!files.length) {
+    return '<div class="card"><h3>' + ico("folder") + esc(baseName(game.rel_path)) + '</h3><div class="sub">' + esc(t("files.empty")) + "</div></div>";
+  }
+  const total = files.reduce((a, f) => a + (Number(f.size_bytes) || 0), 0);
+  const head = game.kind === "folder" ? game.title : files[0].name;
+  const single = files.length === 1;
+  const folderCard = '<div class="card"><h3>' + ico("folder") + esc(head) + '</h3><div class="sub">' +
+    esc(I18n.filesCount(files.length, LANG)) + " &middot; " + esc(I18n.formatSize(total, LANG)) + "</div>" +
+    '<div class="hrow"><button class="hash" data-copy="' + esc(game.rel_path) + '" aria-label="' + esc(t("files.copyPath")) + '">' + ico("pin") + "<b>" + esc(t("files.pathInLibrary")) + "</b>" + esc(game.rel_path) + ico("copy") + "</button></div>" +
+    '<div class="hrow">' + hashChip(game) + "</div></div>";
+  const rows = files.map((f) =>
+    '<div class="fcard"><div><div class="nm">' + ico("file") + esc(f.name) + '</div><div class="fmeta">' +
+    (single ? '<span class="tag">' + esc(t("files.file")) + "</span>" : "") +
+    "<span>" + esc(I18n.formatSize(f.size_bytes, LANG)) + "</span></div></div></div>",
+  ).join("");
+  return '<div class="col1080">' + folderCard + '<div class="mt14">' + rows + "</div></div>";
+}
+
+function metadataBody(game, detail) {
+  const fileName = game.kind === "folder" ? baseName(game.rel_path) : baseName(game.rel_path);
+  return '<div class="meta col1080">' +
+    "<section><h2>" + esc(t("meta.fileInfo")) + '</h2><div class="kv flat">' +
+    kvRow("meta.fileName", '<span class="mono">' + esc(fileName) + "</span>") +
+    kvRow("game.size", esc(I18n.formatSize(game.size_bytes, LANG))) +
+    kvRow("meta.libraryPath", '<span class="mono">' + esc(game.rel_path) + "</span>") +
+    kvRow("meta.modified", esc(fmtDate(game.modified_unix))) +
+    kvRow("game.type", esc(t(game.kind === "folder" ? "game.kindFolder" : "game.kindFile"))) +
+    "</div></section>" +
+    "<section><h2>" + esc(t("meta.hashes")) + '</h2><div class="vchips">' + hashChip(game) +
+    '<span class="v">CRC32 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
+    '<span class="v">MD5 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
+    '<span class="v">SHA-1 &middot; ' + esc(t("hash.notComputed")) + "</span></div></section>" +
+    "<section><h2>" + esc(t("meta.verification")) + '</h2><p class="hint">' + esc(t("meta.verificationHint")) + "</p></section>" +
+    "<section><h2>" + esc(t("meta.sources")) + '</h2><p class="hint">' + esc(t("meta.sourcesHint")) + "</p></section>" +
+    "</div>";
+}
+
+function pGame(id, tab) {
+  const listed = GAMES.find((g) => g.id === id);
+  if (!listed) return pNotFound();
+  const detail = DETAIL.get(id) || null;
+  const game = (detail && detail.game) || listed;
+  const s = sysById()[game.system_id] || { id: game.system_id, name: game.system_id };
+  ensureDetail(id);
+  const tabs = [["", t("game.overview")], ["files", t("game.files")], ["metadata", t("game.metadata")]].map(([k, label]) =>
+    '<a href="#/game/' + game.id + (k ? "/" + k : "") + '"' + (tab === k ? ' aria-current="page"' : "") + ">" + esc(label) +
+    (k === "files" && detail ? ' <span class="bub">' + (detail.files || []).length + "</span>" : "") + "</a>",
+  ).join("");
+  let body;
+  if (tab === "files") body = filesBody(game, detail);
+  else if (tab === "metadata") body = metadataBody(game, detail);
+  else body = overviewBody(game);
+  return '<div class="wash' + hueClass(s) + '" aria-hidden="true"><i></i><i></i></div>' +
+    '<main class="page"><div class="ghead">' + coverSlot(game, { badge: false }) +
+    "<div><h1>" + esc(game.title) + '</h1><div class="gline"><a href="#/platform/' + esc(s.id) + '">' + esc(s.name) + "</a></div>" +
+    '<div class="gacts"><span class="pill">' + esc(t("game.source")) + " <b>" + esc(t("game.notYet")) + "</b></span>" +
+    '<span class="pill">' + esc(t("game.size")) + " <b>" + esc(I18n.formatSize(game.size_bytes, LANG)) + "</b></span></div>" +
+    '<nav class="tabs" aria-label="' + esc(t("game.overview")) + '">' + tabs + "</nav></div></div>" +
+    '<div class="gbody">' + body + "</div></main>";
+}
+
+function toast(msg) {
+  const el = $("#toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { el.hidden = true; }, 2200);
+}
+
 function pNotFound() {
   return topbar() + '<main class="page"><div class="pagehead"><h1>' + esc(t("notFound.title")) + "</h1></div>" +
     emptyBox("notFound.heading", "notFound.hint", ["home", "notFound.back"]) + "</main>";
@@ -201,8 +339,14 @@ function render() {
     const s = sysById()[p[1]];
     html = s ? topbar() + pPlatform(p[1]) : pNotFound();
     document.title = s ? s.name + " - Retro Hub" : t("title.notFound");
+  } else if (r === "game") {
+    const id = Number(p[1]);
+    const g = GAMES.find((x) => x.id === id);
+    const tab = p[2] === "files" ? "files" : p[2] === "metadata" ? "metadata" : "";
+    html = g ? topbar() + pGame(id, tab) : pNotFound();
+    document.title = g ? g.title + " - Retro Hub" : t("title.notFound");
   } else { html = pNotFound(); document.title = t("title.notFound"); }
-  app.innerHTML = html;
+  app.innerHTML = html + '<div class="toast" id="toast" hidden></div>';
   if (!first) {
     const h1 = $("h1");
     if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
@@ -265,6 +409,15 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("button");
   if (!el) return;
   const d = el.dataset;
+  if (d.copy !== undefined) {
+    const done = () => toast(t("files.copied"));
+    const fail = () => toast(t("files.copyFailed"));
+    try {
+      const p = navigator.clipboard && navigator.clipboard.writeText(d.copy);
+      if (p && p.then) p.then(done, fail); else fail();
+    } catch (_) { fail(); }
+    return;
+  }
   if (d.sort) { S.sort = d.sort; patchControls(); patchResults(); return; }
   if (d.dir) { S.dir = +d.dir; patchControls(); patchResults(); return; }
   if (d.view) { S.view = d.view; patchControls(); patchResults(); return; }

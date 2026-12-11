@@ -101,11 +101,44 @@ async fn list_games(
     Ok(Json(games))
 }
 
+/// `GET /api/games/{id}/detail` — one game plus its file list, for
+/// the read-only admin detail screens (issue #37, S2). Same JSON
+/// shape as the download manifest, but deliberately unlike it: no
+/// token (admin is open read-only until S6), no deferred-hash
+/// computation, no writes. Unknown ids are 404; a game whose files
+/// vanished since the scan answers with an empty file list.
+async fn game_detail(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> Result<Json<retro_hub_core::GameManifest>, (axum::http::StatusCode, String)> {
+    let mut game = db::get_game(&state.pool, id).await.map_err(|e| {
+        eprintln!("game detail query failed: {e}");
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error".to_string(),
+        )
+    })?;
+    let Some(game) = game.as_mut() else {
+        return Err((
+            axum::http::StatusCode::NOT_FOUND,
+            "game not found".to_string(),
+        ));
+    };
+    state.metadata.apply_to(game);
+    state.online.apply_cached(game);
+    let files = download::detail_files(&state, game);
+    Ok(Json(retro_hub_core::GameManifest {
+        game: game.clone(),
+        files,
+    }))
+}
+
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/api/systems", get(list_systems))
         .route("/api/games", get(list_games))
+        .route("/api/games/{id}/detail", get(game_detail))
         .route("/api/games/{id}/manifest", get(download::manifest))
         .route("/api/games/{id}/download", get(download::download))
         .route("/api/games/{id}/image/{kind}", get(metadata::game_image))
@@ -576,6 +609,119 @@ mod tests {
             let (status, _, _) = get(app.clone(), uri).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "uri {uri}");
         }
+    }
+
+    /// S2 (issue #37): the detail endpoint answers one game plus
+    /// its real file list with no token and no side effects — a
+    /// deferred hash stays deferred (unlike the manifest, it never
+    /// hashes or writes), unknown ids are 404, and a traversal row
+    /// lists no files.
+    #[tokio::test]
+    async fn game_detail_lists_files_without_token_or_hashing() {
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("retro-hub-detail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("library");
+        fs::create_dir_all(root.join("xbox360/GOD Game")).expect("god dir");
+        fs::write(root.join("xbox360/Game.iso"), b"0123456789").expect("iso");
+        fs::write(root.join("xbox360/GOD Game/data0000"), b"AAAA").expect("d0");
+        fs::write(root.join("xbox360/GOD Game/data0001"), b"BB").expect("d1");
+        fs::write(dir.join("outside.iso"), b"secret").expect("outside");
+
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        let found = scan::discover(&root).expect("discover");
+        db::apply_scan(&pool, &found).await.expect("apply");
+        let games = db::list_games(&pool, Some("xbox360")).await.expect("list");
+        let god = games.iter().find(|g| g.title == "GOD Game").expect("god");
+        let single = games.iter().find(|g| g.title == "Game").expect("single");
+        // Force the single-file game back to deferred: detail must
+        // report it as not computed and must not fill it in.
+        sqlx::query("UPDATE games SET sha256 = NULL, hash_state = 'deferred' WHERE id = ?")
+            .bind(single.id)
+            .execute(&pool)
+            .await
+            .expect("defer");
+        sqlx::query(
+            "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state)
+             VALUES ('xbox360', 'Escape', '../outside.iso', 'file', 6, 0, NULL, 'deferred')",
+        )
+        .execute(&pool)
+        .await
+        .expect("insert escape row");
+        let games = db::list_games(&pool, None).await.expect("list2");
+        let escape = games.iter().find(|g| g.title == "Escape").expect("escape");
+
+        let app = app(AppState {
+            pool: pool.clone(),
+            root,
+            // A token is configured: detail must still answer
+            // without it (read-only admin until S6), unlike the
+            // manifest and download endpoints.
+            token: Some("secret".to_string()),
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+        });
+
+        let (status, _, bytes) = get(app.clone(), &format!("/api/games/{}/detail", god.id)).await;
+        assert_eq!(status, StatusCode::OK);
+        let detail: retro_hub_core::GameManifest =
+            serde_json::from_slice(&bytes).expect("detail json");
+        assert_eq!(detail.game.title, "GOD Game");
+        let names: Vec<(&str, u64)> = detail
+            .files
+            .iter()
+            .map(|f| (f.name.as_str(), f.size_bytes))
+            .collect();
+        assert_eq!(names, vec![("data0000", 4), ("data0001", 2)]);
+
+        let (status, _, bytes) =
+            get(app.clone(), &format!("/api/games/{}/detail", single.id)).await;
+        assert_eq!(status, StatusCode::OK);
+        let detail: retro_hub_core::GameManifest =
+            serde_json::from_slice(&bytes).expect("detail json");
+        assert_eq!(detail.files.len(), 1);
+        assert_eq!(detail.files[0].name, "Game.iso");
+        assert_eq!(detail.game.sha256, None);
+        assert_eq!(detail.game.hash_state, retro_hub_core::HashState::Deferred);
+        let stored = db::get_game(&pool, single.id)
+            .await
+            .expect("get")
+            .expect("stored");
+        assert_eq!(
+            stored.sha256, None,
+            "detail must not compute or store hashes"
+        );
+        assert_eq!(stored.hash_state, retro_hub_core::HashState::Deferred);
+
+        let (status, _, _) = get(app.clone(), "/api/games/9999/detail").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _, bytes) =
+            get(app.clone(), &format!("/api/games/{}/detail", escape.id)).await;
+        assert_eq!(status, StatusCode::OK);
+        let detail: retro_hub_core::GameManifest =
+            serde_json::from_slice(&bytes).expect("detail json");
+        assert!(detail.files.is_empty(), "traversal row must list no files");
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/games/{}/detail", god.id))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = pool;
     }
 
     /// S1 (issue #36): a seeded DB answers the endpoints the admin

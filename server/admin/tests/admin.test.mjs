@@ -97,6 +97,19 @@ test("sorting platform summaries by name, games and size", () => {
   assert.equal(Logic.sortSummaries(rows, "name")[0].system.id, "gba");
 });
 
+test("esc escapes all five HTML-special characters including the single quote", () => {
+  assert.equal(Logic.esc(`a&<b>"c'd`), "a&amp;&lt;b&gt;&quot;c&#39;d");
+  assert.equal(Logic.esc(null), "");
+  assert.equal(Logic.esc(42), "42");
+});
+
+test("filesCount pluralizes in both languages", () => {
+  assert.equal(I18n.filesCount(0, "en"), "0 files");
+  assert.equal(I18n.filesCount(1, "en"), "1 file");
+  assert.equal(I18n.filesCount(1, "pt-BR"), "1 arquivo");
+  assert.equal(I18n.filesCount(3, "pt-BR"), "3 arquivos");
+});
+
 test("letterOf buckets titles for the letter rail", () => {
   assert.equal(Logic.letterOf("Halo-ish"), "H");
   assert.equal(Logic.letterOf("The Legend"), "L", "leading article is skipped");

@@ -105,6 +105,7 @@ svg { width: 20px; height: 20px; flex: none; }
 .tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tbl tbody tr:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
 .tbl .nm { display: flex; align-items: center; gap: 12px; font-weight: 600; min-width: 0; }
+.tbl .nm a:hover { text-decoration: underline; }
 .tbl .thumb { width: 34px; height: 34px; border-radius: 8px; background: hsl(var(--h) 16% 21%); border: 1px solid hsl(var(--h) 14% 30%); flex: none; }
 .tbl td:first-child { max-width: 480px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mut { color: var(--ink3); }
@@ -114,6 +115,62 @@ svg { width: 20px; height: 20px; flex: none; }
 .btn:hover { background: var(--raised); }
 .btn.pri { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); font-weight: 800; }
 .btn.pri:hover { background: color-mix(in srgb, var(--acc) 88%, white); }
+
+/* ---------- game page (S2) ---------- */
+.wash { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.wash i { position: absolute; border-radius: 50%; background: hsl(var(--h) 34% 30%); filter: blur(110px); opacity: .42; }
+.wash i:nth-child(1) { width: 52vw; height: 52vh; left: -8vw; top: -10vh; }
+.wash i:nth-child(2) { width: 40vw; height: 46vh; right: -6vw; top: 22vh; opacity: .26; }
+.ghead { display: grid; grid-template-columns: 240px 1fr; column-gap: 52px; padding-top: 58px; }
+.ghead .art { width: 240px; }
+.ghead h1 { font-size: 40px; line-height: 1.12; font-weight: 800; overflow-wrap: anywhere; }
+.gline { display: flex; align-items: center; gap: 10px; margin: 12px 0 18px; color: var(--ink2); flex-wrap: wrap; }
+.gline a:hover { color: var(--ink); text-decoration: underline; }
+.gline .sep { color: var(--ink3); }
+.gacts { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+.gacts .sp { flex: 1; }
+.pill { min-height: 44px; padding: 9px 20px; display: inline-flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink2); font-size: 13px; }
+.pill b { color: var(--ink); font-size: 15px; }
+.gbody { padding-top: 26px; min-height: 420px; }
+.ov { max-width: 1080px; }
+.ov .desc { color: var(--ink); font-size: 16px; line-height: 1.6; max-width: 880px; }
+.ov .desc small { display: block; margin-top: 8px; color: var(--ink3); font-size: 13px; }
+.kv { display: grid; grid-template-columns: 150px 1fr; row-gap: 22px; margin-top: 30px; align-items: start; }
+.kv .val { min-width: 0; overflow-wrap: anywhere; }
+.lbl { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); font-weight: 700; padding-top: 5px; }
+.chipbtn { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; color: var(--ink); margin: 0 8px 8px 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+button.chipbtn:hover, button.hash:hover { border-color: var(--ink3); color: var(--ink); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; }
+.card h3 { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.card .sub { margin: 6px 0 0 30px; color: var(--ink3); font-size: 13px; }
+.hrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.hash { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font: 13px ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; color: var(--ink2); max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.hash b { font-weight: 700; letter-spacing: .04em; flex: none; }
+.hash svg { width: 15px; height: 15px; color: var(--ink3); flex: none; }
+.fcard { display: grid; grid-template-columns: 1fr auto; column-gap: 14px; align-items: start; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; margin-bottom: 10px; }
+.fcard .nm { display: flex; align-items: center; gap: 10px; font: 15px ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; overflow-wrap: anywhere; min-width: 0; }
+.fcard .nm svg { color: var(--ink3); }
+.fmeta { display: flex; align-items: center; gap: 12px; margin: 8px 0 2px; color: var(--ink3); font-size: 13px; flex-wrap: wrap; }
+.tag { min-height: 22px; padding: 3px 9px; border-radius: 6px; background: var(--acc-soft); color: var(--acc); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; }
+.meta h2 { font-size: 18px; font-weight: 700; margin: 0 0 12px; }
+.meta section { margin-bottom: 30px; }
+.meta .hint { color: var(--ink2); }
+.two { display: grid; grid-template-columns: 320px 200px; gap: 8px 32px; }
+.two .lbl { padding: 0; }
+.two div { overflow-wrap: anywhere; min-width: 0; }
+.vchips { display: flex; flex-wrap: wrap; gap: 8px; }
+.v { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink3); font-size: 13px; }
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; }
+.col1080 { max-width: 1080px; }
+.kv.flat { margin-top: 0; }
+.mt14 { margin-top: 14px; }
+.mt10 { margin-top: 10px; }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 0); z-index: 50; background: var(--raised); border: 1px solid var(--line); border-radius: 999px; padding: 10px 20px; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); font-size: 13px; transition: opacity .16s; max-width: calc(100vw - 48px); text-align: center; }
+@media (max-width: 1100px) {
+  .ghead { grid-template-columns: 180px 1fr; column-gap: 28px; }
+  .ghead .art { width: 180px; }
+  .two { grid-template-columns: 1fr; }
+}
 
 /* ---------- 1280 and smaller ---------- */
 @media (max-width: 1400px) {
