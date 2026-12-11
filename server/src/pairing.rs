@@ -247,6 +247,26 @@ pub async fn pair(State(state): State<AppState>, Json(req): Json<PairRequest>) -
     }
 }
 
+/// Tighten the token file to owner-only (0600). A file the server
+/// user cannot chmod (pre-provisioned by root, or on a read-only
+/// mount) fails closed, but the error names the fix instead of a
+/// bare io error (#54; docs/FIRST-RUN.md says the same).
+#[cfg(unix)]
+fn tighten_token_file(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+        format!(
+            "cannot tighten token file {} to owner-only (0600): {e}; \
+             the file must be owned by the user that runs the server — \
+             chown it to that user, or run `chmod 600 {}` once as root \
+             (on a read-only mount, point RETRO_HUB_TOKEN_FILE at a \
+             writable place instead), then start the server again",
+            path.display(),
+            path.display()
+        )
+    })
+}
+
 /// Load the stored token from `path`, generating and storing a new
 /// 256-bit one when the file is missing or empty. On Unix the file
 /// is owner-only (0600), and an existing loose file is tightened to
@@ -256,15 +276,7 @@ pub fn load_or_create_token(path: &Path) -> Result<String, String> {
         let token = text.trim().to_string();
         if !token.is_empty() {
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
-                    format!(
-                        "cannot tighten token file {} permissions: {e}",
-                        path.display()
-                    )
-                })?;
-            }
+            tighten_token_file(path)?;
             return Ok(token);
         }
     }
@@ -290,13 +302,7 @@ pub fn load_or_create_token(path: &Path) -> Result<String, String> {
             .map_err(|e| format!("cannot write token file {}: {e}", path.display()))?;
         // `.mode()` only applies on creation; an existing empty file
         // kept its old mode, so tighten it explicitly.
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
-            format!(
-                "cannot tighten token file {} permissions: {e}",
-                path.display()
-            )
-        })?;
+        tighten_token_file(path)?;
     }
     #[cfg(not(unix))]
     fs::write(path, format!("{token}\n"))
@@ -439,6 +445,23 @@ mod tests {
         assert_eq!(loaded, "existing-token-value");
         let mode = fs::metadata(&path).expect("meta").permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "loose token file must be tightened");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tighten_failure_names_the_owner_fix() {
+        // A path that cannot be chmodded (here: missing) must fail
+        // with the operator fix, not a bare io error (#54).
+        let dir = tmpdir("tighten-missing");
+        let path = dir.join("no-such-token.txt");
+        let err = tighten_token_file(&path).expect_err("missing file must fail");
+        assert!(
+            err.contains("must be owned by the user that runs the server"),
+            "{err}"
+        );
+        assert!(err.contains("chmod 600"), "{err}");
+        assert!(err.contains(path.display().to_string().as_str()), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }
 
