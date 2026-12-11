@@ -63,6 +63,38 @@ test("gamepad edge detection reads GamepadButton objects via .pressed", () => {
   assert.equal(RetroNav.buttonPressed(undefined), false);
 });
 
+test("groupSystems shows only systems that have games, in known order", () => {
+  const games = [
+    { id: 1, system_id: "gba", last_played_unix: 300 },
+    { id: 2, system_id: "xbox360", last_played_unix: 100 },
+    { id: 3, system_id: "gba", last_played_unix: 900 },
+    { id: 4, system_id: "atari2600", last_played_unix: 50 },
+    { id: 5, system_id: "xbox360", last_played_unix: 200 },
+  ];
+  const systems = RetroNav.groupSystems(games, ["xbox360", "snes", "gba"], (g) => g.last_played_unix || 0);
+  // SNES has no games here, so it does not appear; unknown systems
+  // follow the known ones.
+  assert.deepEqual(systems.map((s) => s.id), ["xbox360", "gba", "atari2600"]);
+  // Inside a system: newest played first.
+  assert.deepEqual(systems[0].games.map((g) => g.id), [5, 2]);
+  assert.deepEqual(systems[1].games.map((g) => g.id), [3, 1]);
+  assert.deepEqual(RetroNav.groupSystems([], ["xbox360"], (g) => 0), []);
+  assert.deepEqual(RetroNav.groupSystems(null, ["xbox360"], (g) => 0), []);
+});
+
+test("lastPlayedSystemIndex picks the most recently played system", () => {
+  const playedAt = (g) => (g && g.last_played_unix) || 0;
+  const systems = [
+    { id: "xbox360", games: [{ last_played_unix: 100 }] },
+    { id: "snes", games: [{ last_played_unix: 900 }, { last_played_unix: 1 }] },
+    { id: "gba", games: [{ last_played_unix: 300 }] },
+  ];
+  assert.equal(RetroNav.lastPlayedSystemIndex(systems, playedAt), 1);
+  assert.equal(RetroNav.lastPlayedSystemIndex([], playedAt), 0);
+  const never = [{ id: "gba", games: [{}] }];
+  assert.equal(RetroNav.lastPlayedSystemIndex(never, playedAt), 0);
+});
+
 test("gamepad edge detection and stick hysteresis", () => {
   const up = (idxs) => idxs.map((i) => ({ pressed: i }));
   assert.equal(RetroNav.edgePressed(up([0]), up([0, 1]), 1), true);

@@ -11,6 +11,9 @@ cd "$(dirname "$0")"
 rm -rf preview-dist
 mkdir preview-dist
 cp src/*.html src/*.js src/*.css preview-dist/
+# Shipped controller cutouts (also in the app bundle, from 'self').
+mkdir preview-dist/controllers
+cp src/controllers/*.png preview-dist/controllers/
 # Third-party boxarts for design mockups only: preview, never the app bundle.
 mkdir preview-dist/covers
 cp preview-covers/*.png preview-covers/*.jpg preview-dist/covers/

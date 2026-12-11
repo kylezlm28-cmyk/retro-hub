@@ -49,6 +49,38 @@ const MOCK_GAMES = [
     genre: "Role-playing", year: 2010, developer: "Square Enix", art: "covers/ffxiii-art.jpg",
     description: "Lightning and five strangers turn against the gods who marked them." },
 ];
+// Preview only: more systems, to design the system picker. Facts are
+// real; sizes and play dates are samples.
+const ago = (days) => Math.floor(Date.now() / 1000) - days * 86400;
+MOCK_GAMES.push(
+  { id: 101, title: "Super Metroid", system_id: "snes", size_bytes: 3145728, hash_state: "done", cached: true,
+    genre: "Action-adventure", year: 1994, developer: "Nintendo R&D1", last_played_unix: ago(3),
+    description: "Samus Aran returns to planet Zebes to recover a stolen Metroid hatchling." },
+  { id: 102, title: "Chrono Trigger", system_id: "snes", size_bytes: 4194304, hash_state: "done", cached: true,
+    genre: "Role-playing", year: 1995, developer: "Square", last_played_unix: ago(9),
+    description: "A teenage inventor and his friends travel through time to stop a world-ending threat." },
+  { id: 103, title: "Super Mario World", system_id: "snes", size_bytes: 524288, hash_state: "done", cached: false,
+    genre: "Platformer", year: 1990, developer: "Nintendo EAD",
+    description: "Mario and Yoshi cross Dinosaur Land to rescue Princess Toadstool." },
+  { id: 104, title: "The Legend of Zelda: A Link to the Past", system_id: "snes", size_bytes: 1048576, hash_state: "done", cached: false,
+    genre: "Action-adventure", year: 1991, developer: "Nintendo EAD",
+    description: "Link travels between two worlds to stop a sorcerer and save Hyrule." },
+  { id: 105, title: "Donkey Kong Country", system_id: "snes", size_bytes: 4194304, hash_state: "done", cached: false,
+    genre: "Platformer", year: 1994, developer: "Rare",
+    description: "Donkey Kong and Diddy Kong chase the thieves who stole their banana hoard." },
+  { id: 201, title: "Metroid Fusion", system_id: "gba", size_bytes: 8388608, hash_state: "done", cached: true,
+    genre: "Action-adventure", year: 2002, developer: "Nintendo R&D1", last_played_unix: ago(1),
+    description: "Samus is hunted aboard a research station by the parasite that took her suit." },
+  { id: 202, title: "Advance Wars", system_id: "gba", size_bytes: 4194304, hash_state: "done", cached: false,
+    genre: "Strategy", year: 2001, developer: "Intelligent Systems",
+    description: "Command armies in turn-based battles across a grid of cities and roads." },
+  { id: 203, title: "Golden Sun", system_id: "gba", size_bytes: 16777216, hash_state: "done", cached: false,
+    genre: "Role-playing", year: 2001, developer: "Camelot",
+    description: "Young adepts set out to stop a sealed power from being released." },
+  { id: 204, title: "Pokémon Emerald", system_id: "gba", size_bytes: 16777216, hash_state: "done", cached: false,
+    genre: "Role-playing", year: 2004, developer: "Game Freak",
+    description: "Catch and train creatures across the Hoenn region." },
+);
 const mockConfig = {
   serverUrl: "http://127.0.0.1:3000",
   xeniaPath: "",
@@ -113,13 +145,28 @@ function mockListen(event, handler) {
   return Promise.resolve(() => {});
 }
 
+// Motion duration multiplier (1 = real time; the design preview
+// stretched this to review animations frame by frame).
+const SLOW = 1;
 const invoke = isPreview ? mockInvoke : realInvoke;
 const listen = isPreview ? mockListen : realListen;
 
 const gamesList = document.getElementById("games");
 const statusEl = document.getElementById("status");
 const bgEl = document.getElementById("bg");
-const shelfEl = document.getElementById("shelf");
+const appEl = document.getElementById("app");
+const systemsScreen = document.getElementById("screen-systems");
+const systemsList = document.getElementById("systems");
+const sysInfoEl = document.getElementById("sys-info");
+const sysTitle = document.getElementById("sys-title");
+const sysText = document.getElementById("sys-text");
+const sysCount = document.getElementById("sys-count");
+const sysGameCount = document.getElementById("sys-game-count");
+const sysLocalCount = document.getElementById("sys-local-count");
+const sysDots = document.getElementById("sys-dots");
+const systemBtn = document.getElementById("system-btn");
+const systemNameEl = document.getElementById("system-name");
+const infoEl = document.getElementById("info");
 const detailText = document.getElementById("detail-text");
 const factsEl = document.getElementById("facts");
 const jobEl = document.getElementById("job");
@@ -137,7 +184,6 @@ const backBtn = document.getElementById("back-btn");
 const detailTitle = document.getElementById("detail-title");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
-const profileScreen = document.getElementById("screen-profile");
 const installXeniaBtn = document.getElementById("install-xenia");
 const pairBtn = document.getElementById("pair");
 
@@ -155,7 +201,10 @@ let noticeAction = null;
 let hasToken = false;
 let currentGames = [];
 let focusedIndex = -1;
-let currentScreen = "library";
+// "systems" (first screen), "library", "settings" or "profile".
+let currentScreen = "systems";
+// Where Settings / Profile return to.
+let panelFrom = "systems";
 
 // Flat, sober tile colors (no gradients/glow). The slot is picked
 // deterministically from the title by RetroNav.tileColorIndex.
@@ -230,25 +279,88 @@ function tileColor(game) {
 let bgKey = "";
 let bgTimer = 0;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-function setBackdrop(rgb, art, kind, word) {
-  const color = "rgb(" + roomColor(rgb, 0.19).join(",") + ")";
+
+// --- Motion (design round R1). Transform and opacity only; nothing here
+// changes layout. Under reduced motion every helper does nothing, so
+// each change is instant. Values are in MOTION.md.
+const EASE_OUT = "cubic-bezier(0.2, 0.7, 0.2, 1)";
+const EASE_IN = "cubic-bezier(0.4, 0, 1, 1)";
+function motion(el, frames, ms, easing, extra) {
+  if (!el || reducedMotion.matches) return null;
+  return el.animate(frames, Object.assign({ duration: ms * SLOW, easing }, extra));
+}
+// New content arrives: fades in while rising `dy` px into place.
+function rise(el, dy, ms, delay) {
+  return motion(el, [
+    { opacity: 0, translate: "0 " + dy + "px" },
+    { opacity: 1, translate: "0 0" },
+  ], ms, EASE_OUT, { delay: (delay || 0) * SLOW, fill: "backwards" });
+}
+// The info block changed (another game or system): text arrives, not jumps.
+function swapIn(el) {
+  if (el._swap) el._swap.cancel();
+  el._swap = rise(el, 10, 240);
+}
+// Boxes or tiles of a screen that just opened, one after another.
+function stagger(list, dy) {
+  Array.from(list.children).filter((el) => !el.classList.contains("far")).slice(0, 7)
+    .forEach((el, i) => rise(el, dy, 320, 50 + i * 35));
+}
+function showTop(el, visible) {
+  const appearing = visible && el.hidden;
+  el.hidden = !visible;
+  if (appearing) motion(el, [{ opacity: 0 }, { opacity: 1 }], 160, EASE_OUT);
+}
+
+// --- Systems: what the first screen lists. Static facts about each
+// system (name, maker, year, cover shape, tile color) live here; the
+// server only says which systems have games. A system the table does
+// not know still works: its id is the name.
+const SYSTEM_INFO = {
+  xbox360: { name: "Xbox 360", maker: "Microsoft", year: 2005, aspect: 0.815, color: "#4b7a38", trim: true },
+  snes: { name: "Super Nintendo", maker: "Nintendo", year: 1990, aspect: 1.43, color: "#7b4a9e" },
+  gba: { name: "Game Boy Advance", maker: "Nintendo", year: 2001, aspect: 1.0, color: "#3b5fa8" },
+  ps1: { name: "PlayStation", maker: "Sony", year: 1994, aspect: 1.0, color: "#a85d34" },
+  ps2: { name: "PlayStation 2", maker: "Sony", year: 2000, aspect: 0.72, color: "#2e5f8f" },
+  n64: { name: "Nintendo 64", maker: "Nintendo", year: 1996, aspect: 1.43, color: "#1f7a6c" },
+  genesis: { name: "Mega Drive", maker: "Sega", year: 1988, aspect: 0.72, color: "#9c3a58" },
+  nes: { name: "Nintendo Entertainment System", maker: "Nintendo", year: 1983, aspect: 0.8, color: "#8a7a2c" },
+  gamecube: { name: "GameCube", maker: "Nintendo", year: 2001, aspect: 0.8, color: "#5e4d9e" },
+};
+function sysInfo(id) {
+  return SYSTEM_INFO[id] || { name: id, maker: "", year: null, aspect: 0.815, color: "#3b5fa8" };
+}
+const STAGE_ROOMS = {
+  xbox360: ["#10301a", "#4f8f46"],
+  snes: ["#3a3236", "#9a8d92"],
+  gba: ["#140d3c", "#2b1f78"],
+  ps1: ["#3a1d12", "#a85a36"],
+  ps2: ["#1d5199", "#aad0fb"],
+  n64: ["#0f3333", "#3a9088"],
+  genesis: ["#5a1a2e", "#ffc2d2"],
+  nes: ["#3a2c0a", "#9a7a2c"],
+  gamecube: ["#2e1240", "#8a44a8"],
+};
+function setBackdrop(rgb, art, kind, word, stageLight) {
+  const color = "rgb(" + (kind === "menu" || kind === "stage" ? rgb : roomColor(rgb, 0.19)).join(",") + ")";
   const shade = roomColor(rgb, 0.05).join(",");
-  const key = color + (art || "") + kind + (word || "");
+  const key = color + (art || "") + kind + (word || "") + (stageLight || "");
   if (key === bgKey) return;
   bgKey = key;
   clearTimeout(bgTimer);
   // Running along the shelf: wait for the focus to rest, so blurred
   // layers do not pile up.
-  if (bgEl.firstChild) bgTimer = setTimeout(showBackdrop, 120, color, shade, art, kind, word);
-  else showBackdrop(color, shade, art, kind, word);
+  if (bgEl.firstChild && !reducedMotion.matches) bgTimer = setTimeout(showBackdrop, 120, color, shade, art, kind, word, stageLight);
+  else showBackdrop(color, shade, art, kind, word, stageLight);
 }
 
 // kind: "wide" (made for the screen), "cover" (a small box scan, so it
 // is blurred) or "plain" (color only).
-function showBackdrop(color, shade, art, kind, word) {
+function showBackdrop(color, shade, art, kind, word, stageLight) {
   const layer = document.createElement("div");
   layer.className = "bg-layer " + kind;
   layer.style.setProperty("--shade", shade);
+  if (stageLight) layer.style.setProperty("--stage-light", stageLight);
   if (word) {
     const el = document.createElement("span");
     el.className = "bg-word";
@@ -269,13 +381,19 @@ function showBackdrop(color, shade, art, kind, word) {
   if (reducedMotion.matches) {
     dropOlder();
   } else {
-    layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, easing: "ease-out" })
+    layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400 * SLOW, easing: "ease-out" })
       .onfinish = dropOlder;
   }
 }
 
 function setStatus(text) {
+  if (currentScreen === "settings") {
+    statusEl.textContent = "";
+    if (text) menuFeedback(text);
+    return;
+  }
   statusEl.textContent = text;
+  if (text) motion(statusEl, [{ opacity: 0, translate: "0 -6px" }, { opacity: 1, translate: "0 0" }], 200, EASE_OUT);
 }
 
 // Full-screen state in place of the shelf (issue #5 part 2): token
@@ -287,17 +405,25 @@ function showNotice(title, text, label, action) {
   noticeBtn.textContent = label || "";
   noticeBtn.hidden = !label;
   noticeAction = action || null;
-  noticeEl.hidden = false;
-  shelfEl.hidden = true;
-  paintBackdrop();
+  noticeActive = true;
+  syncNotice();
 }
 function clearNotice() {
+  const was = noticeActive;
   noticeAction = null;
-  noticeEl.hidden = true;
-  shelfEl.hidden = false;
+  noticeActive = false;
+  syncNotice();
+  // First entry: the home screen arrives instead of popping in.
+  if (was && (currentScreen === "systems" || currentScreen === "library")) enterAnimation(currentScreen);
+}
+let noticeActive = false;
+function syncNotice() {
+  const home = currentScreen === "systems" || currentScreen === "library";
+  noticeEl.hidden = !(noticeActive && home);
+  appEl.classList.toggle("has-notice", noticeActive && home);
   paintBackdrop();
 }
-const openSettings = () => showScreen("settings");
+const openSettings = () => openMenu("settings");
 
 function showTokenMissing() {
   showNotice(
@@ -330,17 +456,12 @@ function showLoadError(e) {
   }
 }
 
-// Cache folder and token state sit on two lines: one fact per line.
 function renderCacheInfo(cfg) {
-  document.getElementById("cache-dir").textContent = "Cache folder: " + cfg.cacheDir;
-  document.getElementById("token-state").textContent = cfg.hasToken
-    ? "Server token: saved"
-    : "Server token: not saved yet";
+  renderMenuConfig(cfg);
 }
 
-const SYSTEM_NAMES = { xbox360: "Xbox 360", snes: "SNES", gba: "GBA", ps1: "PS1" };
 function systemName(id) {
-  return SYSTEM_NAMES[id] || id;
+  return sysInfo(id).name;
 }
 
 function formatSize(bytes) {
@@ -418,19 +539,257 @@ function boxFace(game) {
   return face;
 }
 
+const playedAt = (game) => lastPlayed[game.id] || game.last_played_unix || 0;
+
+// ---- Systems (first screen) ----
+
+let allGames = [];
+// [{ id, games }] in a fixed order; games newest-played first.
+let systems = [];
+let sysIndex = 0;
+let activeSystem = null;
+let systemsDirty = true;
+
+function buildSystems() {
+  systems = RetroNav.groupSystems(allGames, Object.keys(SYSTEM_INFO), playedAt);
+}
+
+// The system played most recently opens focused; the order never moves.
+function lastPlayedSystem() {
+  return RetroNav.lastPlayedSystemIndex(systems, playedAt);
+}
+
+// Controller cutouts shipped with the client, from 'self' only
+// (client/src/controllers/). Systems without one fall back to a
+// typeset tile. Metrics are the preview placements (design px).
+const CONTROLLERS = {
+  xbox360: { src: "controllers/xbox360.png", width: 775, left: -387.5, bottom: 6.08, shadowHalf: 319, lift: 0.08 },
+  snes: { src: "controllers/snes.png", width: 798.36, left: -399.18, bottom: 36.12, shadowHalf: 319, lift: 42.38 },
+  gba: { src: "controllers/gba.png", width: 796.78, left: -398.12, bottom: 18.3, shadowHalf: 319, lift: 23.45 },
+};
+function stageFallback(info) {
+  const span = document.createElement("span");
+  span.className = "stage-fallback";
+  span.textContent = RetroNav.initials(info.name);
+  span.style.setProperty("--stage-fallback-color", info.color);
+  return span;
+}
+
+// The first screen is a stage: the focused system's console stands in
+// the middle, large; the neighbors wait at the sides, small and dim.
+function renderSystems() {
+  systemsDirty = false;
+  systemsList.replaceChildren();
+  systems.forEach((sys, idx) => {
+    const info = sysInfo(sys.id);
+    const item = document.createElement("li");
+    item.className = "stage-item";
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-label", info.name + ", " + countText(sys.games.length));
+    const img = document.createElement("img");
+    img.alt = "";
+    img.draggable = false;
+    const controller = CONTROLLERS[sys.id];
+    let artwork;
+    if (controller) {
+      // The wrapper holds the original transparent PNG without distorting it.
+      const photo = document.createElement("span");
+      photo.className = "stage-photo";
+      photo.style.setProperty("--photo-left", controller.left);
+      photo.style.setProperty("--photo-bottom", controller.bottom);
+      photo.style.setProperty("--photo-width", controller.width);
+      item.style.setProperty("--shadow-half", controller.shadowHalf);
+      item.style.setProperty("--lift", controller.lift);
+      photo.append(img);
+      artwork = photo;
+      img.addEventListener("error", () => {
+        artwork.replaceWith(stageFallback(info));
+        artwork = photo;
+      }, { once: true });
+      img.src = controller.src;
+    } else {
+      // No shipped cutout for this system: typeset fallback.
+      artwork = stageFallback(info);
+    }
+    const progress = document.createElement("div");
+    progress.className = "stage-progress";
+    progress.appendChild(document.createElement("span"));
+    item.append(artwork, progress);
+    item.addEventListener("click", () => {
+      if (busy) return;
+      if (idx === sysIndex) enterSystem();
+      else selectSystem(idx, true);
+    });
+    systemsList.appendChild(item);
+  });
+  // A dot per system up to 8; more than that, a counter.
+  sysDots.replaceChildren();
+  if (systems.length > 1 && systems.length <= 9) {
+    systems.forEach(() => sysDots.appendChild(document.createElement("span")));
+  }
+}
+
+function countText(n) {
+  return n + (n === 1 ? " game" : " games");
+}
+
+function systemCount(sys) {
+  const here = sys.games.filter((g) => g.cached === true || g.id === startedId).length;
+  return {games: countText(sys.games.length), local: here ? here + " on this PC" : "None on this PC"};
+}
+
+function fillFacts(list, facts) {
+  list.replaceChildren(...facts.map(([name, value]) => {
+    const item = document.createElement("div");
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = name;
+    dd.textContent = value;
+    item.append(dt, dd);
+    return item;
+  }));
+}
+
+// Shelf geometry in design pixels. The focused box or tile is `w` wide,
+// the others 74% of that. The row only slides when the focus would leave
+// the screen, and then keeps the next one in view. Returns the scroll.
+const SMALL = 0.74;
+const ROW = 1728;
+function placeRow(list, index, w, scroll) {
+  const count = list.children.length;
+  const step = w * SMALL + 22;
+  const left = index * step;
+  const peek = index < count - 1 ? step : 0;
+  scroll = Math.min(scroll, Math.max(0, left - step));
+  scroll = Math.max(scroll, left + w + peek - ROW);
+  scroll = Math.max(0, Math.min(scroll, (count - 1) * step + w - ROW));
+  Array.from(list.children).forEach((box, i) => {
+    const x = i * step + (i > index ? w * (1 - SMALL) : 0) - scroll;
+    box.style.transform =
+      "translateX(calc(" + x + " * var(--u))) scale(" + (i === index ? 1 : SMALL) + ")";
+    box.classList.toggle("focused", i === index);
+    box.classList.toggle("far", x < -900 || x > 2900);
+    box.setAttribute("aria-selected", i === index ? "true" : "false");
+  });
+  return scroll;
+}
+
+// Stage geometry in design pixels: the neighbors sit 660 to the side at
+// 46% size (the next ones stay further out and hidden).
+const STAGE_STEP = 660;
+const STAGE_SIDE = 0.5;
+function placeStage(list, index, instant) {
+  if (instant) list.classList.add("placing");
+  Array.from(list.children).forEach((item, i) => {
+    const d = i - index;
+    const near = Math.abs(d) === 1;
+    const x = d === 0 ? 0 : Math.sign(d) * (STAGE_STEP + (Math.abs(d) - 1) * 220);
+    const scale = d === 0 ? 1 : near ? STAGE_SIDE : 0.3;
+    item.style.transform = "translateX(calc(" + x + " * var(--u))) scale(" + scale + ")";
+    item.classList.toggle("focused", d === 0);
+    item.classList.toggle("side", near);
+    item.classList.toggle("far", Math.abs(d) > 1);
+    item.setAttribute("aria-selected", d === 0 ? "true" : "false");
+  });
+  if (instant) {
+    void list.offsetWidth;
+    list.classList.remove("placing");
+  }
+}
+
+function selectSystem(index, swap) {
+  sysIndex = RetroNav.clampIndex(index, systems.length);
+  placeStage(systemsList, sysIndex, !swap);
+  const sys = systems[sysIndex];
+  const lead = sys && sys.games[0];
+  sysTitle.textContent = sys ? sysInfo(sys.id).name : "";
+  sysCount.hidden = !sys;
+  const counts = sys ? systemCount(sys) : {games: "", local: ""};
+  sysGameCount.textContent = counts.games;
+  sysLocalCount.textContent = counts.local;
+  sysText.textContent = !sys ? "" : playedAt(lead)
+    ? "Last played: " + lead.title + " (" + playedText(lead) + ")"
+    : "Nothing played yet";
+  if (systems.length > 9) sysDots.textContent = sysIndex + 1 + " / " + systems.length;
+  else Array.from(sysDots.children).forEach((dot, i) => dot.classList.toggle("on", i === sysIndex));
+  if (swap) swapIn(sysInfoEl);
+  paintBackdrop();
+  renderPlayState();
+}
+
+function enterSystem() {
+  const sys = systems[sysIndex];
+  if (!sys || busy) return;
+  const tile = systemsList.children[sysIndex];
+  // A pressed: the tile dips a little while the screen leaves.
+  motion(tile, [{ scale: 1 }, { scale: 0.96 }, { scale: 1 }], 140, EASE_OUT);
+  navigate("library", "deeper", () => openSystem(sys.id));
+}
+
+// Builds the shelf of one system (no transition: navigate() calls it).
+function openSystem(id) {
+  const sys = systems.find((s) => s.id === id);
+  if (!sys) return;
+  activeSystem = id;
+  focusedIndex = -1;
+  rowScroll = 0;
+  renderShelf(sys.games);
+  systemNameEl.textContent = sysInfo(id).name;
+}
+
+// LB / RB: the next system without going back to the first screen.
+function switchSystem(delta) {
+  if (currentScreen !== "library" || busy || systems.length < 2 || noticeActive) return;
+  const next = RetroNav.move(sysIndex, delta < 0 ? "left" : "right", systems.length);
+  if (next === sysIndex) return;
+  sysIndex = next;
+  const id = systems[next].id;
+  navigate("library", delta < 0 ? "prev" : "next", () => openSystem(id));
+}
+
+// ---- Library of one system ----
+
+// The box follows the shape of that system's covers at about the same
+// area: a SNES box is wide, a Mega Drive box tall.
+function boxSize(info) {
+  const w = Math.round(278 * Math.sqrt(info.aspect / 0.815));
+  return [w, Math.round(w / info.aspect)];
+}
+let shelfBoxW = 278;
+
 function renderGames(games) {
+  const keepSystem = activeSystem || (systems[sysIndex] && systems[sysIndex].id);
+  allGames = games;
+  buildSystems();
+  const kept = systems.findIndex((s) => s.id === keepSystem);
+  sysIndex = kept >= 0 ? kept : systems.length ? lastPlayedSystem() : 0;
+  renderSystems();
+  if (activeSystem && !systems.some((s) => s.id === activeSystem)) {
+    activeSystem = null;
+    if (currentScreen === "library") applyScreen("systems");
+  }
+  if (activeSystem) renderShelf(systems.find((s) => s.id === activeSystem).games);
+  else currentGames = [];
+  selectSystem(sysIndex);
+}
+
+function renderShelf(games) {
   const keepId = currentGames[focusedIndex] && currentGames[focusedIndex].id;
-  // Like a console home: what was played last comes first, the rest
-  // keeps the server's order. Sorted only here, never under the player.
-  const playedAt = (game) => lastPlayed[game.id] || game.last_played_unix || 0;
-  games = games.slice().sort((a, b) => playedAt(b) - playedAt(a));
   currentGames = games;
+  const info = sysInfo(games.length ? games[0].system_id : "");
+  const [bw, bh] = boxSize(info);
+  shelfBoxW = bw;
+  gamesList.style.setProperty("--bw", bw);
+  gamesList.style.setProperty("--bh", bh);
   gamesList.replaceChildren();
   games.forEach((game, idx) => {
     const box = document.createElement("li");
-    box.className = "box";
+    box.className = "box" + (info.trim ? " trim" : "");
     box.setAttribute("role", "option");
     box.setAttribute("aria-label", game.title);
+    const clip = document.createElement("div");
+    clip.className = "box-clip";
+    box.appendChild(clip);
 
     if (game.cover) {
       const img = document.createElement("img");
@@ -447,9 +806,9 @@ function renderGames(games) {
         if (currentGames[focusedIndex] === game) paintBackdrop();
       });
       img.src = game.cover;
-      box.appendChild(img);
+      clip.appendChild(img);
     } else {
-      box.appendChild(boxFace(game));
+      clip.appendChild(boxFace(game));
     }
 
     if (game.art) new Image().src = game.art;
@@ -457,11 +816,12 @@ function renderGames(games) {
     const progress = document.createElement("div");
     progress.className = "box-progress";
     progress.appendChild(document.createElement("span"));
-    box.appendChild(progress);
+    clip.appendChild(progress);
 
     box.addEventListener("click", () => {
+      if (busy) return;
       if (idx === focusedIndex) playCurrent();
-      else selectGame(idx);
+      else selectGame(idx, true);
     });
     gamesList.appendChild(box);
   });
@@ -471,45 +831,38 @@ function renderGames(games) {
 }
 
 function paintBackdrop() {
-  const game = currentGames[focusedIndex];
-  if (currentScreen !== "library" || !noticeEl.hidden || !game) {
-    setBackdrop(hexToRgb(SETTINGS_COLOR), null, "plain");
-  } else if (!game.cover) {
-    setBackdrop(hexToRgb(tileColor(game)), game.art, game.art ? "wide" : "plain",
-      game.art ? "" : systemName(game.system_id));
-  } else if (game._rgb) {
-    setBackdrop(game._rgb, game.art || game.cover, game.art ? "wide" : "cover");
+  const plain = () => setBackdrop(hexToRgb(SETTINGS_COLOR), null, "plain");
+  if (currentScreen === "settings") {
+    setBackdrop(hexToRgb(MENU_ROOMS[menuCategory]), null, "menu");
+  } else if (noticeActive) {
+    plain();
+  } else if (currentScreen === "systems") {
+    // The room takes the system's color. Flat: no game art behind the console.
+    const sys = systems[sysIndex];
+    if (!sys) return plain();
+    const [surround, light] = STAGE_ROOMS[sys.id] || ["#182238", "#4d6388"];
+    setBackdrop(hexToRgb(surround), null, "stage", undefined, light);
+  } else {
+    const game = currentGames[focusedIndex];
+    if (!game) plain();
+    else if (!game.cover) {
+      setBackdrop(hexToRgb(tileColor(game)), game.art, game.art ? "wide" : "plain",
+        game.art ? "" : systemName(game.system_id));
+    } else if (game._rgb) {
+      setBackdrop(game._rgb, game.art || game.cover, game.art ? "wide" : "cover");
+    }
+    // Cover still loading: keep the current color, its load event paints.
   }
-  // Cover still loading: keep the current color, its load event paints.
 }
 
-// Shelf geometry in design pixels: the focused box is 278 wide, the
-// others 74% of that. The row only slides when the focus would leave
-// the screen, and then keeps the next box in view.
-const BOX = 278;
-const SMALL = 0.74;
-const STEP = BOX * SMALL + 22;
-const ROW = 1728;
 let rowScroll = 0;
-function selectGame(index) {
+function selectGame(index, swap) {
   focusedIndex = RetroNav.clampIndex(index, currentGames.length);
-  const count = currentGames.length;
-  const left = focusedIndex * STEP;
-  const peek = focusedIndex < count - 1 ? STEP : 0;
-  rowScroll = Math.min(rowScroll, Math.max(0, left - STEP));
-  rowScroll = Math.max(rowScroll, left + BOX + peek - ROW);
-  rowScroll = Math.max(0, Math.min(rowScroll, (count - 1) * STEP + BOX - ROW));
-  Array.from(gamesList.children).forEach((box, i) => {
-    const x = i * STEP + (i > focusedIndex ? BOX * (1 - SMALL) : 0) - rowScroll;
-    box.style.transform =
-      "translateX(calc(" + x + " * var(--u))) scale(" + (i === focusedIndex ? 1 : SMALL) + ")";
-    box.classList.toggle("focused", i === focusedIndex);
-    box.classList.toggle("far", x < -900 || x > 2900);
-    box.setAttribute("aria-selected", i === focusedIndex ? "true" : "false");
-  });
+  rowScroll = placeRow(gamesList, focusedIndex, shelfBoxW, rowScroll);
   const game = currentGames[focusedIndex];
   detailTitle.textContent = game ? game.title : "";
   detailTitle.classList.toggle("long", !!game && game.title.length > 24);
+  if (swap) swapIn(infoEl);
   paintBackdrop();
   renderPlayState();
 }
@@ -518,30 +871,24 @@ function factsOf(game) {
   const here = game.cached === true || game.id === startedId;
   const size = formatSize(game.size_bytes);
   return [
-    ["System", systemName(game.system_id)],
+    // The back button already names the system once there is a choice.
+    systems.length > 1 ? null : ["System", systemName(game.system_id)],
     ["Genre", game.genre],
     ["Released", game.year],
     ["Developer", game.developer],
     ["Last played", playedText(game)],
     [here ? "On this PC" : game.cached === false ? "To download" : "Size", size],
-  ].filter((fact) => fact[1]);
+  ].filter((fact) => fact && fact[1]);
 }
 
 function renderFacts(game) {
-  factsEl.replaceChildren(...(game ? factsOf(game) : []).map(([name, value]) => {
-    const item = document.createElement("div");
-    const dt = document.createElement("dt");
-    const dd = document.createElement("dd");
-    dt.textContent = name;
-    dd.textContent = value;
-    item.append(dt, dd);
-    return item;
-  }));
+  fillFacts(factsEl, game ? factsOf(game) : []);
 }
 
 // Everything that depends on the running job, for the focused game and
 // for the box that is downloading. Called on focus and on progress.
-function renderPlayState() {
+let jobWasShown = false;
+function renderPlayState(animate) {
   const game = currentGames[focusedIndex];
   const mine = !!job && !!game && job.id === game.id;
   const failed = !job && !!playError && !!game && playError.id === game.id;
@@ -551,17 +898,25 @@ function renderPlayState() {
   factsEl.hidden = mine;
   if (mine) {
     jobText.textContent = job.text;
-    jobFill.style.transform = "scaleX(" + job.pct / 100 + ")";
+    // Waiting for the first bytes: a sweep. Verifying: a full, breathing bar.
+    jobEl.classList.toggle("waiting", job.pct === 0);
+    jobEl.classList.toggle("checking", /^Checking/.test(job.text));
+    jobFill.style.transform = job.pct === 0 ? "" : "scaleX(" + job.pct / 100 + ")";
   } else {
     renderFacts(game);
   }
-  Array.from(gamesList.children).forEach((box, i) => {
-    const loading = !!job && currentGames[i].id === job.id;
-    box.classList.toggle("loading", loading);
-    if (loading) {
-      box.querySelector(".box-progress span").style.transform = "scaleX(" + job.pct / 100 + ")";
-    }
-  });
+  // The block that takes over the facts' place fades in (job starts or ends).
+  if (animate && mine !== jobWasShown) rise(mine ? jobEl : factsEl, 8, 180);
+  jobWasShown = mine;
+  const mark = (list, items, test) => {
+    Array.from(list.children).forEach((box, i) => {
+      const loading = !!job && !!items[i] && test(items[i]);
+      box.classList.toggle("loading", loading);
+      if (loading) box.querySelector(".box-progress span, .stage-progress span").style.transform = "scaleX(" + job.pct / 100 + ")";
+    });
+  };
+  mark(gamesList, currentGames, (g) => g.id === job.id);
+  mark(systemsList, systems, (s) => s.games.some((g) => g.id === job.id));
 }
 
 // The library refreshes by itself when the player comes back to the
@@ -684,53 +1039,71 @@ function oskRefreshShift() {
 }
 
 function oskSync() {
-  const input = osk.input;
-  input.value = osk.text;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  oskValueEl.textContent = input.type === "password" ? "•".repeat(osk.text.length) : osk.text;
+  oskValueEl.textContent = osk.input.type === "password" ? "•".repeat(osk.text.length) : osk.text;
 }
+
+function oskAppend(text) {
+  const input = osk.input;
+  const chars = input.type === "number" ? text.replace(/[^0-9]/g, "")
+    : input.dataset.osk === "code" ? text.replace(/[^0-9-]/g, "") : text;
+  const max = input.maxLength > 0 ? input.maxLength : input.type === "number" ? 9 : 512;
+  osk.text = (osk.text + chars).slice(0, max);
+}
+
+document.addEventListener("paste", event => {
+  if (!osk.open) return;
+  const text = event.clipboardData?.getData("text");
+  if (text) { event.preventDefault(); oskAppend(text); oskSync(); }
+});
 
 function oskFocusKey() {
   const key = osk.rows[osk.row][osk.col];
   if (key) key.el.focus();
 }
 
-function openOsk(input) {
-  const label = input.closest("label");
-  const name = label
-    ? Array.from(label.childNodes).filter((n) => n.nodeType === 3)
-        .map((n) => n.textContent.trim()).join(" ").trim()
-    : "";
+function openOsk(input, trigger) {
   osk.open = true;
   osk.input = input;
+  osk.trigger = trigger;
   osk.text = input.value || "";
   osk.shift = false;
   osk.rows = oskLayout(input);
   osk.row = 0;
   osk.col = 0;
-  oskLabelEl.textContent = name;
+  oskLabelEl.textContent = input.dataset.label;
+  appEl.inert = true;
   oskEl.hidden = false;
   oskRender();
   oskSync();
   oskFocusKey();
+  rise(oskEl.firstElementChild, 12, 240);
 }
 
-function closeOsk() {
+function closeOsk(commit = false) {
   if (!osk.open) return;
   osk.open = false;
   oskEl.hidden = true;
+  appEl.inert = false;
   const input = osk.input;
+  const trigger = osk.trigger;
+  if (commit && input.value !== osk.text) {
+    input.value = osk.text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   osk.input = null;
-  if (input) input.focus();
+  osk.trigger = null;
+  osk.text = "";
+  oskValueEl.textContent = "";
+  if (trigger) trigger.focus();
 }
 
 function oskPress(key) {
   switch (key.kind) {
     case "char":
-      osk.text += osk.shift ? key.ch.toUpperCase() : key.ch;
+      oskAppend(osk.shift ? key.ch.toUpperCase() : key.ch);
       break;
     case "space":
-      osk.text += " ";
+      oskAppend(" ");
       break;
     case "back":
       osk.text = osk.text.slice(0, -1);
@@ -743,7 +1116,7 @@ function oskPress(key) {
       oskRefreshShift();
       return;
     case "done":
-      closeOsk();
+      closeOsk(true);
       return;
   }
   oskSync();
@@ -782,150 +1155,568 @@ function oskAction(kind) {
 
 // --- Console navigation (issue #18): screens, keyboard, gamepad ---
 
-function showScreen(name) {
+const screens = {
+  systems: systemsScreen,
+  library: libraryScreen,
+  settings: settingsScreen,
+};
+const isHome = (name) => name === "systems" || name === "library";
+
+// Puts a screen on the page at once (no animation).
+function applyScreen(name) {
   closeOsk();
+  const from = currentScreen;
+  if (!isHome(name) && isHome(from)) panelFrom = from;
   currentScreen = name;
-  const library = name === "library";
-  libraryScreen.hidden = !library;
-  settingsScreen.hidden = name !== "settings";
-  profileScreen.hidden = name !== "profile";
-  profileBtn.hidden = !library;
-  settingsBtn.hidden = !library;
-  backBtn.hidden = library;
+  Object.entries(screens).forEach(([key, el]) => { el.hidden = key !== name; });
+  const home = isHome(name);
+  appEl.toggleAttribute("data-in-menu", !home);
+  document.getElementById("menu-back-label").textContent = panelFrom === "library" ? "Library" : "Systems";
+  showTop(profileBtn, home);
+  showTop(settingsBtn, home);
+  showTop(systemBtn, name === "library");
+  showTop(backBtn, !home);
   setStatus("");
-  if (library) {
+  syncNotice();
+  if (name === "systems") {
+    if (systemsDirty) {
+      buildSystems();
+      renderSystems();
+    }
+    if (document.activeElement) document.activeElement.blur();
+    selectSystem(sysIndex);
+  } else if (name === "library") {
     if (document.activeElement) document.activeElement.blur();
     selectGame(focusedIndex);
   } else {
     paintBackdrop();
-    const first = (name === "settings" ? settingsScreen : profileScreen).querySelector("input");
-    if (first) first.focus();
+    if (menuMode === "profile") focusFirstRow();
+    else activeCategory().focus();
   }
+  if (home && from === "settings" && menuOrigin && !menuOrigin.hidden) menuOrigin.focus();
+}
+
+// How one screen replaces another. The old one leaves in 160 ms, the
+// new one arrives in 320 ms, so a change takes about half a second and
+// input waits for it (`busy`).
+//   deeper: system -> library, home -> Settings / Profile
+//   back:   the way out of those
+//   next / prev: LB / RB between libraries (sideways)
+const LEAVE = {
+  deeper: "0 -16px", back: "0 16px", next: "-48px 0", prev: "48px 0",
+};
+const ARRIVE = {
+  deeper: "0 28px", back: "0 -20px", next: "48px 0", prev: "-48px 0",
+};
+let busy = false;
+function navigate(name, how, prepare) {
+  const fromEl = screens[currentScreen];
+  const run = () => {
+    if (prepare) prepare();
+    applyScreen(name);
+  };
+  if (!how || reducedMotion.matches || busy) {
+    run();
+    return;
+  }
+  busy = true;
+  const out = motion(fromEl, [
+    { opacity: 1, translate: "0 0" },
+    { opacity: 0, translate: LEAVE[how] },
+  ], 160, EASE_IN, { fill: "forwards" });
+  const fail = () => { busy = false; };
+  out.finished.then(() => {
+    run();
+    out.cancel();
+    const toEl = screens[name];
+    const arrive = motion(toEl, [
+      { opacity: 0, translate: ARRIVE[how] },
+      { opacity: 1, translate: "0 0" },
+    ], 320, EASE_OUT);
+    enterAnimation(name, true);
+    arrive.finished.then(() => { busy = false; }, fail);
+  }).catch(() => { fail(); run(); });
+}
+
+// The things inside a screen that has just opened rise one by one.
+function enterAnimation(name, onTopOfArrive) {
+  if (name === "systems") {
+    // The console rises into place; the neighbors fade in where they stand.
+    Array.from(systemsList.children).filter((el) => !el.classList.contains("far")).forEach((el, i) => {
+      motion(el, [{ opacity: 0, translate: "0 28px" }], 320, EASE_OUT,
+        { delay: 50 + i * 35, fill: "backwards" });
+    });
+  }
+  else if (name === "library") stagger(gamesList, 36);
+  else {
+    screens[name].querySelectorAll(".menu-title, .menu-nav:not([hidden]), .menu-surface").forEach((el, i) =>
+      rise(el, 20, 280, 40 + i * 50));
+  }
+  if (!onTopOfArrive) rise(screens[name], 16, 320);
+}
+
+function showScreen(name, how) {
+  if (name === currentScreen) return;
+  navigate(name, how);
+}
+
+function goHome() {
+  navigate(panelFrom, "back");
 }
 
 // The icons above the shelf. While one has the focus the shelf keeps
 // its place but loses its outline (CSS).
-const topItems = [profileBtn, settingsBtn];
-const topIndex = () => topItems.indexOf(document.activeElement);
+const topItems = () => [systemBtn, profileBtn, settingsBtn].filter((b) => !b.hidden);
+const topIndex = () => topItems().indexOf(document.activeElement);
 
-// --- Profile: a name and a color, kept on this PC (no account) ---
-
-const PROFILE_COLORS = ["#3f6fd1", "#8a55b5", "#1f8a78", "#c2682f", "#5a8f3e", "#b8436a"];
-const profile = Object.assign({ name: "Player 1", color: 0 }, readStore("retro-hub.profile", {}));
+// R5 mock menus share the same library and simulated commands as the selection preview.
+const menu = document.getElementById("settings");
+const menuTitle = document.getElementById("menu-title");
+const menuNav = menu.querySelector(".menu-nav");
+const menuPanes = [...menu.querySelectorAll(".menu-pane")];
+const categories = [...menu.querySelectorAll(".category")];
+const menuHelp = document.getElementById("menu-help");
+const saveState = document.getElementById("menu-save-state");
+const saveButton = document.getElementById("menu-save-btn");
+const cacheDialog = document.getElementById("cache-dialog");
+const cacheButton = document.getElementById("cache-choice");
+const cacheOptions = [...cacheDialog.querySelectorAll("[data-limit]")];
 const profileInput = document.getElementById("profile-input");
-const profileColors = document.getElementById("profile-colors");
-function renderProfile() {
-  const name = profile.name || "Player 1";
-  document.getElementById("profile-name").textContent = name;
-  profileBtn.setAttribute("aria-label", "Profile: " + name);
-  const color = PROFILE_COLORS[profile.color] || PROFILE_COLORS[0];
-  document.querySelectorAll(".avatar").forEach((el) => { el.style.backgroundColor = color; });
-  Array.from(profileColors.children).forEach((el, i) =>
-    el.setAttribute("aria-pressed", i === profile.color ? "true" : "false"));
+const field = (id) => document.getElementById(id);
+const MENU_ROOMS = { server: "#172b32", storage: "#16282b", profile: "#2b2137", about: "#252936" };
+const avatars = [
+  ["Spark", '<path d="M16 3l3.1 9.9L29 16l-9.9 3.1L16 29l-3.1-9.9L3 16l9.9-3.1z"/>'],
+  ["Peak", '<path d="M3 25l9-15 4 6 4-9 9 18zM9 15l3 4 3-4m3-3 2 3 2-3"/>'],
+  ["Moon", '<path d="M21 4A12.6 12.6 0 1 0 28 21 10.7 10.7 0 0 1 21 4z"/>'],
+  ["Orbit", '<circle cx="16" cy="16" r="7"/><ellipse cx="16" cy="16" rx="15" ry="5" transform="rotate(-32 16 16)"/>']
+];
+const colors = [["Blue", "#3f6fd1"], ["Violet", "#7c51ad"], ["Teal", "#267c72"],
+  ["Amber", "#a45527"], ["Moss", "#426b32"], ["Berry", "#a33a61"]];
+const savedProfile = Object.assign({ name: "Player 1", color: 0, avatar: 0 }, readStore("retro-hub.profile", {}));
+const draftProfile = { ...savedProfile };
+let menuCategory = "server";
+let menuOrigin = null;
+let menuMode = "settings";
+let cacheOpen = false;
+let pendingAction = false;
+let isPaired = false;
+let menuError = null;
+const formInputs = [...menu.querySelectorAll("input")];
+
+function avatarArt(index) {
+  const icon = avatars[index] || avatars[0];
+  return '<svg viewBox="0 0 32 32" aria-hidden="true">' + icon[1] + '</svg>';
 }
-PROFILE_COLORS.forEach((color, i) => {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "swatch";
-  btn.style.backgroundColor = color;
-  btn.setAttribute("aria-label", "Color " + (i + 1));
-  btn.addEventListener("click", () => {
-    profile.color = i;
-    writeStore("retro-hub.profile", profile);
-    renderProfile();
+
+function setAvatar(el, profile) {
+  el.innerHTML = avatarArt(profile.avatar);
+  el.style.setProperty("--avatar-color", (colors[profile.color] || colors[0])[1]);
+}
+
+function drawProfile() {
+  const storedName = savedProfile.name || "Player 1";
+  setAvatar(profileBtn.querySelector(".menu-avatar"), savedProfile);
+  field("profile-name").textContent = storedName;
+  profileBtn.setAttribute("aria-label", "Profile: " + storedName);
+  menu.querySelectorAll(".menu-avatar").forEach(el => setAvatar(el, draftProfile));
+  menu.querySelectorAll("[data-profile-preview-name]").forEach(el => { el.textContent = profileInput.value.trim() || "Player 1"; });
+  menu.querySelectorAll("[data-profile-key]").forEach(btn => {
+    btn.setAttribute("aria-pressed", Number(btn.dataset.index) === draftProfile[btn.dataset.profileKey] ? "true" : "false");
   });
-  profileColors.appendChild(btn);
-});
-profileInput.value = profile.name;
-profileInput.addEventListener("input", () => {
-  profile.name = profileInput.value.trim().slice(0, 16);
-  writeStore("retro-hub.profile", profile);
-  renderProfile();
-});
-renderProfile();
-
-function settingsFocusables() {
-  const screen = currentScreen === "profile" ? profileScreen : settingsScreen;
-  return Array.from(screen.querySelectorAll("input, button")).filter(
-    (el) => !el.disabled && el.offsetParent !== null
-  );
 }
 
-function moveSettingsFocus(delta) {
-  const items = settingsFocusables();
-  if (items.length === 0) return;
-  const at = items.indexOf(document.activeElement);
-  const next = RetroNav.clampIndex(at < 0 ? 0 : at + delta, items.length);
-  items[next].focus();
+function makeOptions(group, name, choices, glyph) {
+  choices.forEach(([label, color], i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = name + "-choice";
+    btn.dataset.profileKey = name;
+    btn.dataset.index = i;
+    btn.setAttribute("aria-label", label);
+    if (glyph) {
+      btn.innerHTML = avatarArt(i);
+    } else {
+      const swatch = document.createElement("span");
+      swatch.style.setProperty("--choice-color", color);
+      swatch.setAttribute("aria-hidden", "true");
+      btn.append(swatch);
+    }
+    btn.addEventListener("click", () => {
+      if (draftProfile[name] === i) return;
+      draftProfile[name] = i;
+      drawProfile();
+      setDirty(hasConfigDraft() || hasProfileDraft());
+    });
+    group.append(btn);
+  });
 }
 
-// Up and down walk the fields; the color row is one stop, walked with
-// left and right.
-function movePanel(dir) {
-  const at = document.activeElement;
-  const swatches = Array.from(profileColors.children);
-  const i = swatches.indexOf(at);
-  if (dir === "left" || dir === "right") {
-    if (i >= 0) swatches[RetroNav.clampIndex(i + (dir === "left" ? -1 : 1), swatches.length)].focus();
-  } else if (currentScreen === "profile") {
-    if (dir === "down") swatches[i >= 0 ? i : profile.color].focus();
-    else profileInput.focus();
-  } else {
-    moveSettingsFocus(dir === "up" ? -1 : 1);
+function setDirty(value, text = value ? "Unsaved" : "Saved") {
+  saveState.textContent = text;
+  saveState.dataset.good = text === "Saved" ? "true" : "false";
+}
+
+function hasConfigDraft() {
+  return formInputs.some(el => el !== profileInput && el.id !== "pair-code" && el.dataset.changed === "true");
+}
+
+function hasProfileDraft() {
+  return profileInput.value.trim() !== savedProfile.name
+    || draftProfile.color !== savedProfile.color
+    || draftProfile.avatar !== savedProfile.avatar;
+}
+
+function formatCache(value) {
+  const mb = Number(value);
+  if (!mb) return "Unlimited";
+  return mb % 1024 === 0 ? mb / 1024 + " GB" : mb + " MB";
+}
+
+function syncRows() {
+  const url = field("server-url").value;
+  const path = field("xenia-path").value;
+  const values = {
+    "server-url": url || "Enter address",
+    "pair-code": field("pair-code").value || "Enter code",
+    token: field("token").value ? "••••••••" : isPaired ? "Saved" : "Optional",
+    "xenia-path": path ? path.split(/[\\/]/).at(-1) : "Automatic",
+    "cache-limit": formatCache(field("cache-limit").value),
+    "profile-input": profileInput.value.trim() || "Player 1"
+  };
+  menu.querySelectorAll("[data-value]").forEach(el => { el.textContent = values[el.dataset.value]; });
+  drawProfile();
+}
+
+function renderMenuConfig(config) {
+  isPaired = Boolean(config.hasToken);
+  const stamp = field("token-state");
+  stamp.textContent = isPaired ? "Paired" : "Not paired";
+  stamp.dataset.good = isPaired ? "true" : "false";
+  const folder = field("cache-dir");
+  folder.textContent = config.cacheDir || "Unavailable";
+  folder.title = folder.textContent;
+  syncRows();
+}
+
+function menuFeedback(message, error = false) {
+  menuHelp.textContent = message;
+  menuHelp.dataset.error = error ? "true" : "false";
+}
+
+function setCategory(category, animate = true) {
+  const previous = menuCategory;
+  menuCategory = category;
+  document.documentElement.dataset.r5Room = category;
+  categories.forEach(btn => {
+    if (btn.dataset.category === category) btn.setAttribute("aria-current", "true");
+    else btn.removeAttribute("aria-current");
+  });
+  let currentPane;
+  menuPanes.forEach(pane => {
+    pane.hidden = pane.dataset.pane !== category;
+    if (!pane.hidden) currentPane = pane;
+  });
+  field("panel-profile").textContent = menuMode === "profile" ? "Appearance" : "Profile";
+  menuFeedback(menuError?.category === category ? menuError.text : "", menuError?.category === category);
+  if (currentScreen === "settings") {
+    paintBackdrop();
+    if (animate && previous !== category) rise(currentPane, 10, 240);
   }
 }
 
+function openMenu(mode = "settings") {
+  if (busy) return;
+  if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement : null;
+  menuMode = mode;
+  menu.dataset.menuMode = mode;
+  menuTitle.textContent = mode === "profile" ? "Profile" : "Settings";
+  menuNav.hidden = mode === "profile";
+  menu.querySelector(".profile-identity").hidden = mode !== "profile";
+  saveButton.textContent = mode === "profile" ? "Save profile" : "Save settings";
+  setCategory(mode === "profile" ? "profile" : "server", false);
+  showScreen("settings", "deeper");
+}
+
+function activeCategory() {
+  return categories.find(btn => btn.dataset.category === menuCategory);
+}
+
+function focusFirstRow() {
+  panelButtons()[0].focus();
+}
+
+function panelButtons() {
+  const pane = menuPanes.find(el => !el.hidden);
+  const activeOptions = group => group.querySelector('[aria-pressed="true"]') || group.querySelector("button");
+  const rows = [...pane.querySelectorAll("button:not(:disabled):not([data-profile-key])")];
+  pane.querySelectorAll('[role="group"]').forEach(group => rows.push(activeOptions(group)));
+  if (!saveButton.disabled) rows.push(saveButton);
+  return rows;
+}
+
+function movePanel(dir) {
+  const at = document.activeElement;
+  const menuIndex = categories.indexOf(at);
+  const delta = dir === "up" || dir === "left" ? -1 : 1;
+  if (menuIndex !== -1) {
+    if (dir === "right") focusFirstRow();
+    if (dir === "up" || dir === "down") categories[RetroNav.clampIndex(menuIndex + delta, categories.length)].focus();
+    return;
+  }
+
+  const group = at.dataset.profileKey ? at.parentElement : null;
+  if (dir === "left" || dir === "right") {
+    if (group) {
+      const options = [...group.children];
+      const next = options[options.indexOf(at) + delta];
+      if (next) { next.focus(); return; }
+    }
+    if (dir === "left" && !menuNav.hidden) activeCategory().focus();
+    return;
+  }
+  const positions = panelButtons();
+  const index = group ? positions.findIndex(btn => btn.parentElement === group) : positions.indexOf(at);
+  const next = positions[RetroNav.clampIndex(index < 0 ? 0 : index + delta, positions.length)];
+  if (next) next.focus();
+}
+
+function chooseControl(event) {
+  if (!cacheOpen) return false;
+  const dir = event.key;
+  if (dir === "Tab") return trapDialog(event, cacheOptions);
+  if (dir === "Escape") { event.preventDefault(); closeCache(); return true; }
+  if (dir.startsWith("Arrow")) {
+    event.preventDefault();
+    moveCache(dir.slice(5).toLowerCase());
+  }
+  return true;
+}
+
+function moveCache(dir) {
+  const delta = dir === "left" || dir === "up" ? -1 : 1;
+  const i = cacheOptions.indexOf(document.activeElement);
+  cacheOptions[RetroNav.clampIndex(i + delta, cacheOptions.length)].focus();
+}
+
+function trapDialog(event, items) {
+  event.preventDefault();
+  const i = items.indexOf(document.activeElement);
+  items[(i + (event.shiftKey ? -1 : 1) + items.length) % items.length].focus();
+  if (osk.open) {
+    osk.row = osk.rows.findIndex(row => row.some(key => key.el === document.activeElement));
+    osk.col = osk.rows[osk.row].findIndex(key => key.el === document.activeElement);
+  }
+  return true;
+}
+
+function openCache() {
+  const current = cacheOptions.find(btn => btn.dataset.limit === field("cache-limit").value) || cacheOptions.at(-1);
+  cacheOptions.forEach(btn => btn.setAttribute("aria-current", btn === current ? "true" : "false"));
+  cacheOpen = true;
+  appEl.inert = true;
+  cacheDialog.hidden = false;
+  current.focus();
+  rise(cacheDialog.firstElementChild, 12, 240);
+}
+
+function closeCache() {
+  if (!cacheOpen) return;
+  cacheOpen = false;
+  cacheDialog.hidden = true;
+  appEl.inert = false;
+  cacheButton.focus();
+}
+
+function saveSettings(event) {
+  event.preventDefault();
+  runMenuAction(saveButton, async () => {
+    if (menuMode !== "profile") {
+      if (!validateAddress()) return;
+      const config = await invoke("save_config", {
+        serverUrl: field("server-url").value,
+        xeniaPath: field("xenia-path").value,
+        cacheLimitMb: Number(field("cache-limit").value || 0),
+        token: field("token").value || null
+      });
+      field("token").value = "";
+      hasToken = Boolean(config.hasToken);
+      renderMenuConfig(config);
+    }
+    draftProfile.name = profileInput.value.trim().slice(0, 16) || "Player 1";
+    Object.assign(savedProfile, draftProfile);
+    writeStore("retro-hub.profile", savedProfile);
+    syncRows();
+    const hasOtherDrafts = menuMode === "profile" && hasConfigDraft();
+    if (!hasOtherDrafts) formInputs.forEach(el => delete el.dataset.changed);
+    setDirty(hasOtherDrafts, hasOtherDrafts ? "Profile saved" : "Saved");
+    menuFeedback("");
+  }, "Could not save. Try again.");
+}
+
+function menuFieldError(id, text) {
+  const btn = menu.querySelector('[data-edit="' + id + '"]');
+  menuError = { category: "server", id, text };
+  setCategory("server", false);
+  btn.setAttribute("aria-invalid", "true");
+  btn.focus();
+  menuFeedback(text, true);
+}
+
+function validateAddress() {
+  try {
+    const url = new URL(field("server-url").value);
+    if (url.protocol === "http:" || url.protocol === "https:") return true;
+  } catch { /* The field message covers missing and malformed addresses. */ }
+  menuFieldError("server-url", "Enter an address starting with http:// or https://.");
+  return false;
+}
+
+async function runMenuAction(btn, action, error, label) {
+  if (pendingAction) return;
+  const hadFocus = document.activeElement === btn;
+  pendingAction = true;
+  btn.setAttribute("aria-disabled", "true");
+  if (label) menuFeedback(label);
+  try { await action(); }
+  catch { menuFeedback(error, true); }
+  finally {
+    pendingAction = false;
+    btn.removeAttribute("aria-disabled");
+    if (hadFocus && document.activeElement === document.body && !settingsScreen.hidden) btn.focus();
+  }
+}
+
+categories.forEach(btn => {
+  btn.addEventListener("focus", () => setCategory(btn.dataset.category));
+  btn.addEventListener("click", () => { setCategory(btn.dataset.category); focusFirstRow(); });
+});
+menu.addEventListener("focusin", event => {
+  const id = event.target.dataset.edit;
+  if (menuError && id === menuError.id) menuFeedback(menuError.text, true);
+  else if (event.target.dataset.help) menuFeedback(event.target.dataset.help);
+  else if (!event.target.closest(".category") && !pendingAction) menuFeedback("");
+});
+menu.querySelectorAll("[data-edit]").forEach(btn => {
+  btn.addEventListener("click", () => openOsk(field(btn.dataset.edit), btn));
+});
+formInputs.forEach(input => input.addEventListener("input", () => {
+  if (menuError?.id === input.id) {
+    menu.querySelector('[data-edit="' + input.id + '"]').removeAttribute("aria-invalid");
+    menuError = null;
+  }
+  input.dataset.changed = "true";
+  syncRows();
+  setDirty(hasConfigDraft() || hasProfileDraft());
+}));
+cacheButton.addEventListener("click", openCache);
+cacheOptions.forEach(btn => btn.addEventListener("click", () => {
+  closeCache();
+  if (btn.dataset.limit === "custom") { openOsk(field("cache-limit"), cacheButton); return; }
+  const input = field("cache-limit");
+  if (input.value === btn.dataset.limit) return;
+  input.value = btn.dataset.limit;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}));
+
+menu.addEventListener("submit", saveSettings);
+pairBtn.addEventListener("click", () => {
+  if (!validateAddress()) return;
+  if (!/^[0-9]{4}-[0-9]{4}$/.test(field("pair-code").value)) {
+    menuFieldError("pair-code", "Enter the eight-digit pairing code shown on the server.");
+    return;
+  }
+  runMenuAction(pairBtn, async () => {
+    const config = await invoke("pair_server", { serverUrl: field("server-url").value, code: field("pair-code").value });
+    field("pair-code").value = "";
+    delete field("server-url").dataset.changed;
+    hasToken = Boolean(config.hasToken);
+    renderMenuConfig(config);
+    setDirty(hasConfigDraft() || hasProfileDraft());
+    menuFeedback("Library ready in this preview.");
+  }, "Could not pair. Check the address and code.", "Pairing…");
+});
+installXeniaBtn.addEventListener("click", () => runMenuAction(installXeniaBtn, async () => {
+  const config = await invoke("install_xenia");
+  field("xenia-path").value = config.xeniaPath;
+  delete field("xenia-path").dataset.changed;
+  syncRows();
+  setDirty(hasConfigDraft() || hasProfileDraft());
+  menuFeedback("Xenia is ready in this preview.");
+}, "Could not download Xenia. Try again.", "Downloading Xenia…"));
+
+profileInput.value = savedProfile.name;
+makeOptions(field("profile-avatars"), "avatar", avatars, true);
+makeOptions(field("profile-colors"), "color", colors, false);
+syncRows();
+setDirty(false);
+
+
 function handleDirection(dir) {
+  if (cacheOpen) { moveCache(dir); return; }
   if (osk.open) {
     oskMove(dir);
     return;
   }
-  if (currentScreen !== "library") {
+  if (busy) return;
+  if (!isHome(currentScreen)) {
     movePanel(dir);
     return;
   }
   const top = topIndex();
   if (top >= 0) {
-    if (dir === "down") topItems[top].blur();
-    else if (dir !== "up") topItems[RetroNav.clampIndex(top + (dir === "left" ? -1 : 1), topItems.length)].focus();
+    const items = topItems();
+    if (dir === "down") items[top].blur();
+    else if (dir !== "up") items[RetroNav.clampIndex(top + (dir === "left" ? -1 : 1), items.length)].focus();
     return;
   }
   if (dir === "up") {
-    topItems[0].focus();
+    profileBtn.focus();
     return;
   }
-  if (dir === "down" || !noticeEl.hidden) return;
-  selectGame(RetroNav.move(focusedIndex, dir, currentGames.length));
+  if (dir === "down" || noticeActive) return;
+  if (currentScreen === "systems") {
+    const next = RetroNav.move(sysIndex, dir, systems.length);
+    if (next !== sysIndex) selectSystem(next, true);
+  }
+  else selectGame(RetroNav.move(focusedIndex, dir, currentGames.length), true);
 }
 
 function activateFocused() {
+  if (cacheOpen) { document.activeElement.click(); return; }
   if (osk.open) {
     oskPressFocused();
     return;
   }
-  if (currentScreen !== "library") {
+  if (busy) return;
+  if (!isHome(currentScreen)) {
     const el = document.activeElement;
-    if (el && el.tagName === "INPUT") openOsk(el);
-    else if (el && el.tagName === "BUTTON") el.click();
-    else moveSettingsFocus(1);
+    if (el && el.tagName === "BUTTON") el.click();
+    else focusFirstRow();
     return;
   }
   if (topIndex() >= 0) document.activeElement.click();
   else playCurrent();
 }
 
+// B / Esc: one step out. Library -> systems; Settings, Profile -> where
+// they were opened; on the systems screen there is nothing further out.
 function goBack() {
-  if (osk.open) {
-    oskAction("back");
-    return;
-  }
-  if (currentScreen !== "library") showScreen("library");
+  if (cacheOpen) { closeCache(); return; }
+  if (osk.open) { closeOsk(); return; }
+  if (busy) return;
+  if (!isHome(currentScreen)) goHome();
   else if (topIndex() >= 0) document.activeElement.blur();
+  else if (currentScreen === "library") navigate("systems", "back");
 }
 
+// A / Enter on the focused item: open the system, or start the game.
 function playCurrent() {
-  if (!noticeEl.hidden) {
+  if (noticeActive) {
     if (noticeAction) noticeAction();
+    return;
+  }
+  if (currentScreen === "systems") {
+    enterSystem();
     return;
   }
   const game = currentGames[focusedIndex];
@@ -933,6 +1724,7 @@ function playCurrent() {
 }
 
 document.addEventListener("keydown", (event) => {
+  if (chooseControl(event)) return;
   const tag = event.target && event.target.tagName;
   if (osk.open) {
     // Enter and Space press the focused key through its own click.
@@ -943,13 +1735,19 @@ document.addEventListener("keydown", (event) => {
     } else if (event.key === "Escape") {
       event.preventDefault();
       closeOsk();
+    } else if (event.key === "Tab") {
+      trapDialog(event, osk.rows.flat().map(key => key.el));
     } else if (event.key === "Backspace") {
       event.preventDefault();
       oskAction("back");
+    } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      oskAppend(event.key);
+      oskSync();
     }
     return;
   }
-  if (currentScreen !== "library") {
+  if (!isHome(currentScreen)) {
     const sideways = event.key === "ArrowLeft" || event.key === "ArrowRight";
     if (event.key === "Escape") {
       event.preventDefault();
@@ -971,9 +1769,12 @@ document.addEventListener("keydown", (event) => {
     playCurrent();
   } else if (event.key === "Escape") {
     goBack();
+  } else if (event.key === "PageUp" || event.key === "PageDown") {
+    event.preventDefault();
+    switchSystem(event.key === "PageUp" ? -1 : 1);
   } else if (event.key === "Tab") {
     event.preventDefault();
-    showScreen("settings");
+    if (!busy) openSettings();
   } else if (event.key === "r" || event.key === "R") {
     if (!playing) refreshGames();
   }
@@ -1007,16 +1808,21 @@ function pollGamepad() {
     goBack();
   }
   if (osk.open) {
-    // X types a space, Y toggles Shift, Menu closes the keyboard.
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2)) oskAction("space");
+    // X deletes, Y toggles Shift, and Menu applies the edit.
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2)) oskAction("back");
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3)) oskAction("shift");
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) closeOsk();
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) closeOsk(true);
   } else {
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && currentScreen === "library" && !playing) {
       refreshGames();
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) {
-      showScreen(currentScreen === "library" ? "settings" : "library");
+    // LB / RB: the previous / next system, from inside a library.
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4)) switchSystem(-1);
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5)) switchSystem(1);
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy) {
+      if (cacheOpen) closeCache();
+      else if (isHome(currentScreen)) openSettings();
+      else goHome();
     }
   }
   // Store normalized booleans: real entries are GamepadButton
@@ -1041,7 +1847,7 @@ function setJob(pct, text) {
   if (!job) return;
   job.pct = Math.max(0, Math.min(100, pct));
   job.text = text;
-  renderPlayState();
+  renderPlayState(false);
 }
 
 async function play(gameId, title) {
@@ -1050,11 +1856,12 @@ async function play(gameId, title) {
   playError = null;
   job = { id: gameId, title, pct: 0, text: "Getting ready" };
   setStatus("");
-  renderPlayState();
+  renderPlayState(true);
   try {
     const result = await invoke("play_game", { gameId });
     startedId = gameId;
     lastPlayed[gameId] = Math.floor(Date.now() / 1000);
+    systemsDirty = true;
     writeStore("retro-hub.played", lastPlayed);
     const game = currentGames.find((g) => g.id === gameId);
     if (game && game.cached === false) game.cached = true;
@@ -1070,7 +1877,7 @@ async function play(gameId, title) {
   } finally {
     playing = false;
     job = null;
-    renderPlayState();
+    renderPlayState(true);
   }
 }
 
@@ -1093,71 +1900,11 @@ if (listen) {
   }).catch(() => {});
 }
 
-document.getElementById("settings").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  if (!requireTauri()) return;
-  const tokenValue = document.getElementById("token").value;
-  try {
-    const cfg = await invoke("save_config", {
-      serverUrl: document.getElementById("server-url").value,
-      xeniaPath: document.getElementById("xenia-path").value,
-      cacheLimitMb: Number(document.getElementById("cache-limit").value || 0),
-      // null = keep the saved token; the backend never echoes it back.
-      token: tokenValue ? tokenValue : null,
-    });
-    document.getElementById("token").value = "";
-    hasToken = !!cfg.hasToken;
-    renderCacheInfo(cfg);
-    setStatus("Settings saved");
-    // Nothing on the shelf yet: the new settings may be what it needed.
-    if (!currentGames.length) {
-      await refreshGames();
-      setStatus("Settings saved");
-    }
-  } catch (e) {
-    setStatus("Could not save settings: " + e);
-  }
-});
-
-pairBtn.addEventListener("click", async () => {
-  if (!requireTauri()) return;
-  const serverUrl = document.getElementById("server-url").value;
-  const code = document.getElementById("pair-code").value;
-  pairBtn.disabled = true;
-  setStatus("Pairing with the server...");
-  try {
-    const cfg = await invoke("pair_server", { serverUrl, code });
-    document.getElementById("pair-code").value = "";
-    hasToken = !!cfg.hasToken;
-    renderCacheInfo(cfg);
-    const loaded = await refreshGames();
-    setStatus(loaded ? "Paired. Your library is ready." : "Paired, but the library did not load.");
-  } catch (e) {
-    setStatus("Pairing failed: " + e);
-  } finally {
-    pairBtn.disabled = false;
-  }
-});
-
-installXeniaBtn.addEventListener("click", async () => {
-  if (!requireTauri()) return;
-  installXeniaBtn.disabled = true;
-  setStatus("Downloading Xenia Canary (automatic, checksum-verified)...");
-  try {
-    const cfg = await invoke("install_xenia");
-    document.getElementById("xenia-path").value = cfg.xeniaPath;
-    setStatus("Xenia Canary ready: " + cfg.xeniaPath);
-  } catch (e) {
-    setStatus("Xenia download failed: " + e);
-  } finally {
-    installXeniaBtn.disabled = false;
-  }
-});
-
 noticeBtn.addEventListener("click", playCurrent);
 settingsBtn.addEventListener("click", openSettings);
-profileBtn.addEventListener("click", () => showScreen("profile"));
+profileBtn.addEventListener("click", () => openMenu("profile"));
 backBtn.addEventListener("click", goBack);
+systemBtn.addEventListener("click", () => { if (!busy) navigate("systems", "back"); });
 window.addEventListener("focus", refreshQuietly);
 if (isPreview) previewBadge.hidden = false;
 function updateClock() {
@@ -1167,8 +1914,9 @@ function updateClock() {
 }
 updateClock();
 setInterval(updateClock, 20000);
-showScreen("library");
+applyScreen("systems");
 if (navigator.getGamepads) pollGamepad();
 loadConfig().then(() => {
   if (hasToken) refreshGames();
 });
+
