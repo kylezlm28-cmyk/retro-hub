@@ -10,8 +10,11 @@
 > - Expect breaking changes and bugs.
 > - **Not security-hardened.** The admin web UI is read-only and has
 >   **no authentication**. It is meant for a trusted home LAN only:
->   never expose this server to the internet. Today the server binds
->   to `127.0.0.1` only, so the client must run on the same PC.
+>   never expose this server to the internet. The server listens
+>   on loopback by default; from another PC it is reached through
+>   a reverse proxy in front of it (plain HTTP, unsupported and
+>   unhardened, never internet-facing), or run the client on the
+>   same PC. See `docs/FIRST-RUN.md`.
 > - The Windows installer is **unsigned**; a SmartScreen warning is
 >   expected. Verify `SHA256SUMS.txt` before running anything.
 
@@ -26,8 +29,9 @@
 - Optional metadata sidecar file, optional Wikidata facts lookup,
   and optional keyless matching/covers via local DAT files,
   Hasheous and libretro-thumbnails (see Quick start: both online
-  features are off by default and send game titles or hashes to
-  third parties).
+  features are off by default; Wikidata lookups send game titles,
+  Hasheous lookups send file hashes, and thumbnail fetches send
+  canonical game names to those third parties).
 - Windows client (Tauri) with a console-style library UI driven by
   keyboard or gamepad: pairing-code setup, ROM download to a local
   cache with resume and SHA-256 verification, cache size limit with
@@ -38,8 +42,9 @@
 **Planned / not yet**
 
 - Save syncing between PCs (in the PRD scope, not implemented).
-- Emulator install/launch beyond Xenia: SNES and GBA games can be
-  browsed and matched, but the client does not launch them yet.
+- Emulator install/launch beyond Xenia: Play works for Xbox 360
+  only. SNES and GBA games can be browsed and matched, but Play
+  hands them to Xenia, which cannot run them.
 - Admin authentication and general hardening, a signed installer,
   and stable releases.
 - Non-Windows clients (out of scope for now; initial focus is
@@ -60,10 +65,13 @@ client's verified cache.
 
 ## Legal and ethics
 
-- This project provides **no** ROMs, BIOS files, keys, or game art,
-  and downloads nothing from piracy sources. The only automatic
-  emulator download is the pinned Xenia build from its official
-  release repository, checksum-verified before use.
+- This project ships **no** ROMs, BIOS files, keys, or game art,
+  and downloads nothing from piracy sources. When the optional
+  keyless feature is enabled it downloads box art from the
+  libretro-thumbnails repository at runtime. The only automatic
+  emulator download is the pinned Xenia build from the
+  `xenia-canary/xenia-canary-releases` repository (a community
+  canary release repo), checksum-verified before use.
 - Use only ROMs you legally obtained and are entitled to use.
 - Retro Hub is not affiliated with or endorsed by Nintendo,
   Microsoft, Sony, or any emulator project. Third-party names and
