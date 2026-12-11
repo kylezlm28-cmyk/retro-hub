@@ -718,13 +718,16 @@ mod tests {
 
         let exe = Path::new("C:/RetroArch/retroarch.exe");
         let core = retroarch_core_path(exe, "snes9x_libretro.dll");
-        assert_eq!(core, Path::new("C:/RetroArch/cores/snes9x_libretro.dll"));
+        // Path separators differ per OS (Windows joins with `\`).
+        let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+        assert_eq!(slashes(&core), "C:/RetroArch/cores/snes9x_libretro.dll");
 
         let args = retroarch_args(
             &core,
             Path::new("C:/cache/2/game.sfc"),
             Path::new("C:/profiles/retroarch.cfg"),
         );
+        let args: Vec<String> = args.iter().map(|a| a.replace('\\', "/")).collect();
         assert_eq!(
             args,
             vec![
