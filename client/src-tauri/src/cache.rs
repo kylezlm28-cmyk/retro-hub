@@ -603,6 +603,7 @@ mod tests {
             b"save-progress"
         );
         fs::remove_file(dir.join("Game.SRM")).expect("remove srm");
+        fs::create_dir_all(dir.join("states")).expect("states subdir");
         fs::write(dir.join("states/Game.state.auto"), b"state-progress").expect("state");
         assert!(
             remove_cached_game(&root, 7).is_err(),
