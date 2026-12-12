@@ -46,8 +46,10 @@
 //! Covers are tried by the local file name first (libretro-
 //! thumbnails uses No-Intro-style names), then by the Hasheous
 //! name (issue #111), and a one-line `<name>.png` pointer reply
-//! is followed once. At startup, rows with a name but no cover
-//! are re-queued so earlier final 404s get another try.
+//! is followed once. Once, at the first startup after this
+//! change, rows with a name but no cover are re-queued so
+//! earlier final 404s get another try; later restarts leave
+//! them to the normal attempt cap.
 //! Cache rows also carry the DAT fingerprint: adding or updating a
 //! DAT invalidates rows matched under the old fingerprint.
 
@@ -85,6 +87,16 @@ const COVER_RETRY_SECS: i64 = 3600;
 /// hourly cover-only retries. Reset on a stored cover and on
 /// eviction re-queue, so it caps consecutive failures only.
 const MAX_COVER_ATTEMPTS: i64 = 3;
+/// Longest accepted cover-pointer stem (issue #111 review):
+/// real thumbnail names are far shorter; canonical names are
+/// likewise capped at 200 chars (`parse_hasheous`).
+const MAX_POINTER_STEM_CHARS: usize = 200;
+/// One-time startup re-queue marker (issue #111 review): the
+/// sweep that retries covers that were final 404s under the old
+/// TOSEC-only lookup runs exactly once, recorded by this file
+/// in the covers dir, so later restarts do not hand permanent
+/// 404s a fresh attempt budget every boot.
+const COVER_REQUEUE_MARKER: &str = ".cover-requeue-v1.done";
 const USER_AGENT: &str = "RetroHub/0.1 (self-hosted local server; keyless metadata opt-in)";
 const HASHEOUS_LOOKUP: &str = "https://hasheous.org/api/v1/Lookup/ByHash";
 const THUMBNAILS_BASE: &str = "https://raw.githubusercontent.com/libretro-thumbnails";
@@ -746,6 +758,7 @@ fn cover_pointer(bytes: &[u8]) -> CoverPointer {
         return CoverPointer::NotPointer;
     };
     if stem.is_empty()
+        || stem.chars().count() > MAX_POINTER_STEM_CHARS
         || stem.contains(['/', '\\'])
         || stem.contains("..")
         || stem.chars().any(|c| c.is_control())
@@ -837,6 +850,12 @@ async fn enforce_cache_cap(
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(covers_dir) {
         for entry in rd.flatten() {
+            // The one-time re-queue marker is bookkeeping, not a
+            // cover: the cap must never evict it (that would
+            // silently re-arm the sweep on the next restart).
+            if entry.file_name() == COVER_REQUEUE_MARKER {
+                continue;
+            }
             if let Ok(m) = entry.metadata() {
                 if m.is_file() {
                     files.push((
@@ -1147,11 +1166,12 @@ impl KeylessMatcher {
     }
 
     /// Startup housekeeping: drop leftover `*.tmp` cover writes,
-    /// enforce the cover-store cap once, and re-queue rows that
-    /// have a name but no cover (issue #111) so covers that were
-    /// a final 404 under the old name lookup are retried once
-    /// after a restart. `fetched_unix` 0 makes the retry due
-    /// immediately (`cover_retry_due`); cache rows only.
+    /// enforce the cover-store cap once, and run the one-time
+    /// cover re-queue (issue #111): rows that have a name but no
+    /// cover were final 404s under the old TOSEC-only lookup, so
+    /// they get one retry with the local-name-first lookup.
+    /// `fetched_unix` 0 makes the retry due immediately
+    /// (`cover_retry_due`); cache rows only.
     pub async fn init_store(&self, pool: &SqlitePool) {
         if !self.enabled {
             return;
@@ -1165,13 +1185,34 @@ impl KeylessMatcher {
             }
         }
         let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
-        let _ = sqlx::query(
+        self.requeue_missing_covers_once(pool).await;
+    }
+
+    /// The one-time re-queue sweep (issue #111 review): guarded
+    /// by a marker file in the covers dir so it runs exactly
+    /// once. Without the guard, every restart would reset
+    /// `cover_attempts` and send another request per permanent
+    /// 404 (hundreds on a big library); with it, rows the sweep
+    /// already retried end at the normal `MAX_COVER_ATTEMPTS`
+    /// cap. The marker is written only after the UPDATE lands,
+    /// so a failed sweep is retried next startup instead of
+    /// being lost.
+    async fn requeue_missing_covers_once(&self, pool: &SqlitePool) {
+        let marker = self.covers_dir.join(COVER_REQUEUE_MARKER);
+        if marker.is_file() {
+            return;
+        }
+        let swept = sqlx::query(
             "UPDATE metadata_cache SET cover_pending = 1, cover_attempts = 0, \
              fetched_unix = 0 \
              WHERE canonical_name IS NOT NULL AND cover_file IS NULL",
         )
         .execute(pool)
         .await;
+        if swept.is_ok() {
+            let _ = std::fs::create_dir_all(&self.covers_dir);
+            let _ = std::fs::write(&marker, b"done\n");
+        }
     }
 
     /// Resolve the serveable cover file for `rel_path` (admin and
@@ -2995,6 +3036,18 @@ mod tests {
             cover_pointer(b"a.png\nb.png\n"),
             CoverPointer::NotPointer
         ));
+        // Stem length cap (issue #111 review): 200 chars is
+        // accepted, 201 is rejected before any follow.
+        let at_cap = format!("{}.png", "a".repeat(200));
+        assert!(matches!(
+            cover_pointer(at_cap.as_bytes()),
+            CoverPointer::Target(_)
+        ));
+        let over_cap = format!("{}.png", "a".repeat(201));
+        assert!(matches!(
+            cover_pointer(over_cap.as_bytes()),
+            CoverPointer::Rejected
+        ));
         assert_eq!(
             pointer_url(
                 "https://raw.githubusercontent.com/libretro-thumbnails/R/master/Named_Boxarts/Donkey%20Kong%20Country%20Rev%202.png",
@@ -3337,6 +3390,84 @@ mod tests {
         let named = rows.get(&named_rel).expect("named row after");
         assert_eq!(named.cover_pending, 0);
         assert!(named.cover_file.is_some(), "re-queued cover landed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #111 review (Medium): the startup re-queue is a
+    /// one-time sweep. Rows already final on the live server
+    /// get their one retry at the first startup after the fix;
+    /// a second restart must re-queue nothing and must not hand
+    /// a permanent 404 a fresh attempt budget again (the marker
+    /// file in the covers dir records that the sweep ran).
+    #[tokio::test]
+    async fn init_store_requeue_sweep_runs_once_not_every_restart() {
+        let root = tmpdir("requeue-once");
+        let covers = root.join("covers");
+        std::fs::create_dir_all(&covers).expect("covers");
+        let matcher = KeylessMatcher::with_dats(covers.clone(), DatIndex::default());
+        let pool = memory_pool().await;
+        let rel = format!("snes/{LOCAL_NAME}");
+        upsert_row(
+            &pool,
+            &CacheRow {
+                rel_path: rel.clone(),
+                canonical_name: Some(TOSEC_NAME.to_string()),
+                source: "Hasheous".to_string(),
+                genre: None,
+                year: None,
+                developer: None,
+                description: None,
+                cover_file: None,
+                crc: None,
+                md5: None,
+                sha1: None,
+                size_bytes: 3,
+                modified_unix: 1700000000,
+                fetched_unix: now_unix(),
+                dat_fingerprint: String::new(),
+                cover_pending: 0,
+                cover_attempts: 1,
+            },
+        )
+        .await
+        .expect("final-404 row");
+        // First startup after the fix: the sweep re-queues the
+        // row (one retry under the local-name-first lookup) and
+        // leaves its marker behind.
+        matcher.init_store(&pool).await;
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get(&rel).expect("row");
+        assert_eq!(
+            row.cover_pending, 1,
+            "first restart re-queues the final 404"
+        );
+        assert_eq!(row.cover_attempts, 0, "the one retry gets a fresh budget");
+        assert!(
+            covers.join(COVER_REQUEUE_MARKER).is_file(),
+            "one-time sweep marker recorded"
+        );
+        // The retry runs and 404s again: final once more, with a
+        // recognisable fetched stamp the sweep would have reset.
+        sqlx::query(
+            "UPDATE metadata_cache SET cover_pending = 0, cover_attempts = 1, \
+             fetched_unix = 424242",
+        )
+        .execute(&pool)
+        .await
+        .expect("simulate the retried 404");
+        // Second restart: nothing is re-queued again.
+        matcher.init_store(&pool).await;
+        let rows = load_rows(&pool).await.expect("rows after second restart");
+        let row = rows.get(&rel).expect("row after");
+        assert_eq!(row.cover_pending, 0, "second restart re-queues nothing");
+        assert_eq!(
+            row.cover_attempts, 1,
+            "second restart does not reset the attempt budget"
+        );
+        assert_eq!(
+            row.fetched_unix, 424242,
+            "second restart leaves the row alone"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
