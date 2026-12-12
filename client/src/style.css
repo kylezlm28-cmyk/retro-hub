@@ -1351,7 +1351,11 @@ button.menu-row .row-value { margin-left: auto; }
   overflow: hidden;
 }
 #update-notes { -webkit-line-clamp: 2; }
-#update-detail { -webkit-line-clamp: 3; }
+#update-detail { -webkit-line-clamp: 4; }
+/* While a download detail/error is showing, the release notes
+   yield their space so a long refusal (a reqwest error carrying
+   the full API URL) stays readable above the buttons (#91 QA). */
+.menu-pane[data-pane="about"]:has(#update-detail:not([hidden])) #update-notes { display: none; }
 /* The help line must never paint over the About buttons (QA on
    #91): while About is open the surface grows, the pane flexes,
    and the help line takes reserved flow space at the bottom
@@ -1373,6 +1377,12 @@ button.menu-row .row-value { margin-left: auto; }
      bottom right instead of running underneath it. */
   max-width: calc(640 * var(--u));
   overflow-wrap: anywhere;
+}
+/* The grown About card must not swallow the Save row: inset it
+   by the surface padding and keep its bottom inside the card. */
+#settings:has(.menu-pane[data-pane="about"]:not([hidden])) .menu-save {
+  top: calc(872 * var(--u));
+  right: calc(134 * var(--u));
 }
 .menu-pane[data-pane="about"]:has(#update-notes:not([hidden])) #update-disclaimer,
 .menu-pane[data-pane="about"]:has(#update-detail:not([hidden])) #update-disclaimer,

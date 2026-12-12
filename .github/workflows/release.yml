@@ -41,18 +41,23 @@ jobs:
       # A drift ships an installer that looks older or newer than it
       # is, so tag builds fail fast instead.
       - name: check tag matches app version (tag builds)
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           TAG: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
-          $tagCore = ($env:TAG -replace '^v', '' -split '-')[0]
           $appVersion = (Get-Content client/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $cargoVersion = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          if ($tagCore -ne $appVersion -or $tagCore -ne $cargoVersion) {
-            throw "Tag $env:TAG (core $tagCore) != app version $appVersion (tauri.conf.json) / $cargoVersion (Cargo.toml). Bump them together, then re-tag."
+          if ($cargoVersion -ne $appVersion) {
+            throw "Cargo.toml version $cargoVersion != app version $appVersion (tauri.conf.json). Bump them together."
           }
-          Write-Host "Tag $env:TAG matches app version $appVersion"
+          if ($env:IS_TAG -eq 'true') {
+            $tagCore = ($env:TAG -replace '^v', '' -split '-')[0]
+            if ($tagCore -ne $appVersion) {
+              throw "Tag $env:TAG (core $tagCore) != app version $appVersion. Bump them together, then re-tag."
+            }
+          }
+          Write-Host "App version $appVersion matches Cargo.toml; tag check passed/skipped per IS_TAG=$env:IS_TAG"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: build server (release)
         shell: pwsh
