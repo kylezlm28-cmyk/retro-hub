@@ -449,11 +449,11 @@ fn prune_backups_with_limits(
         if keep.is_some_and(|k| k == path) {
             continue;
         }
-        if now - *stamp > max_age_secs || total > max_total_bytes {
-            if fs::remove_dir_all(path).is_ok() {
-                total = total.saturating_sub(*size);
-                removed += 1;
-            }
+        if (now - *stamp > max_age_secs || total > max_total_bytes)
+            && fs::remove_dir_all(path).is_ok()
+        {
+            total = total.saturating_sub(*size);
+            removed += 1;
         }
     }
     removed
@@ -1055,9 +1055,11 @@ mod tests {
 
     #[tokio::test]
     async fn download_all_refuses_oversize_manifest_without_a_request() {
-        let mut cfg = ClientConfig::default();
-        cfg.server_url = "http://127.0.0.1:9".to_string();
-        cfg.token = "secret".to_string();
+        let cfg = ClientConfig {
+            server_url: "http://127.0.0.1:9".to_string(),
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        };
         let manifest = SaveManifest {
             game_id: 7,
             machine_id: "mach-a".to_string(),
