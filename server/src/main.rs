@@ -210,7 +210,43 @@ async fn plain_not_found() -> axum::http::StatusCode {
     axum::http::StatusCode::NOT_FOUND
 }
 
+/// Which surfaces one listener serves (issue #130): the
+/// default single listener serves everything; with
+/// `RETRO_HUB_ADMIN_ADDR` set, the main listener serves only
+/// the client API and a second loopback listener serves only
+/// the admin surface (for Tailscale Serve to target), so the
+/// LAN port can refuse admin routes entirely.
+#[derive(Clone, Copy, PartialEq)]
+enum AdminSurface {
+    All,
+    AdminOnly,
+    NoAdmin,
+}
+
+/// Parse `RETRO_HUB_ADMIN_ADDR`: an IP loopback address only
+/// (e.g. `127.0.0.1:3012`). Anything else refuses to start,
+/// so the split admin listener can never face the network.
+fn parse_admin_addr(raw: &str) -> Result<std::net::SocketAddr, String> {
+    let addr: std::net::SocketAddr = raw
+        .trim()
+        .parse()
+        .map_err(|_| format!("RETRO_HUB_ADMIN_ADDR '{raw}' is not an IP address:port"))?;
+    if !addr.ip().is_loopback() {
+        return Err(format!(
+            "RETRO_HUB_ADMIN_ADDR '{raw}' is not loopback; the admin listener must stay on this machine"
+        ));
+    }
+    Ok(addr)
+}
+
+/// Default single-listener surface; `main` picks surfaces
+/// explicitly, tests enter through here.
+#[allow(dead_code)]
 fn app(state: AppState) -> Router {
+    app_with_surface(state, AdminSurface::All)
+}
+
+fn app_with_surface(state: AppState, surface: AdminSurface) -> Router {
     // Protected admin surface (issue #118, S6): the read-only
     // admin API moved under /admin/api/* so the Path=/admin
     // session cookie reaches pages and API alike, plus the
@@ -239,7 +275,7 @@ fn app(state: AppState) -> Router {
         // never a login/setup redirect, and merging cannot
         // turn the guard into the whole app's fallback.
         .fallback(plain_not_found);
-    Router::new()
+    let client_routes = Router::new()
         .route("/health", get(health))
         .route("/api/systems", get(list_systems))
         .route("/api/games", get(list_games))
@@ -255,15 +291,16 @@ fn app(state: AppState) -> Router {
         )
         .route("/api/games/{id}/saves/file", post(saves::upload_file))
         .route("/api/games/{id}/saves/commit", post(saves::commit))
-        .route("/api/pair", post(pairing::pair))
-        // Admin login/setup (issue #118): public pages and the
-        // two POSTs (Host/Origin checked in the handlers, body
-        // capped). The GET pages carry the Host allowlist too
-        // (route_layer: these routes only, no fallback effect);
-        // style.css, auth.js and i18n.js are public so the
-        // login/setup pages render (in English or pt-BR by
-        // system language) before authentication; they carry
-        // no data, only strings and the sign-in form code.
+        .route("/api/pair", post(pairing::pair));
+    // Admin login/setup (issue #118): public pages and the
+    // two POSTs (Host/Origin checked in the handlers, body
+    // capped). The GET pages carry the Host allowlist too
+    // (route_layer: these routes only, no fallback effect);
+    // style.css, auth.js and i18n.js are public so the
+    // login/setup pages render (in English or pt-BR by
+    // system language) before authentication; they carry
+    // no data, only strings and the sign-in form code.
+    let admin_routes = Router::new()
         .merge(
             Router::new()
                 .route("/admin/login", get(admin::login_page))
@@ -289,7 +326,18 @@ fn app(state: AppState) -> Router {
             )),
         )
         .merge(protected_admin)
-        .route("/favicon.ico", get(admin::favicon))
+        .route("/favicon.ico", get(admin::favicon));
+    let router = match surface {
+        AdminSurface::All => client_routes.merge(admin_routes),
+        AdminSurface::AdminOnly => admin_routes,
+        // Main listener in split mode: client API only. Admin
+        // paths are plain 404 here, never a login redirect.
+        AdminSurface::NoAdmin => client_routes.fallback(plain_not_found),
+    };
+    // Capture the TCP peer for the admin handlers' Secure
+    // cookie decision (issue #130); outermost so it runs first.
+    router
+        .layer(axum::middleware::from_fn(admin_auth::capture_peer))
         .with_state(state)
 }
 
@@ -502,30 +550,69 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => eprintln!("admin setup code unavailable: {e}"),
     }
 
+    // Split admin listener (issue #130): with
+    // RETRO_HUB_ADMIN_ADDR set to a loopback address, the
+    // admin surface moves to its own listener (the target for
+    // Tailscale Serve) and this main listener refuses admin
+    // routes. Unset: one listener, behaviour unchanged.
+    let admin_addr = match std::env::var("RETRO_HUB_ADMIN_ADDR") {
+        Ok(raw) if !raw.trim().is_empty() => match parse_admin_addr(&raw) {
+            Ok(addr) => Some(addr),
+            Err(e) => {
+                eprintln!("{e}; nothing started");
+                std::process::exit(2);
+            }
+        },
+        _ => None,
+    };
+
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(3000);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("retro-hub-server listening on http://127.0.0.1:{port}");
-    println!("web admin (read-only): http://127.0.0.1:{port}/admin");
+    let state = AppState {
+        pool,
+        root: root.to_path_buf(),
+        token,
+        pairing: std::sync::Arc::new(std::sync::Mutex::new(pairing_state)),
+        metadata: std::sync::Arc::new(metadata_store),
+        online: std::sync::Arc::new(online),
+        keyless: std::sync::Arc::new(keyless),
+        hash_locks: Default::default(),
+        admin: std::sync::Arc::new(admin_auth::AdminAuthState {
+            hosts: admin_hosts,
+            data_dir: data_dir.clone(),
+            ..Default::default()
+        }),
+    };
+    let main_surface = if admin_addr.is_some() {
+        AdminSurface::NoAdmin
+    } else {
+        AdminSurface::All
+    };
+    if let Some(addr) = admin_addr {
+        let admin_listener = tokio::net::TcpListener::bind(addr).await?;
+        println!("web admin (this machine only): http://{addr}/admin");
+        let admin_state = state.clone();
+        tokio::spawn(async move {
+            let serve = axum::serve(
+                admin_listener,
+                app_with_surface(admin_state, AdminSurface::AdminOnly)
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            );
+            if let Err(e) = serve.await {
+                eprintln!("admin listener failed: {e}");
+            }
+        });
+    } else {
+        println!("web admin (read-only): http://127.0.0.1:{port}/admin");
+    }
     axum::serve(
         listener,
-        app(AppState {
-            pool,
-            root: root.to_path_buf(),
-            token,
-            pairing: std::sync::Arc::new(std::sync::Mutex::new(pairing_state)),
-            metadata: std::sync::Arc::new(metadata_store),
-            online: std::sync::Arc::new(online),
-            keyless: std::sync::Arc::new(keyless),
-            hash_locks: Default::default(),
-            admin: std::sync::Arc::new(admin_auth::AdminAuthState {
-                hosts: admin_hosts,
-                data_dir: data_dir.clone(),
-                ..Default::default()
-            }),
-        }),
+        app_with_surface(state, main_surface)
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .await?;
     Ok(())
@@ -569,6 +656,114 @@ mod tests {
             hash_locks: Default::default(),
             admin: Default::default(),
         })
+    }
+
+    async fn test_app_surface(surface: AdminSurface) -> Router {
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        seed_admin_session(&pool).await;
+        app_with_surface(
+            AppState {
+                pool,
+                root: PathBuf::from("."),
+                token: None,
+                pairing: pairing::shared_disabled(),
+                metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+                online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+                keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+                hash_locks: Default::default(),
+                admin: Default::default(),
+            },
+            surface,
+        )
+    }
+
+    #[test]
+    fn admin_addr_must_be_loopback_ip() {
+        assert!(parse_admin_addr("127.0.0.1:3012").is_ok());
+        assert!(parse_admin_addr("[::1]:3012").is_ok());
+        assert!(
+            parse_admin_addr("192.168.2.4:3012").is_err(),
+            "LAN address refused"
+        );
+        assert!(
+            parse_admin_addr("0.0.0.0:3012").is_err(),
+            "wildcard refused"
+        );
+        assert!(
+            parse_admin_addr("localhost:3012").is_err(),
+            "name refused, IP only"
+        );
+        assert!(parse_admin_addr("junk").is_err());
+    }
+
+    /// Issue #130 (3): in split mode the main listener serves
+    /// the client API only (admin paths plain 404, never a
+    /// login redirect) and the admin listener serves only the
+    /// admin surface (client API 404).
+    #[tokio::test]
+    async fn split_listeners_serve_disjoint_surfaces() {
+        let main_app = test_app_surface(AdminSurface::NoAdmin).await;
+        let (status, _, _) = get(main_app.clone(), "/api/systems").await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "client API stays on the main listener"
+        );
+        for uri in [
+            "/admin",
+            "/admin/login",
+            "/admin/i18n.js",
+            "/admin/api/providers",
+        ] {
+            let (status, headers, _) = get(main_app.clone(), uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "main listener refuses {uri}");
+            assert!(
+                headers.get(axum::http::header::LOCATION).is_none(),
+                "no login redirect for {uri} on the main listener"
+            );
+        }
+        let response = main_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/admin/api/login")
+                    .header("host", "127.0.0.1")
+                    .body(Body::from(r#"{"password":"x"}"#))
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "login POST refused on main"
+        );
+
+        let admin_app = test_app_surface(AdminSurface::AdminOnly).await;
+        let (status, _, _) = get(admin_app.clone(), "/admin/login").await;
+        assert_eq!(status, StatusCode::OK, "login page on the admin listener");
+        let (status, _, _) = get(admin_app.clone(), "/admin").await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "admin index with session on admin listener"
+        );
+        let (status, _, _) = get(admin_app.clone(), "/api/systems").await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "client API absent on admin listener"
+        );
+        let (status, _, _) = get(admin_app.clone(), "/health").await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "health absent on admin listener"
+        );
     }
 
     #[tokio::test]
