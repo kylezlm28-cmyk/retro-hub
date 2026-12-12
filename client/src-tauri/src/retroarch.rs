@@ -630,14 +630,24 @@ fn newest_preserved_mtime(aside: &Path) -> std::time::SystemTime {
     best.unwrap_or(std::time::SystemTime::UNIX_EPOCH)
 }
 
+/// A parked folder's own modification time: set when the folder
+/// was last changed in place, before it was renamed aside — the
+/// parking-time tiebreak when preserved-file times tie.
+fn folder_modified(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::symlink_metadata(p)
+        .ok()
+        .and_then(|m| m.modified().ok())
+}
+
 /// Merge any parked previous installs back into the managed
 /// folder. Runs at app startup and at the start of every install,
 /// so a swap interrupted between the renames still ends with the
 /// player's saves in place. Newest parked folder first (#129 QA
 /// follow-up): when two parked folders hold a save with the same
 /// name, the copy from the folder with the newest preserved-file
-/// modification time (then the highest sequence number) is the
-/// one merged in and used; the older copy stays on disk in its
+/// modification time is the one merged in and used; ties break
+/// by the parked folder's own modification (parking) time, then
+/// by sequence number. The older copy stays on disk in its
 /// parked folder (pruning never touches saves/).
 pub fn restore_parked(emulators_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(emulators_dir) else {
@@ -655,6 +665,7 @@ pub fn restore_parked(emulators_dir: &Path) {
     parked.sort_by(|a, b| {
         newest_preserved_mtime(b)
             .cmp(&newest_preserved_mtime(a))
+            .then_with(|| folder_modified(b).cmp(&folder_modified(a)))
             .then_with(|| {
                 let (ka, kb) = (
                     a.file_name().map(parked_sequence).unwrap_or(1),
@@ -1089,6 +1100,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Stamp a file with an exact modification time so ordering
+    /// tests never depend on the kernel clock tick between two
+    /// writes in the same test (#135 QA follow-up).
+    fn set_mtime(path: &Path, unix_secs: u64) {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("open for stamp");
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(unix_secs)),
+        )
+        .expect("stamp mtime");
+    }
+
     fn aside_dirs(parent: &Path) -> Vec<PathBuf> {
         std::fs::read_dir(parent)
             .expect("parent")
@@ -1328,9 +1354,13 @@ mod tests {
         std::fs::write(final_dir.join("retroarch.exe"), b"exe").expect("exe");
         let older = base.join(".retroarch-old-1.22.2");
         let newer = base.join(".retroarch-old-1.22.2-2");
-        for (dir, bytes) in [(&older, b"older save" as &[u8]), (&newer, b"newer save")] {
+        for (dir, bytes, stamp) in [
+            (&older, b"older save" as &[u8], 1_700_000_000),
+            (&newer, b"newer save", 1_700_000_100),
+        ] {
             std::fs::create_dir_all(dir.join("saves")).expect("parked saves");
             std::fs::write(dir.join("saves/Game.srm"), bytes).expect("parked srm");
+            set_mtime(&dir.join("saves/Game.srm"), stamp);
         }
         assert_eq!(
             parked_sequence(older.file_name().expect("name")),
@@ -1387,11 +1417,15 @@ mod tests {
         std::fs::create_dir_all(final_dir.join("saves")).expect("empty saves");
         let older = base.join(".retroarch-old-1.22.2-2");
         let newer = base.join(".retroarch-old-1.22.2");
-        // Written in real order: older folder first, newer second.
+        // Written in real order: older folder first, newer second,
+        // with distinct mtimes stamped explicitly (two writes in
+        // one test can share a kernel clock tick on Linux).
         std::fs::create_dir_all(older.join("saves")).expect("older saves");
         std::fs::write(older.join("saves/Game.srm"), b"older save").expect("older srm");
+        set_mtime(&older.join("saves/Game.srm"), 1_700_000_000);
         std::fs::create_dir_all(newer.join("saves")).expect("newer saves");
         std::fs::write(newer.join("saves/Game.srm"), b"newer save").expect("newer srm");
+        set_mtime(&newer.join("saves/Game.srm"), 1_700_000_100);
 
         restore_parked(&base);
 
