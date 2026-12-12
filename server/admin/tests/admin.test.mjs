@@ -232,6 +232,8 @@ test("CSS pins the 152px card cap, 2 columns at 375px and the table wrapper (Low
   assert.match(css, /\.grid \{[^}]*repeat\(auto-fill, minmax\(0, 152px\)\)/, "152px card cap");
   assert.match(css, /@media \(max-width: 480px\) \{\s*\.grid \{ grid-template-columns: repeat\(2, minmax\(0, 152px\)\); \}/, "2 columns at 375px viewport");
   assert.match(css, /\.tblwrap \{ overflow-x: auto;/, "table wrapper scrolls horizontally");
+  assert.match(css, /\.coverimg \{[^}]*object-fit: contain;/, "covers letterbox whole, never crop (#116)");
+  assert.ok(!/\.coverimg \{[^}]*object-fit: cover;/.test(css), "no cover-crop on tiles");
 });
 
 test("app.js uses plain nav section strips and panel focus, no tab roles (Lows 1+4)", () => {

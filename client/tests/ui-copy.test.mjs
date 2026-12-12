@@ -437,3 +437,13 @@ test("OSK legend: adaptive Done glyphs and the Space keycap (#81, #108)", () => 
   assert.ok(js.includes("oskSpaceHintEl.hidden = input.type === \"number\" || input.dataset.osk === \"code\""), "Space hint hides where spaces are stripped");
 });
 
+
+test("game cover tiles show the whole art, backdrop stays full-bleed (#116)", () => {
+  assert.ok(css.includes(".box img {"), "shelf tile rule present");
+  const boxImg = css.slice(css.indexOf(".box img {"), css.indexOf(".box.trim img {"));
+  assert.ok(boxImg.includes("object-fit: contain;"), "shelf tiles letterbox landscape art instead of cropping");
+  const launchImg = css.slice(css.indexOf(".launch-cover img {"), css.indexOf(".launch-cover-system {"));
+  assert.ok(launchImg.includes("object-fit: contain;"), "launch cover letterboxes too");
+  const bgImg = css.slice(css.indexOf(".bg-layer img {"), css.indexOf(".bg-layer img {") + 300);
+  assert.ok(bgImg.includes("object-fit: cover;"), "backdrop stays full-bleed on purpose");
+});
