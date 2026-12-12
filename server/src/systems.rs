@@ -18,6 +18,13 @@ pub struct SystemDef {
     /// File-name prefixes followed by exactly four digits
     /// (Xbox 360 GOD packages: `data0000`, `data0001`, ...).
     pub folder_file_prefixes: &'static [&'static str],
+    /// Library folder names that gate this system (compared
+    /// case-insensitively, at any depth): a file only matches this
+    /// system when one of its ancestor folders has one of these
+    /// names. Empty = matches by extension anywhere. PSP is gated
+    /// on the `psp` folder so its `.iso` files never clash with
+    /// Xbox 360 (issue #26).
+    pub folder_names: &'static [&'static str],
 }
 
 const XBOX360: SystemDef = SystemDef {
@@ -26,6 +33,7 @@ const XBOX360: SystemDef = SystemDef {
     extensions: &["iso", "xex"],
     folder_files: &["default.xex"],
     folder_file_prefixes: &["data"],
+    folder_names: &[],
 };
 
 const SNES: SystemDef = SystemDef {
@@ -34,6 +42,7 @@ const SNES: SystemDef = SystemDef {
     extensions: &["sfc", "smc"],
     folder_files: &[],
     folder_file_prefixes: &[],
+    folder_names: &[],
 };
 
 const GBA: SystemDef = SystemDef {
@@ -42,6 +51,7 @@ const GBA: SystemDef = SystemDef {
     extensions: &["gba"],
     folder_files: &[],
     folder_file_prefixes: &[],
+    folder_names: &[],
 };
 
 const GB: SystemDef = SystemDef {
@@ -50,6 +60,7 @@ const GB: SystemDef = SystemDef {
     extensions: &["gb"],
     folder_files: &[],
     folder_file_prefixes: &[],
+    folder_names: &[],
 };
 
 const GBC: SystemDef = SystemDef {
@@ -58,6 +69,7 @@ const GBC: SystemDef = SystemDef {
     extensions: &["gbc"],
     folder_files: &[],
     folder_file_prefixes: &[],
+    folder_names: &[],
 };
 
 const NDS: SystemDef = SystemDef {
@@ -66,14 +78,54 @@ const NDS: SystemDef = SystemDef {
     extensions: &["nds"],
     folder_files: &[],
     folder_file_prefixes: &[],
+    folder_names: &[],
 };
 
-pub const SYSTEMS: &[SystemDef] = &[XBOX360, SNES, GBA, GB, GBC, NDS];
+const PSP: SystemDef = SystemDef {
+    id: "psp",
+    name: "PlayStation Portable",
+    extensions: &["iso", "cso", "pbp"],
+    folder_files: &[],
+    folder_file_prefixes: &[],
+    // Folder-gated (issue #26): only inside a `psp` library folder,
+    // so `.iso` stays Xbox 360 everywhere else and stray `.cso` /
+    // `.pbp` files outside that folder are not claimed.
+    folder_names: &["psp"],
+};
 
+pub const SYSTEMS: &[SystemDef] = &[XBOX360, SNES, GBA, GB, GBC, NDS, PSP];
+
+/// First system claiming `ext` by extension alone. Folder-gated
+/// systems (non-empty `folder_names`, e.g. PSP) are skipped: they
+/// only match inside their folder (see `system_for_file`).
 pub fn system_for_extension<'a>(systems: &'a [SystemDef], ext: &str) -> Option<&'a SystemDef> {
+    systems.iter().find(|s| {
+        s.folder_names.is_empty() && s.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext))
+    })
+}
+
+/// System for one library file: a folder-gated system whose folder
+/// name appears among the file's ancestor folders (any depth,
+/// case-insensitive) and whose extensions contain `ext` wins over
+/// the plain extension match — that is what keeps a `.iso` under
+/// `psp/` a PSP game while one anywhere else stays Xbox 360
+/// (issue #26). `ancestor_folders` are the file's folder names
+/// relative to the library root (the file name itself excluded).
+pub fn system_for_file<'a>(
+    systems: &'a [SystemDef],
+    ext: &str,
+    ancestor_folders: &[String],
+) -> Option<&'a SystemDef> {
     systems
         .iter()
-        .find(|s| s.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+        .find(|s| {
+            !s.folder_names.is_empty()
+                && s.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext))
+                && s.folder_names
+                    .iter()
+                    .any(|f| ancestor_folders.iter().any(|a| a.eq_ignore_ascii_case(f)))
+        })
+        .or_else(|| system_for_extension(systems, ext))
 }
 
 pub fn system_for_folder<'a>(
@@ -127,6 +179,48 @@ mod tests {
         assert_eq!(system_for_extension(SYSTEMS, "NDS").unwrap().id, "nds");
         assert!(system_for_extension(SYSTEMS, "zip").is_none());
         assert!(system_for_extension(SYSTEMS, "txt").is_none());
+    }
+
+    #[test]
+    fn psp_is_folder_gated_so_iso_stays_xbox360_outside_the_psp_folder() {
+        let in_psp = |folders: &[&str]| {
+            system_for_file(
+                SYSTEMS,
+                "iso",
+                &folders.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            )
+            .unwrap()
+            .id
+        };
+        // Inside a `psp` folder (any depth, any case): PSP wins.
+        assert_eq!(in_psp(&["psp"]), "psp");
+        assert_eq!(in_psp(&["PSP"]), "psp");
+        assert_eq!(in_psp(&["games", "psp"]), "psp");
+        // Everywhere else the first extension match still wins.
+        assert_eq!(in_psp(&[]), "xbox360");
+        assert_eq!(in_psp(&["xbox360"]), "xbox360");
+
+        // The PSP-only extensions are folder-gated too: outside a
+        // `psp` folder nothing claims them.
+        let folders = |folders: &[&str]| folders.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            system_for_file(SYSTEMS, "cso", &folders(&["psp"]))
+                .unwrap()
+                .id,
+            "psp"
+        );
+        assert_eq!(
+            system_for_file(SYSTEMS, "pbp", &folders(&["psp"]))
+                .unwrap()
+                .id,
+            "psp"
+        );
+        assert!(system_for_file(SYSTEMS, "cso", &folders(&[])).is_none());
+        assert!(system_for_file(SYSTEMS, "pbp", &folders(&["roms"])).is_none());
+        // Extension matching alone never hands out the gated system.
+        assert!(system_for_extension(SYSTEMS, "cso").is_none());
+        assert!(system_for_extension(SYSTEMS, "pbp").is_none());
+        assert_eq!(system_for_extension(SYSTEMS, "iso").unwrap().id, "xbox360");
     }
 
     #[test]

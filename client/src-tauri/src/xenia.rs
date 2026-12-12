@@ -55,7 +55,7 @@ pub fn managed_exe_path(emulators_dir: &Path) -> PathBuf {
         .join(XENIA_EXE_NAME)
 }
 
-fn is_https(url: &str) -> bool {
+pub(crate) fn is_https(url: &str) -> bool {
     url.starts_with("https://")
 }
 
@@ -152,6 +152,18 @@ pub(crate) fn validate_entry_name(name: &str) -> Result<PathBuf, String> {
 /// traversal/absolute/symlink entries and capping the total size.
 /// Returns the path of `xenia_canary.exe` inside `dest_dir`.
 pub fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    extract_zip_with_exe(zip_path, dest_dir, XENIA_EXE_NAME)
+}
+
+/// Same safe extraction for another managed emulator whose exe sits
+/// at the archive root (PPSSPP, issue #26): the entry rules, caps
+/// and symlink refusals are identical, only the expected exe name
+/// differs.
+pub(crate) fn extract_zip_with_exe(
+    zip_path: &Path,
+    dest_dir: &Path,
+    exe_name: &str,
+) -> Result<PathBuf, String> {
     let file = std::fs::File::open(zip_path)
         .map_err(|e| format!("cannot open downloaded zip {}: {e}", zip_path.display()))?;
     let mut archive =
@@ -228,16 +240,16 @@ pub fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<PathBuf, String> 
         let _ = written;
     }
 
-    let exe = dest_dir.join(XENIA_EXE_NAME);
+    let exe = dest_dir.join(exe_name);
     if !exe.is_file() {
         return Err(format!(
-            "archive did not contain {XENIA_EXE_NAME} at its root; refusing to use it"
+            "archive did not contain {exe_name} at its root; refusing to use it"
         ));
     }
     Ok(exe)
 }
 
-fn https_only_client() -> Result<reqwest::Client, String> {
+pub(crate) fn https_only_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 || attempt.url().scheme() != "https" {

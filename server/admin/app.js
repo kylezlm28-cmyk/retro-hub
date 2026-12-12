@@ -64,8 +64,9 @@ const SYSTEM_META = {
   gb: { short: "GB" },
   gbc: { short: "GBC" },
   nds: { short: "NDS" },
+  psp: { short: "PSP" },
 };
-// Ids with a shipped controller photo (issue #119): gb/gbc/nds have
+// Ids with a shipped controller photo (issue #119): gb/gbc/nds/psp have
 // none yet (preview-only art, license decision pending), so they
 // keep the typeset tile instead of requesting a 404 asset.
 const SYSTEM_PHOTOS = { xbox360: true, snes: true, gba: true };

@@ -19,7 +19,7 @@ use retro_hub_core::GameKind;
 use sha2::{Digest, Sha256};
 
 use crate::systems::{
-    folder_marker_matches, system_for_extension, system_for_folder, SystemDef, SYSTEMS,
+    folder_marker_matches, system_for_file, system_for_folder, SystemDef, SYSTEMS,
 };
 
 /// Games larger than this are not hashed during a scan; their hash is
@@ -117,7 +117,10 @@ fn walk_entries(
                 .extension()
                 .map(|e| e.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let Some(system) = system_for_extension(systems, &ext) else {
+            // Folder-gated systems (PSP, issue #26) match only when
+            // a `psp` folder is among the file's ancestors.
+            let ancestors = ancestor_folders(root, &path);
+            let Some(system) = system_for_file(systems, &ext, &ancestors) else {
                 continue;
             };
             out.push(DiscoveredRom {
@@ -254,6 +257,25 @@ where
     }
 }
 
+/// Folder names between the library root and `path` (the file
+/// itself excluded), for folder-gated system matching.
+fn ancestor_folders(root: &Path, path: &Path) -> Vec<String> {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<String> = rel
+        .parent()
+        .map(|parent| {
+            parent
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    folders.retain(|f| !f.is_empty());
+    folders
+}
+
 fn file_title(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -376,6 +398,43 @@ mod tests {
         assert!(roms
             .iter()
             .any(|r| r.system_id == "gbc" && r.title == "Zelda"));
+    }
+
+    #[test]
+    fn psp_folder_claims_iso_cso_pbp_and_iso_elsewhere_stays_xbox360() {
+        let tmp = Tmp::new("psp");
+        // PSP games live in their own folder (issue #26).
+        write(&tmp.path().join("psp/Game One.iso"), b"iso");
+        write(&tmp.path().join("psp/Game Two.cso"), b"cso");
+        write(&tmp.path().join("psp/Game Three.pbp"), b"pbp");
+        write(&tmp.path().join("PSP/Game Four.ISO"), b"iso");
+        // Outside the folder: .iso is still Xbox 360, and the
+        // PSP-only extensions claim nothing.
+        write(&tmp.path().join("Console Game.iso"), b"iso");
+        write(&tmp.path().join("Stray.cso"), b"cso");
+        write(&tmp.path().join("roms/Stray.pbp"), b"pbp");
+
+        let roms = discover(tmp.path()).expect("scan");
+        let by_title = |title: &str| {
+            roms.iter()
+                .find(|r| r.title == title)
+                .unwrap_or_else(|| panic!("{title} must be scanned: {roms:?}"))
+                .system_id
+                .clone()
+        };
+        assert_eq!(by_title("Game One"), "psp");
+        assert_eq!(by_title("Game Two"), "psp");
+        assert_eq!(by_title("Game Three"), "psp");
+        assert_eq!(by_title("Game Four"), "psp");
+        assert_eq!(by_title("Console Game"), "xbox360");
+        assert!(
+            !roms.iter().any(|r| r.title.starts_with("Stray")),
+            "folder-gated extensions outside psp/ claim nothing: {roms:?}"
+        );
+        assert_eq!(roms.len(), 5);
+        let one = roms.iter().find(|r| r.title == "Game One").expect("one");
+        assert_eq!(one.kind, GameKind::File);
+        assert_eq!(one.rel_path, "psp/Game One.iso");
     }
 
     #[test]

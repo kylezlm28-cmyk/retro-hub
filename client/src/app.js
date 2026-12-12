@@ -220,6 +220,12 @@ async function mockInvoke(cmd, args) {
       return null;
     case "play_game": {
       const game = MOCK_GAMES.find((g) => g.id === args.gameId) || MOCK_GAMES[0];
+      if (game.system_id === "psp") {
+        for (let p = 0; p <= 100; p += 25) {
+          mockEmit("ppsspp-progress", { downloadedBytes: (27658759 * p) / 100, totalBytes: 27658759 });
+          await sleep(120);
+        }
+      }
       if (["snes", "gba", "gb", "gbc", "nds"].includes(game.system_id)) {
         for (let p = 0; p <= 100; p += 50) {
           mockEmit("retroarch-progress", { downloadedBytes: (202509078 * p) / 100, totalBytes: 202509078, stage: "emulator" });
@@ -534,6 +540,7 @@ const SYSTEM_INFO = {
   gb: { name: "Game Boy", maker: "Nintendo", year: 1989, aspect: 1.11, color: "#6d7c5f" },
   gbc: { name: "Game Boy Color", maker: "Nintendo", year: 1998, aspect: 1.11, color: "#a87f2d" },
   nds: { name: "Nintendo DS", maker: "Nintendo", year: 2004, aspect: 0.85, color: "#8f4a3d" },
+  psp: { name: "PlayStation Portable", maker: "Sony", year: 2004, aspect: 0.75, color: "#2f6f9f" },
   ps1: { name: "PlayStation", maker: "Sony", year: 1994, aspect: 1.0, color: "#a85d34" },
   ps2: { name: "PlayStation 2", maker: "Sony", year: 2000, aspect: 0.72, color: "#2e5f8f" },
   n64: { name: "Nintendo 64", maker: "Nintendo", year: 1996, aspect: 1.43, color: "#1f7a6c" },
@@ -551,6 +558,7 @@ const STAGE_ROOMS = {
   gb: ["#20261c", "#8a9a7b"],
   gbc: ["#2b2110", "#c9a94f"],
   nds: ["#2b1a16", "#b07a63"],
+  psp: ["#17263a", "#7fb2d9"],
   ps1: ["#3a1d12", "#a85a36"],
   ps2: ["#1d5199", "#aad0fb"],
   n64: ["#0f3333", "#3a9088"],
@@ -4319,6 +4327,15 @@ if (listen) {
 
   // RetroArch auto-install (#127): the same launch-view progress,
   // naming the emulator download, then the cores download.
+  // PPSSPP auto-install (issue #26): same launch-view progress.
+  listen("ppsspp-progress", (event) => {
+    const p = event.payload;
+    const pct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
+    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "");
+    if (job) setJob(pct, "Downloading the PPSSPP emulator, " + size);
+    else setStatus("Downloading the PPSSPP emulator, " + size);
+  }).catch(() => {});
+
   listen("retroarch-progress", (event) => {
     const p = event.payload;
     const pct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
