@@ -92,7 +92,7 @@ test("legends use SVG pad glyphs for controller buttons, text keys stay for the 
   }
   assert.ok(html.includes('class="pad-svg shoulder"'), "shoulder pill glyphs");
   // Keyboard alternatives remain visible next to the pad glyphs.
-  for (const key of ["<kbd>Enter</kbd>", "<kbd>Esc</kbd>", "<kbd>R</kbd>", "<kbd>Backspace</kbd>", "<kbd>Menu</kbd>", "<kbd>X</kbd>"]) {
+  for (const key of ["<kbd>Enter</kbd>", "<kbd>Esc</kbd>", "<kbd>R</kbd>", "<kbd>Backspace</kbd>", "<kbd>X</kbd>"]) {
     assert.ok(html.includes(key), `${key} keyboard hint kept`);
   }
   // Y still refreshes in this slice: the legend must not promise
@@ -377,5 +377,55 @@ test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", 
   assert.ok(!/buttons, 3\)[^\n]*\n\s*refreshGames\(\)/.test(js), "pad Y does not refresh");
   // Save sizes read in KB/MB, not raw bytes (#105 QA Low).
   assert.ok(js.includes('if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";'), "formatSize has the KB tier");
+});
+
+test("focus returns land on the box: Downloads Esc/B and Settings return (#108)", () => {
+  // Downloads close focuses the home box first (letter-sheet
+  // style); body is never a valid restore target, because plain
+  // arrow-key play leaves DOM focus on body.
+  const close = js.slice(js.indexOf("function closeDownloads()"), js.indexOf("async function downloadsAction"));
+  assert.ok(close.includes("box.focus({ preventScroll: true })"), "closeDownloads focuses the home box");
+  assert.ok(close.indexOf("box.focus") < close.indexOf("origin !== document.body"), "box comes before the origin fallback");
+  assert.ok(close.includes("origin !== document.body"), "body origin is rejected");
+  // Returning from Settings with no top-bar origin lands on the
+  // focused box instead of the body the blur above left behind.
+  const apply = js.slice(js.indexOf("function applyScreen(name)"), js.indexOf("function navigate(name, how, prepare)"));
+  assert.ok(apply.includes('if (home && from === "settings")'), "settings-return focus branch");
+  assert.ok(apply.includes("const list = name === \"library\" ? gamesList : systemsList;"), "settings return picks the home list");
+  assert.ok(apply.includes("box.focus({ preventScroll: true })"), "settings return focuses the box");
+});
+
+test("a fast second Esc/B during a transition is queued, not lost (#108)", () => {
+  assert.ok(js.includes("let pendingBack = false;"), "one queued back step is tracked");
+  assert.ok(js.includes("if (busy) { pendingBack = true; return; }"), "goBack queues instead of dropping while busy");
+  const nav = js.slice(js.indexOf("function navigate(name, how, prepare)"), js.indexOf("function showScreen(name, how)"));
+  assert.ok(nav.includes("pendingBack = false;\n      goBack();"), "transition end replays the queued back step");
+  assert.ok(nav.indexOf("run();") < nav.indexOf("endTransition();"), "catch path applies the screen before replaying");
+});
+
+test("downloads progress refreshes are throttled with a trailing refresh (#108)", () => {
+  const sched = js.slice(js.indexOf("function scheduleDownloadsRefresh()"), js.indexOf("async function refreshDownloads()"));
+  assert.ok(sched.includes("RetroNav.downloadRefreshDue"), "leading edge uses the tested throttle decision");
+  assert.ok(sched.includes("setTimeout"), "a trailing refresh is scheduled inside the window");
+  assert.ok(sched.includes("if (!downloadsOpen) return;"), "trailing refresh no-ops once closed");
+  assert.ok(js.includes("if (downloadsOpen) scheduleDownloadsRefresh();"), "progress listener goes through the throttle");
+  assert.ok(!js.includes("if (downloadsOpen) void refreshDownloads();"), "progress no longer re-renders unthrottled");
+});
+
+test("preview mock saves: uncached games have none, like the real command (#108)", () => {
+  const mock = js.slice(js.indexOf('case "list_game_saves"'), js.indexOf('case "install_xenia"'));
+  assert.ok(mock.includes("game.cached !== true"), "mock returns no saves for an uncached game");
+  assert.ok(mock.includes('game.system_id !== "snes" && game.system_id !== "gba"'), "mock samples stay RetroArch-only");
+});
+
+test("OSK legend: adaptive Done glyphs and the Space keycap (#81, #108)", () => {
+  const osk = html.slice(html.indexOf('id="osk"'), html.indexOf('id="cache-dialog"'));
+  assert.ok(!osk.includes("<kbd>Menu</kbd>"), "no static Menu chip in the OSK legend");
+  assert.ok(osk.includes('aria-label="Menu"') && osk.includes('aria-label="Options"'), "Done adapts: Xbox Menu / PS Options glyphs");
+  assert.ok(osk.includes('class="pad-hint xbox-hint"') && osk.includes('class="pad-hint ps-hint"'), "Done glyphs follow the input mode");
+  assert.ok(osk.includes('class="mouse-hint"'), "Done has a mouse glyph");
+  assert.ok(osk.includes("<kbd>Space</kbd>"), "Space keycap asked for by #81");
+  assert.ok(osk.includes('id="osk-space-hint"'), "Space hint is addressable for digits-only fields");
+  assert.ok(js.includes("oskSpaceHintEl.hidden = input.type === \"number\" || input.dataset.osk === \"code\""), "Space hint hides where spaces are stripped");
 });
 

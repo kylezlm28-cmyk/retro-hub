@@ -595,3 +595,14 @@ test("download state labels and summary (#104)", () => {
     "2 downloading · 1 waiting · 1 paused",
   );
 });
+
+test("downloads refresh throttle: due at the window edge, not inside it (#108)", () => {
+  assert.equal(RetroNav.DOWNLOAD_REFRESH_MS, 250);
+  assert.equal(RetroNav.downloadRefreshDue(0, 1000), true, "never refreshed yet is due");
+  assert.equal(RetroNav.downloadRefreshDue(null, 1000), true, "missing stamp is due");
+  assert.equal(RetroNav.downloadRefreshDue(1000, 1000), false, "same instant is not due");
+  assert.equal(RetroNav.downloadRefreshDue(1000, 1249), false, "inside the window is not due");
+  assert.equal(RetroNav.downloadRefreshDue(1000, 1250), true, "at the window edge is due");
+  assert.equal(RetroNav.downloadRefreshDue(1000, 9000), true, "well past the window is due");
+  assert.equal(RetroNav.downloadRefreshDue(1000, 500), false, "clock skew backwards is not due");
+});

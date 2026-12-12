@@ -62,12 +62,24 @@ test("a later current check clears a stale download error and progress (#90)", (
   assertCleared(s, "current");
 });
 
-test("the unavailable branch clears detail, progress and notes too (#90)", () => {
+test("the unavailable branch clears progress/notes and offers the manual download address (#35, #108)", () => {
   const s = rig();
   stale(s);
   s.__render({ state: "unavailable" });
   assert.equal(s.updateStateEl.textContent, "Couldn't check");
-  assertCleared(s, "unavailable");
+  assert.equal(s.updateNotesEl.textContent, "", "unavailable: notes text cleared");
+  assert.equal(s.updateNotesEl.hidden, true, "unavailable: notes hidden");
+  assert.equal(s.updateProgressEl.value, 0, "unavailable: progress reset");
+  assert.equal(s.updateProgressEl.hidden, true, "unavailable: progress hidden");
+  assert.equal(s.updateDownloadBtn.hidden, true, "unavailable: download hidden");
+  assert.equal(s.updateBtn.hidden, true, "unavailable: top-bar icon hidden");
+  // No dead end: the old error text is replaced by the releases
+  // address as plain text (no URL opener exists in the client).
+  assert.equal(
+    s.updateDetailEl.textContent,
+    "Download manually: https://github.com/kylezlm28-cmyk/retro-hub/releases",
+  );
+  assert.equal(s.updateDetailEl.hidden, false, "unavailable: manual address visible");
 });
 
 test("the available branch still offers the candidate", () => {
@@ -83,4 +95,19 @@ test("the available branch still offers the candidate", () => {
   assert.equal(s.updateDownloadBtn.hidden, false);
   assert.equal(s.updateBtn.hidden, false);
   assert.equal(s.updateBtn.dataset.state, "available");
+});
+
+test("a newly found version clears a stale download error and progress (#108)", () => {
+  const s = rig();
+  stale(s);
+  s.__render({
+    state: "available",
+    currentVersion: "0.1.0",
+    candidate: { version: "0.2.0", tag: "v0.2.0", installerName: "setup.exe", notes: "fixes" },
+  });
+  assert.equal(s.updateDetailEl.textContent, "", "available: stale error text cleared");
+  assert.equal(s.updateDetailEl.hidden, true, "available: stale error hidden");
+  assert.equal(s.updateProgressEl.value, 0, "available: stale progress reset");
+  assert.equal(s.updateProgressEl.hidden, true, "available: stale progress hidden");
+  assert.equal(s.updateDownloadBtn.hidden, false, "available: download still offered");
 });
