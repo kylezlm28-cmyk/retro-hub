@@ -630,4 +630,13 @@ test("v3 home/library port: top bar, stage footer, where-line, neutral covers (#
   assert.ok(css.includes('.box-clip { border-radius: calc(var(--u) * 18); background: var(--s2); }'), "18u cover corners");
   assert.ok(css.includes('#screen-library .box.focused .box-clip { outline: calc(var(--u) * 4) solid var(--ink);'), "rounded focus ring follows the corner");
   assert.ok(css.includes('#screen-library .box { top: calc(var(--u) * (967 - var(--bh))); }'), "raised shelf (round 4)");
+  // Carousel (#138 QA): wrap-around neighbour slots at the
+  // proto geometry, so both sides stay filled at the ends.
+  assert.ok(js.includes("const STAGE_STEP = 610;"), "proto stage step");
+  assert.ok(js.includes("const STAGE_SIDE = 0.43;"), "proto side scale");
+  assert.ok(js.includes("(i - index + items.length) % items.length"), "neighbour slots wrap around the ends");
+  assert.ok(js.includes("item.dataset.slot = slot;"), "slots remembered for the flank hop");
+  // No-art fallback (v3 darkened room, #138 QA): plain/stage
+  // backdrops sit at 5% lightness, never the saturated wash.
+  assert.ok(js.includes('kind === "plain" || kind === "stage" ? 0.05 : 0.19'), "dark neutral no-art fallback");
 });

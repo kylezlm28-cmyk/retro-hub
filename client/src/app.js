@@ -524,7 +524,10 @@ const STAGE_ROOMS = {
   gamecube: ["#2e1240", "#b48ad4"],
 };
 function setBackdrop(rgb, art, kind, word, stageLight) {
-  const color = "rgb(" + (kind === "menu" || kind === "stage" ? rgb : roomColor(rgb, 0.19)).join(",") + ")";
+  // No art (v3 darkened fallback, #138): a neutral dark room at
+  // 5% lightness, never the saturated tile colour wash. Real
+  // art kinds keep their brighter treatment.
+  const color = "rgb(" + (kind === "menu" ? rgb : roomColor(rgb, kind === "plain" || kind === "stage" ? 0.05 : 0.19)).join(",") + ")";
   const shade = roomColor(rgb, 0.05).join(",");
   const key = color + (art || "") + kind + (word || "") + (stageLight || "");
   if (key === bgKey) return;
@@ -880,22 +883,38 @@ function placeRow(list, index, w, scroll) {
   return scroll;
 }
 
-// Stage geometry in design pixels: the neighbors sit 660 to the side at
-// 46% size (the next ones stay further out and hidden).
-const STAGE_STEP = 660;
-const STAGE_SIDE = 0.5;
-function placeStage(list, index, instant) {
+// Stage geometry (v3 prototype): neighbours sit 610 to the side
+// at 43% size. Slots wrap around the ends of the list, so a
+// neighbour shows on each side even at the first/last system
+// (with two systems the other one shows once, on one side).
+const STAGE_STEP = 610;
+const STAGE_SIDE = 0.43;
+function placeStage(list, index, instant, direction) {
+  const items = Array.from(list.children);
+  const stepDir = direction === -1 ? -1 : 1;
   if (instant) list.classList.add("placing");
-  Array.from(list.children).forEach((item, i) => {
-    const d = i - index;
-    const near = Math.abs(d) === 1;
-    const x = d === 0 ? 0 : Math.sign(d) * (STAGE_STEP + (Math.abs(d) - 1) * 220);
-    const scale = d === 0 ? 1 : near ? STAGE_SIDE : 0.3;
+  items.forEach((item, i) => {
+    const ahead = items.length ? (i - index + items.length) % items.length : 0;
+    const behind = ahead - items.length;
+    const slot = ahead === 0 ? 0 : ahead === -behind ? -stepDir * ahead : ahead < -behind ? ahead : behind;
+    const distance = Math.abs(slot);
+    // An item changing flanks hops invisibly to its new side
+    // instead of sweeping across the focused console.
+    const prev = Number(item.dataset.slot || 0);
+    const hop = !instant && prev !== 0 && slot !== 0 && Math.sign(prev) !== Math.sign(slot);
+    if (hop) item.style.transition = "none";
+    const x = slot === 0 ? 0 : Math.sign(slot) * (STAGE_STEP + (distance - 1) * 220);
+    const scale = slot === 0 ? 1 : distance === 1 ? STAGE_SIDE : 0.3;
     item.style.transform = "translateX(calc(" + x + " * var(--u))) scale(" + scale + ")";
-    item.classList.toggle("focused", d === 0);
-    item.classList.toggle("side", near);
-    item.classList.toggle("far", Math.abs(d) > 1);
-    item.setAttribute("aria-selected", d === 0 ? "true" : "false");
+    item.dataset.slot = slot;
+    item.classList.toggle("focused", slot === 0);
+    item.classList.toggle("side", distance === 1);
+    item.classList.toggle("far", distance > 1);
+    item.setAttribute("aria-selected", slot === 0 ? "true" : "false");
+    if (hop) {
+      void item.offsetWidth;
+      item.style.transition = "";
+    }
   });
   if (instant) {
     void list.offsetWidth;
@@ -904,8 +923,9 @@ function placeStage(list, index, instant) {
 }
 
 function selectSystem(index, swap) {
+  const prevIndex = sysIndex;
   sysIndex = RetroNav.clampIndex(index, systems.length);
-  placeStage(systemsList, sysIndex, !swap);
+  placeStage(systemsList, sysIndex, !swap, Math.sign(sysIndex - prevIndex) || 1);
   const sys = systems[sysIndex];
   const lead = sys && sys.games[0];
   sysTitle.textContent = sys ? sysInfo(sys.id).name : "";
@@ -1074,7 +1094,7 @@ function paintBackdrop() {
     const sys = systems[sysIndex];
     if (!sys) return plain();
     const [surround, light] = STAGE_ROOMS[sys.id] || ["#182238", "#4d6388"];
-    setBackdrop(hexToRgb(surround), null, "stage", undefined, light);
+    setBackdrop(hexToRgb(surround), null, "stage", undefined, "rgb(" + roomColor(hexToRgb(light), 0.09).join(",") + ")");
   } else {
     const game = currentGames[focusedIndex];
     const coverSrc = game ? RetroNav.displayImageSrc(game.cover) : null;
