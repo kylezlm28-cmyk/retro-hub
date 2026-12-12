@@ -477,6 +477,10 @@ test("save-conflict dialog blocks Play and rides the central movers (#6 slice 2)
   // timeout, say) gets "no save conflict is waiting": that must
   // close the dialog, not leave keys trapped behind it.
   assert.ok(choose.includes('includes("no save conflict is waiting")'), "late pick recognises the closed prompt");
+  // Opening the dialog drops a queued transition Esc (#108), so
+  // its replay cannot cancel the dialog unasked.
+  const openConflict = js.slice(js.indexOf("function openSaveConflict"), js.indexOf("function closeSaveConflict"));
+  assert.ok(openConflict.includes("pendingBack = false;"), "queued back cleared when the dialog opens");
   assert.ok(choose.split("closeSaveConflict();").length >= 3, "late-pick branch closes the dialog too");
   // play()'s cancelled branch closes the dialog as well, so a
   // Rust-side timeout cancel cannot strand it open either.

@@ -2659,6 +2659,10 @@ function moveSaveConflictFocus(dir) {
 
 function openSaveConflict(prompt) {
   if (!prompt || saveConflictOpen) return;
+  // This modal owns Esc/B now: drop any back step queued
+  // during a screen transition (#108), or its replay when the
+  // transition ends would cancel this dialog unasked.
+  pendingBack = false;
   saveConflictSubEl.textContent =
     prompt.title + " was played on two PCs. Which save do you want to play with?";
   conflictLocalMetaEl.textContent = saveDateText(prompt.localPlayedUnix);
