@@ -253,7 +253,13 @@ test("loadErrorCopy phrases the actionable states in pairing words only", () => 
 });
 
 test("padLayout names PlayStation and Xbox pads, generic otherwise (#81)", () => {
-  assert.equal(RetroNav.padLayout({ id: "Wireless Controller (STANDARD GAMEPAD Vendor: 054c)" }), "playstation");
+  assert.equal(RetroNav.padLayout({ id: "Wireless Controller (STANDARD GAMEPAD Vendor: 054c)" }), "playstation", "Sony vendor id names a bare Wireless Controller");
+  assert.equal(RetroNav.padLayout({ id: "Xbox Wireless Controller (Bluetooth LE)" }), "xbox", "Bluetooth Xbox is not PlayStation");
+  assert.equal(RetroNav.padLayout({ id: "Xbox Elite Controller (045e:0b13)" }), "xbox", "Microsoft vendor id 045e");
+  assert.equal(RetroNav.padLayout({ id: "045e:028e" }), "xbox");
+  assert.equal(RetroNav.padLayout({ id: "Xbox-360 Controller" }), "xbox", "hyphenated Xbox name");
+  assert.equal(RetroNav.padLayout({ id: "Wireless Controller" }), "generic", "ambiguous bare name falls back");
+  assert.equal(RetroNav.hintMode({ last: "gamepad", pads: [{ id: "Xbox Wireless Controller", connected: true }] }), "xbox", "mocked Xbox Bluetooth drives Xbox hints");
   assert.equal(RetroNav.padLayout({ id: "DualSense Wireless Controller" }), "playstation");
   assert.equal(RetroNav.padLayout({ id: "Xbox 360 Controller (XInput STANDARD GAMEPAD)" }), "xbox");
   assert.equal(RetroNav.padLayout({ id: "Some Arcade Stick", mapping: "standard" }), "generic", "unknown layout falls back");

@@ -105,6 +105,8 @@ test("adaptive hints: PlayStation glyphs, keycaps, mouse glyph and mode wiring (
   assert.ok(js.includes('noteInput("mouse")'), "mouse input noted");
   assert.ok(js.includes('noteInput("gamepad")'), "deliberate pad input noted");
   assert.ok(js.includes('addEventListener("gamepaddisconnected"'), "disconnect refreshes hints");
+  assert.ok(html.includes('aria-label="Menu"') && html.includes('aria-label="Options"'), "picker Settings has adaptive Menu/Options glyphs");
+  assert.ok(!html.includes("<kbd>Menu</kbd><kbd>Tab</kbd>"), "picker Settings no longer uses static Menu/Tab text");
   assert.ok(js.includes('addEventListener("wheel"'), "wheel browsing wired");
   assert.ok(css.includes(".box:hover .box-clip"), "mouse hover feedback on cards");
 });

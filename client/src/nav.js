@@ -246,8 +246,14 @@
   function padLayout(pad) {
     if (!pad) return "generic";
     const id = String(pad.id || "").toLowerCase();
-    if (/playstation|dualsense|dualshock|wireless controller|sony/.test(id)) return "playstation";
-    if (/xbox|xinput|microsoft/.test(id)) return "xbox";
+    // Xbox first: Bluetooth Xbox pads report ids like "Xbox Wireless
+    // Controller", and Sony's DualShock reports a bare "Wireless
+    // Controller" plus its vendor id (054c) — matching on the
+    // ambiguous words alone swapped the two families (QA high).
+    // Vendor ids are the reliable signal: 045e is Microsoft/Xbox,
+    // 054c is Sony. Ambiguous names fall through to generic.
+    if (/xbox|xinput|microsoft|045e/.test(id)) return "xbox";
+    if (/playstation|dualsense|dualshock|sony|054c/.test(id)) return "playstation";
     return "generic";
   }
 
