@@ -203,6 +203,14 @@ async function mockInvoke(cmd, args) {
       return null;
     case "play_game": {
       const game = MOCK_GAMES.find((g) => g.id === args.gameId) || MOCK_GAMES[0];
+      if (["snes", "gba", "gb", "gbc"].includes(game.system_id)) {
+        for (let p = 0; p <= 100; p += 50) {
+          mockEmit("retroarch-progress", { downloadedBytes: (202509078 * p) / 100, totalBytes: 202509078, stage: "emulator" });
+          await sleep(120);
+        }
+        mockEmit("retroarch-progress", { downloadedBytes: 229761684, totalBytes: 229761684, stage: "cores" });
+        await sleep(120);
+      }
       const total = game.size_bytes;
       for (let p = 0; p <= 100 && !game.cached; p += 4) {
         mockEmit("download-progress", {
@@ -3866,6 +3874,17 @@ if (listen) {
     const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "");
     if (job) setJob(pct, "Downloading the Xenia emulator, " + size);
     else setStatus("Downloading the Xenia emulator, " + size);
+  }).catch(() => {});
+
+  // RetroArch auto-install (#127): the same launch-view progress,
+  // naming the emulator download, then the cores download.
+  listen("retroarch-progress", (event) => {
+    const p = event.payload;
+    const pct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
+    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "");
+    const what = p.stage === "cores" ? "Downloading emulator cores" : "Downloading the RetroArch emulator";
+    if (job) setJob(pct, what + ", " + size);
+    else setStatus(what + ", " + size);
   }).catch(() => {});
 
   listen("download-progress", (event) => {

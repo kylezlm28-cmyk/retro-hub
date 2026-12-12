@@ -570,3 +570,12 @@ test("local user picker: name+color on this PC only, nothing sent to the server 
   assert.ok(picker.length > 0, "picker block found");
   assert.ok(!picker.includes("invoke("), "picker never calls the backend");
 });
+
+test("RetroArch auto-install progress rides the launch view (#127)", () => {
+  assert.ok(js.includes('listen("retroarch-progress"'), "frontend listens for the install progress event");
+  assert.ok(js.includes('"Downloading the RetroArch emulator"'), "launch detail names the emulator download");
+  assert.ok(js.includes('"Downloading emulator cores"'), "launch detail names the cores download");
+  assert.ok(js.includes('p.stage === "cores"'), "stage picks the cores wording");
+  assert.ok(js.includes('mockEmit("retroarch-progress"'), "preview mock serves the same event");
+  assert.ok(js.includes('["snes", "gba", "gb", "gbc"].includes(game.system_id)'), "mock installs only for RetroArch systems");
+});

@@ -14,6 +14,7 @@ mod config;
 mod downloads;
 mod launch;
 mod library;
+mod retroarch;
 mod saves;
 mod update;
 mod xenia;
@@ -48,6 +49,14 @@ struct PlayResult {
 struct XeniaProgressEvent {
     downloaded_bytes: u64,
     total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RetroarchProgressEvent {
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    stage: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -145,6 +154,31 @@ async fn ensure_xenia(app: &AppHandle, cfg: &mut ClientConfig) -> Result<PathBuf
     cfg.xenia_path = exe.display().to_string();
     cfg.save(&config_path(app)?)?;
     Ok(exe)
+}
+
+/// Resolve the RetroArch executable for one system (issue #127):
+/// an already-usable install — managed or hand-installed, exe
+/// plus this system's core — wins untouched and nothing is
+/// downloaded. Otherwise the pinned buildbot files are installed
+/// into our own emulators folder (`retroarch::install`), never
+/// over an existing user install.
+async fn ensure_retroarch(app: &AppHandle, system_id: &str) -> Result<PathBuf, String> {
+    let root = emulators_root(app)?;
+    if let Some(exe) = retroarch::usable_existing(&root, system_id) {
+        return Ok(exe);
+    }
+    let app2 = app.clone();
+    retroarch::install(&root, system_id, &move |downloaded, total, stage| {
+        let _ = app2.emit(
+            "retroarch-progress",
+            RetroarchProgressEvent {
+                downloaded_bytes: downloaded,
+                total_bytes: total,
+                stage: stage.to_string(),
+            },
+        );
+    })
+    .await
 }
 
 fn view(cfg: &ClientConfig, cache_dir: &Path) -> ConfigView {
@@ -553,9 +587,10 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
         // path no longer exists); a valid manual path wins.
         xenia_exe = Some(ensure_xenia(&app, &mut cfg).await?);
     } else if launch::retroarch_core_for_system(&system_id).is_some() {
-        retroarch_exe = Some(launch::find_retroarch(&emu_root).ok_or_else(|| {
-            "RetroArch is not installed on this PC, so this system cannot be played yet".to_string()
-        })?);
+        // Auto-install RetroArch + the core on first Play when no
+        // usable install is found (issue #127); an existing usable
+        // install is used as-is, untouched.
+        retroarch_exe = Some(ensure_retroarch(&app, &system_id).await?);
     } else {
         return Err(format!(
             "no emulator is configured for system {system_id} yet"
