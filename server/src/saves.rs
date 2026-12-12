@@ -404,9 +404,13 @@ pub async fn upload_file(
         let _ = tokio::fs::remove_file(&part).await;
         return Err(err(StatusCode::BAD_REQUEST, "save hash mismatch"));
     }
-    tokio::fs::rename(&part, dir.join(save_name))
-        .await
-        .map_err(|e| internal(&e))?;
+    if let Err(e) = tokio::fs::rename(&part, dir.join(save_name)).await {
+        // Never leave the .part behind (issue #77): a failed
+        // rename is a failed upload, and the sweep only sees
+        // staging folders older than a day.
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(internal(&e));
+    }
     Ok((StatusCode::CREATED, "staged").into_response())
 }
 
@@ -1079,6 +1083,192 @@ mod tests {
         assert!(!version_dir(&root, fx.game_id, "mach-cap", 1).exists());
         assert!(version_dir(&root, fx.game_id, "mach-cap", 2).exists());
         assert!(version_dir(&root, fx.game_id, "mach-cap", 11).exists());
+    }
+
+    #[tokio::test]
+    async fn version_cap_is_per_machine_not_per_game() {
+        let fx = fixture("cap2mach", Some("secret")).await;
+        for seq in 1..=11_i64 {
+            put_version(
+                &fx,
+                "mach-cap-a",
+                &format!("up-cap2-a-{seq}"),
+                "game.srm",
+                format!("save-a-{seq}").as_bytes(),
+                1_000 + seq,
+            )
+            .await;
+        }
+        for seq in 1..=11_i64 {
+            put_version(
+                &fx,
+                "mach-cap-b",
+                &format!("up-cap2-b-{seq}"),
+                "game.srm",
+                format!("save-b-{seq}").as_bytes(),
+                2_000 + seq,
+            )
+            .await;
+        }
+        for (machine, kept_from) in [("mach-cap-a", 2_i64), ("mach-cap-b", 2_i64)] {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM save_versions WHERE game_id = ? AND machine_id = ?",
+            )
+            .bind(fx.game_id)
+            .bind(machine)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("count");
+            assert_eq!(count, KEEP_VERSIONS, "{machine} keeps its own 10");
+            let oldest: i64 = sqlx::query_scalar(
+                "SELECT MIN(version) FROM save_versions WHERE game_id = ? AND machine_id = ?",
+            )
+            .bind(fx.game_id)
+            .bind(machine)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("oldest");
+            assert_eq!(oldest, kept_from, "{machine} oldest kept version");
+            let root = saves_dir_of(&fx.root);
+            assert!(
+                version_dir(&root, fx.game_id, machine, 2).exists(),
+                "{machine} v2 kept"
+            );
+            assert!(
+                !version_dir(&root, fx.game_id, machine, 1).exists(),
+                "{machine} v1 pruned"
+            );
+            assert!(
+                version_dir(&root, fx.game_id, machine, 11).exists(),
+                "{machine} v11 kept"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn commit_rechecks_staged_hash_and_size() {
+        let fx = fixture("recheck", Some("secret")).await;
+        // Hash: stage good bytes, then tamper with the staged file
+        // on disk. The commit re-check must refuse it.
+        assert_eq!(
+            upload(
+                &fx,
+                "mach-rc1",
+                "up-rc1",
+                "game.srm",
+                b"good",
+                Some("secret")
+            )
+            .await,
+            StatusCode::CREATED
+        );
+        let staged = saves_dir_of(&fx.root)
+            .join(".staging")
+            .join(fx.game_id.to_string())
+            .join("mach-rc1")
+            .join("up-rc1")
+            .join("game.srm");
+        fs::write(&staged, b"evil").expect("tamper staged file");
+        let (status, _) = commit(
+            &fx,
+            "mach-rc1",
+            "up-rc1",
+            1_000,
+            vec![info("game.srm", b"good")],
+            Some("secret"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // Size: stage good bytes, then lie about the size in the
+        // commit payload. Also refused, and no version is created.
+        assert_eq!(
+            upload(
+                &fx,
+                "mach-rc2",
+                "up-rc2",
+                "game.srm",
+                b"data",
+                Some("secret")
+            )
+            .await,
+            StatusCode::CREATED
+        );
+        let mut wrong_size = info("game.srm", b"data");
+        wrong_size.size_bytes += 1;
+        let (status, _) = commit(
+            &fx,
+            "mach-rc2",
+            "up-rc2",
+            1_000,
+            vec![wrong_size],
+            Some("secret"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        for machine in ["mach-rc1", "mach-rc2"] {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM save_versions WHERE game_id = ? AND machine_id = ?",
+            )
+            .bind(fx.game_id)
+            .bind(machine)
+            .fetch_one(&fx.pool)
+            .await
+            .expect("count");
+            assert_eq!(count, 0, "{machine} must have no committed version");
+        }
+    }
+
+    #[tokio::test]
+    async fn oversize_streamed_body_is_413_and_leaves_no_file() {
+        let fx = fixture("bigbody", Some("secret")).await;
+        let body = vec![0u8; (MAX_FILE_BYTES + 1) as usize];
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/games/{}/saves/file", fx.game_id))
+            .header(header::AUTHORIZATION, "Bearer secret")
+            .header("x-machine-id", "mach-big")
+            .header("x-upload-id", "up-big")
+            .header("x-save-name", "game.srm")
+            .header("x-save-sha256", "0".repeat(64))
+            .body(Body::from(body))
+            .expect("request");
+        let response = fx.app.clone().oneshot(req).await.expect("response");
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let staging = saves_dir_of(&fx.root)
+            .join(".staging")
+            .join(fx.game_id.to_string())
+            .join("mach-big")
+            .join("up-big");
+        assert!(
+            !staging.join("game.srm").exists(),
+            "oversize file not staged"
+        );
+        assert!(
+            !staging.join("game.srm.part").exists(),
+            "part file cleaned up"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_rename_cleans_part_file() {
+        let fx = fixture("renamefail", Some("secret")).await;
+        // Destination exists as a non-empty directory, so renaming
+        // the staged .part file onto it must fail.
+        let dest = saves_dir_of(&fx.root)
+            .join(".staging")
+            .join(fx.game_id.to_string())
+            .join("mach-rn")
+            .join("up-rn")
+            .join("game.srm");
+        fs::create_dir_all(&dest).expect("dest dir");
+        fs::write(dest.join("inner"), b"x").expect("inner file");
+        let status = upload(&fx, "mach-rn", "up-rn", "game.srm", b"data", Some("secret")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            !dest.with_file_name("game.srm.part").exists(),
+            "failed rename must not leave the .part behind"
+        );
     }
 
     fn saves_dir_of(root: &Path) -> PathBuf {

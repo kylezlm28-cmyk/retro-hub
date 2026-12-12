@@ -425,6 +425,23 @@ mod tests {
         );
     }
 
+    /// Issue #77 item 4: startup must call
+    /// `saves::sweep_staging_at_startup` (the abandoned-upload
+    /// sweep). The sweep behaviour itself is pinned in
+    /// saves.rs; this pins the main.rs call site, so deleting
+    /// the call fails here. Same guard shape as the keyless
+    /// init_store pin above.
+    #[test]
+    fn main_calls_sweep_staging_at_startup() {
+        let src = include_str!("main.rs");
+        let needle = format!("saves::sweep_staging_at_{}({});", "startup", "root");
+        assert_eq!(
+            src.lines().filter(|line| line.trim() == needle).count(),
+            1,
+            "main() must call {needle} exactly once at startup"
+        );
+    }
+
     #[tokio::test]
     async fn systems_endpoint_lists_xbox360_first_system() {
         let response = test_app()
