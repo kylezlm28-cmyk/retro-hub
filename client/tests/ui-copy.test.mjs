@@ -117,7 +117,7 @@ test("library legend is live and promises only existing bindings (#79 slice 2)",
   assert.ok(lib.includes('id="library-action"'), "live A-action label element");
   assert.ok(lib.includes("Switch console"), "LB/RB wording");
   assert.ok(lib.includes('aria-label="Cross"'), "library legend uses the adaptive glyphs");
-  for (const promised of ["Downloads", "Options", "Letter"]) {
+  for (const promised of ["Downloads", "Options"]) {
     assert.ok(!lib.includes(">" + promised + "<") && !lib.includes(" " + promised + "</span>"), `no ${promised} promise before its slice`);
   }
   assert.ok(js.includes('mine ? "Downloading" : failed ? "Try again"'), "A label follows job/failure state");
@@ -126,6 +126,23 @@ test("library legend is live and promises only existing bindings (#79 slice 2)",
   assert.ok(css.includes(".box.server-only .box-chip.download"), "server-only chip style");
   assert.ok(css.includes(".box.failed .box-chip.fail"), "failure chip style");
   assert.ok(css.includes('body:has(#osk:not([hidden])) .library-legend'), "library legend hides under the OSK");
+});
+
+test("letter index at 8+ games: legend entry, sheet, dim letters (#79 slice 4)", () => {
+  const lib = html.slice(html.indexOf('id="screen-library"'), html.indexOf('id="notice"'));
+  assert.ok(lib.includes('id="legend-letters"'), "legend entry element");
+  assert.ok(lib.includes('aria-label="LT"'), "pad glyph is LT (Xbox)");
+  assert.ok(lib.includes('aria-label="L2"'), "pad glyph is L2 (PlayStation)");
+  assert.ok(lib.includes("<kbd>L</kbd>"), "keyboard keycap");
+  assert.ok(lib.includes("> Letter</span>"), "legend label");
+  assert.ok(html.includes('id="letter-sheet"') && html.includes('id="letter-grid"'), "sheet dialog markup");
+  assert.ok(js.includes("RetroNav.letterIndexVisible(currentGames.length)"), "8+ gate in app.js");
+  assert.ok(js.includes("RetroNav.firstIndexForLetter"), "jump uses the pure helper");
+  assert.ok(js.includes("pad.buttons, 6") && js.includes("pad.buttons, 7"), "LT/RT edges open the sheet");
+  assert.ok(js.includes('event.key === "l"'), "keyboard L opens the sheet");
+  assert.ok(css.includes(".letter-key:disabled"), "empty letters styled disabled");
+  assert.ok(css.includes("rgb(255 255 255 / .46)"), "Round 10 dim contrast for empty letters");
+  assert.ok(css.includes("repeat(7, 1fr)"), "7-column letter grid");
 });
 
 test("Round 10 presentation tokens: glyph size, OSK corners, hidden legend, Pair button, focus ring (#79 slice 1)", () => {
