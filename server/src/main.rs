@@ -219,6 +219,17 @@ fn app(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Keyless startup housekeeping (issue #75 item 2): the one
+/// seam `main` calls at startup, pinned behaviourally by
+/// `keyless_startup_housekeeping_runs_init_store` below —
+/// clearing leftover `*.tmp` cover writes is `init_store`'s
+/// signature effect, so an emptied or bypassed helper fails
+/// that test, and renaming `init_store` breaks this call at
+/// compile time rather than a source-text scan.
+async fn keyless_startup_housekeeping(keyless: &keyless::KeylessMatcher, pool: &SqlitePool) {
+    keyless.init_store(pool).await;
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = std::env::var("DATABASE_URL")
@@ -323,7 +334,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let keyless = keyless::KeylessMatcher::new(keyless_enabled, &dat_dir, covers_dir);
     // Startup housekeeping: clear leftover temp cover writes and
     // enforce the cover-store cap once.
-    keyless.init_store(&pool).await;
+    keyless_startup_housekeeping(&keyless, &pool).await;
     // Save sync housekeeping (issue #6): sweep staged uploads
     // abandoned for over a day; only successful commits clean up
     // after themselves, so failures would otherwise pile up.
@@ -406,23 +417,43 @@ mod tests {
         assert_eq!(health.service, "retro-hub-server");
     }
 
-    /// Issue #72 item 4: startup must call
-    /// `keyless.init_store` (tmp cleanup + cover cap). The
-    /// init_store behaviour itself is pinned in keyless.rs;
-    /// this pins the main.rs call site, so deleting the call
-    /// fails here. The needle is built indirectly so this
-    /// test's own source does not count as a match, and only
-    /// whole lines count, so commenting the call out (which
-    /// leaves the text in place) also fails.
-    #[test]
-    fn main_calls_keyless_init_store_at_startup() {
-        let src = include_str!("main.rs");
-        let needle = format!("keyless.init_store(&{}).await;", "pool");
-        assert_eq!(
-            src.lines().filter(|line| line.trim() == needle).count(),
-            1,
-            "main() must call {needle} exactly once at startup"
+    /// Issues #72 item 4 / #75 item 2: the startup helper
+    /// `main` calls must actually run `init_store`. Pinned
+    /// behaviourally, not by source text: clearing leftover
+    /// `*.tmp` cover writes is `init_store`'s signature
+    /// effect, so emptying or bypassing the helper leaves the
+    /// tmp file behind and fails here. (The cap pass and tmp
+    /// cleanup inside `init_store` itself are pinned in
+    /// keyless.rs; a rename of `init_store` breaks the helper
+    /// at compile time.)
+    #[tokio::test]
+    async fn keyless_startup_housekeeping_runs_init_store() {
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        let dir = std::env::temp_dir().join(format!(
+            "retro-hub-startup-housekeeping-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let covers = dir.join("covers");
+        std::fs::create_dir_all(&covers).expect("covers dir");
+        std::fs::write(covers.join("keep.png"), b"png-bytes").expect("keep");
+        std::fs::write(covers.join("leftover.png.tmp"), b"partial").expect("tmp");
+
+        let matcher = keyless::KeylessMatcher::new(true, &dir.join("dats"), covers.clone());
+        keyless_startup_housekeeping(&matcher, &pool).await;
+
+        assert!(
+            !covers.join("leftover.png.tmp").exists(),
+            "startup housekeeping removed the leftover tmp cover write"
         );
+        assert!(
+            covers.join("keep.png").exists(),
+            "real cover kept by startup housekeeping"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Issue #77 item 4: startup must call

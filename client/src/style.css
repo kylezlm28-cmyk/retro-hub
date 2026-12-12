@@ -1282,6 +1282,8 @@ button.menu-row .row-value { margin-left: auto; }
 /* With the fold open the note would sit on the help line at the
    panel bottom; it returns as soon as the fold closes. */
 .menu-pane[data-pane="server"]:has(#advanced-signin:not([hidden])) .pane-note { display: none; }
+#update-progress { display: block; width: 100%; height: calc(16 * var(--u)); margin-top: calc(14 * var(--u)); accent-color: #c8e1d4; }
+#update-progress[hidden] { display: none; }
 .menu-action {
   min-height: calc(68 * var(--u));
   padding: 0 calc(25 * var(--u));
