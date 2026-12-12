@@ -486,6 +486,7 @@ mod tests {
             online: Arc::new(crate::providers::OnlineProvider::disabled()),
             keyless: Arc::new(crate::keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
+            admin: Default::default(),
         });
         let pair = |code: &'static str| {
             Request::builder()

@@ -4,9 +4,10 @@
 //! `/admin` (hash routing, so one page serves every screen): HTML,
 //! CSS and JS are embedded at compile time, and platform photos are
 //! the same public-domain controller cutouts the client ships.
-//! Read-only by design in S1: only GET routes live here, no auth
-//! (accepted for the LAN until slice S6), and the data comes from
-//! the existing `/api/systems` + `/api/games` endpoints.
+//! Read-only by design in S1; admin login landed in S6 (issue #118,
+//! see admin_auth.rs): pages and /admin/api/* sit behind the
+//! session guard, and the data comes from the existing
+//! `/api/systems` + `/api/games` endpoints and /admin/api/*.
 
 use axum::body::Body;
 use axum::extract::Path;
@@ -18,6 +19,9 @@ const STYLE_CSS: &str = include_str!("../admin/style.css");
 const I18N_JS: &str = include_str!("../admin/i18n.js");
 const LOGIC_JS: &str = include_str!("../admin/logic.js");
 const APP_JS: &str = include_str!("../admin/app.js");
+const LOGIN_HTML: &str = include_str!("../admin/login.html");
+const SETUP_HTML: &str = include_str!("../admin/setup.html");
+const AUTH_JS: &str = include_str!("../admin/auth.js");
 
 // The same controller photos the Windows client ships
 // (client/src/controllers/, Evan-Amos public-domain cutouts; see
@@ -54,7 +58,23 @@ fn asset_response(body: &'static str, content_type: &str, cache: &str) -> Respon
 }
 
 pub async fn index() -> Response<Body> {
-    asset_response(INDEX_HTML, "text/html; charset=utf-8", "no-cache")
+    asset_response(INDEX_HTML, "text/html; charset=utf-8", "no-store")
+}
+
+pub async fn login_page() -> Response<Body> {
+    asset_response(LOGIN_HTML, "text/html; charset=utf-8", "no-store")
+}
+
+pub async fn setup_page() -> Response<Body> {
+    asset_response(SETUP_HTML, "text/html; charset=utf-8", "no-store")
+}
+
+pub async fn auth_js() -> Response<Body> {
+    asset_response(
+        AUTH_JS,
+        "text/javascript; charset=utf-8",
+        "public, max-age=3600",
+    )
 }
 
 /// Browsers ask for /favicon.ico automatically; answer 204

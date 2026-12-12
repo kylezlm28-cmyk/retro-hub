@@ -59,6 +59,37 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
+    // Admin login (issue #118, S6): one shared password hash,
+    // server-side sessions (token + CSRF hashes only), and the
+    // single pending first-setup code (hash, expiry, attempts).
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS admin_password (
+             id INTEGER PRIMARY KEY CHECK (id = 1),
+             hash TEXT NOT NULL
+         )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS admin_sessions (
+             token_hash TEXT PRIMARY KEY,
+             csrf_hash TEXT NOT NULL,
+             created_unix INTEGER NOT NULL,
+             expires_unix INTEGER NOT NULL
+         )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS admin_setup (
+             id INTEGER PRIMARY KEY CHECK (id = 1),
+             code_hash TEXT NOT NULL,
+             expires_unix INTEGER NOT NULL,
+             attempts INTEGER NOT NULL DEFAULT 0
+         )",
+    )
+    .execute(pool)
+    .await?;
     // Save sync (issue #6): one immutable version per upload, per
     // game and machine. The file bytes live on disk under
     // <library>/.retro-hub/saves/; these tables only index them.

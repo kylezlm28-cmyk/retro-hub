@@ -111,7 +111,7 @@
     return new URLSearchParams(m[1] || "").get("q");
   }
 
-  // Provider status display (issue #92, from /api/admin/providers):
+  // Provider status display (issue #92, from /admin/api/providers):
   // an unwired or disabled provider is always "off", never shown
   // as working. Only enabled+keyed distinguishes keyed-on.
   function providerDisplay(p) {

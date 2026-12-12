@@ -242,7 +242,7 @@ test("app.js uses plain nav section strips and panel focus, no tab roles (Lows 1
   assert.ok(!app.includes('role="tablist"'), "no tablist");
   assert.ok(!app.includes("aria-selected"), "no aria-selected");
   assert.ok(app.includes("data-panel"), "tab activation focuses the panel");
-  assert.ok(app.includes("/api/admin/providers"), "Fontes consumes the providers endpoint");
+  assert.ok(app.includes("/admin/api/providers"), "Fontes consumes the providers endpoint");
   assert.ok(app.includes("providerDisplay"), "unwired providers render as off via providerDisplay");
 });
 
