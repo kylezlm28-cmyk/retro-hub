@@ -183,6 +183,43 @@
     return MUSIC_VOLUME_STEPS[0];
   }
 
+  // Interface sounds (issue #98): short synthesized clicks built
+  // with Web Audio in app.js, no audio files. Each kind is a tiny
+  // tone list (freq in Hz, delay/duration in ms, gain 0..1 kept
+  // low); unknown kinds stay silent.
+  const UI_SOUND_SPECS = {
+    move: [{ freq: 660, delayMs: 0, durationMs: 45, gain: 0.06 }],
+    confirm: [
+      { freq: 523, delayMs: 0, durationMs: 45, gain: 0.07 },
+      { freq: 784, delayMs: 55, durationMs: 60, gain: 0.07 },
+    ],
+    back: [
+      { freq: 392, delayMs: 0, durationMs: 50, gain: 0.07 },
+      { freq: 262, delayMs: 55, durationMs: 70, gain: 0.06 },
+    ],
+  };
+
+  function uiSoundSpec(kind) {
+    const spec = UI_SOUND_SPECS[kind];
+    return spec ? spec.map((tone) => ({ ...tone })) : null;
+  }
+
+  // Interface-sound setting rides along with the profile like the
+  // music settings: on by default unless the stored profile says
+  // otherwise.
+  function normalizeUiSoundSettings(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const uiSoundsOn = typeof src.uiSoundsOn === "boolean" ? src.uiSoundsOn : true;
+    return { uiSoundsOn };
+  }
+
+  // The gate app.js checks before creating any Web Audio node:
+  // the setting must be on AND the user must have unlocked audio
+  // with a first input, so nothing can sound before that input.
+  function uiSoundAllowed(raw, unlocked) {
+    return unlocked === true && normalizeUiSoundSettings(raw).uiSoundsOn;
+  }
+
   // Wording for the library states the user can act on in Settings
   // (not paired, pairing rejected, pairing unavailable). Returns
   // null for states app.js already phrases itself (unreachable,
@@ -422,6 +459,10 @@
     normalizeMusicSettings,
     nextVolumeStep,
     musicGain,
+    UI_SOUND_SPECS,
+    uiSoundSpec,
+    normalizeUiSoundSettings,
+    uiSoundAllowed,
     loadErrorCopy,
     LAUNCH_STEPS,
     launchStepFor,

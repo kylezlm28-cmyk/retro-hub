@@ -1238,6 +1238,7 @@ function oskPressFocused() {
 }
 
 function oskMove(dir) {
+  playUiSound("move");
   const row = osk.rows[osk.row];
   if (dir === "left" || dir === "right") {
     osk.col = (osk.col + (dir === "left" ? -1 : 1) + row.length) % row.length;
@@ -1415,6 +1416,8 @@ const savedProfile = Object.assign({ name: "Player 1", color: 0, avatar: 0 }, re
 // Room music settings ride along with the profile (issue #28):
 // on at a moderate volume unless the stored profile says otherwise.
 Object.assign(savedProfile, RetroNav.normalizeMusicSettings(savedProfile));
+// Interface sounds (issue #98) ride along the same way.
+Object.assign(savedProfile, RetroNav.normalizeUiSoundSettings(savedProfile));
 const draftProfile = { ...savedProfile };
 let menuCategory = "server";
 let menuOrigin = null;
@@ -1564,6 +1567,49 @@ function unlockMusic() {
 window.addEventListener("keydown", unlockMusic);
 window.addEventListener("pointerdown", unlockMusic);
 
+// ---- Synthesized interface sounds (issue #98) ----
+//
+// Short Web Audio clicks (RetroNav.UI_SOUND_SPECS), no audio files.
+// playUiSound checks the tested gate before it creates anything:
+// the profile setting must be on (draft while Settings is open,
+// like the music preview) and audio must already be unlocked by a
+// first input, so the very first keypress stays silent and nothing
+// sounds before any input at all. A suspended context is resumed
+// on each click; failures stay silent.
+let uiAudioCtx = null;
+function playUiSound(kind) {
+  const spec = RetroNav.uiSoundSpec(kind);
+  if (!spec || !RetroNav.uiSoundAllowed(musicSettingsNow(), musicUnlocked)) return false;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  try {
+    if (!uiAudioCtx) uiAudioCtx = new AC();
+    if (uiAudioCtx.state === "suspended") {
+      const resumed = uiAudioCtx.resume();
+      if (resumed && resumed.catch) resumed.catch(() => {});
+    }
+    const t0 = uiAudioCtx.currentTime;
+    for (const tone of spec) {
+      const osc = uiAudioCtx.createOscillator();
+      const gain = uiAudioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = tone.freq;
+      const start = t0 + tone.delayMs / 1000;
+      const end = start + tone.durationMs / 1000;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(tone.gain, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, end);
+      osc.connect(gain);
+      gain.connect(uiAudioCtx.destination);
+      osc.start(start);
+      osc.stop(end + 0.02);
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 field("music-toggle").addEventListener("click", () => {
   draftProfile.musicOn = !draftProfile.musicOn;
   syncRows();
@@ -1575,6 +1621,13 @@ field("music-volume-btn").addEventListener("click", () => {
   syncRows();
   setDirty(hasConfigDraft() || hasProfileDraft());
   syncMusic();
+});
+field("ui-sounds-toggle").addEventListener("click", () => {
+  draftProfile.uiSoundsOn = !draftProfile.uiSoundsOn;
+  syncRows();
+  setDirty(hasConfigDraft() || hasProfileDraft());
+  // Turning them on previews the confirm click; off stays silent.
+  if (draftProfile.uiSoundsOn) playUiSound("confirm");
 });
 
 function setDirty(value, text = value ? "Unsaved" : "Saved") {
@@ -1591,7 +1644,8 @@ function hasProfileDraft() {
     || draftProfile.color !== savedProfile.color
     || draftProfile.avatar !== savedProfile.avatar
     || draftProfile.musicOn !== savedProfile.musicOn
-    || draftProfile.musicVolume !== savedProfile.musicVolume;
+    || draftProfile.musicVolume !== savedProfile.musicVolume
+    || draftProfile.uiSoundsOn !== savedProfile.uiSoundsOn;
 }
 
 function formatCache(value) {
@@ -1611,7 +1665,8 @@ function syncRows() {
     "cache-limit": formatCache(field("cache-limit").value),
     "profile-input": profileInput.value.trim() || "Player 1",
     "music-on": draftProfile.musicOn ? "On" : "Off",
-    "music-volume": draftProfile.musicVolume + "%"
+    "music-volume": draftProfile.musicVolume + "%",
+    "ui-sounds-on": draftProfile.uiSoundsOn ? "On" : "Off"
   };
   menu.querySelectorAll("[data-value]").forEach(el => { el.textContent = values[el.dataset.value]; });
   drawProfile();
@@ -1663,6 +1718,7 @@ function openMenu(mode = "settings") {
   // Music drafts start from the saved values each time the menu opens.
   draftProfile.musicOn = savedProfile.musicOn;
   draftProfile.musicVolume = savedProfile.musicVolume;
+  draftProfile.uiSoundsOn = savedProfile.uiSoundsOn;
   syncRows(); // rows must show the reset draft, not a stale unsaved one (#33 L1)
   menuMode = mode;
   menu.dataset.menuMode = mode;
@@ -1694,6 +1750,7 @@ function panelButtons() {
 }
 
 function movePanel(dir) {
+  playUiSound("move");
   const at = document.activeElement;
   const menuIndex = categories.indexOf(at);
   const delta = dir === "up" || dir === "left" ? -1 : 1;
@@ -1732,6 +1789,7 @@ function chooseControl(event) {
 }
 
 function moveCache(dir) {
+  playUiSound("move");
   const delta = dir === "left" || dir === "up" ? -1 : 1;
   const i = cacheOptions.indexOf(document.activeElement);
   cacheOptions[RetroNav.clampIndex(i + delta, cacheOptions.length)].focus();
@@ -1806,12 +1864,14 @@ function closeLetterSheet() {
 }
 
 function jumpToLetter(idx) {
+  playUiSound("confirm");
   const gi = RetroNav.firstIndexForLetter(currentGames, RetroNav.LETTER_KEYS[idx]);
   closeLetterSheet();
   if (gi >= 0) selectGame(gi, true);
 }
 
 function moveLetterFocus(dir) {
+  playUiSound("move");
   letterFocusIdx = RetroNav.moveLetterGrid(letterFocusIdx, dir, LETTER_COLS, letterEnabled);
   const b = letterGridEl.children[letterFocusIdx];
   if (b) b.focus();
@@ -2083,6 +2143,7 @@ function handleDirection(dir) {
   // the full-screen view stays put.
   if (launchFailureOpen) {
     if (dir === "left" || dir === "right") {
+      playUiSound("move");
       (document.activeElement === launchBackBtn ? launchRetryBtn : launchBackBtn).focus();
     }
     return;
@@ -2093,6 +2154,9 @@ function handleDirection(dir) {
     movePanel(dir);
     return;
   }
+  // Home moves click here; panel/cache/OSK moves click in their own
+  // movers above, so each deliberate move sounds exactly once.
+  playUiSound("move");
   const top = topIndex();
   if (top >= 0) {
     const items = topItems();
@@ -2113,40 +2177,44 @@ function handleDirection(dir) {
 }
 
 function activateFocused() {
+  // jumpToLetter plays the confirm click itself (also the mouse path).
   if (letterSheetOpen) { jumpToLetter(letterFocusIdx); return; }
-  if (cacheOpen) { document.activeElement.click(); return; }
+  if (cacheOpen) { playUiSound("confirm"); document.activeElement.click(); return; }
   if (osk.open) {
     oskPressFocused();
     return;
   }
   if (launchFailureOpen) {
+    playUiSound("confirm");
     (document.activeElement === launchBackBtn ? launchBackBtn : launchRetryBtn).click();
     return;
   }
   if (!launchViewEl.hidden) return;
   if (busy) return;
   if (!isHome(currentScreen)) {
+    playUiSound("confirm");
     const el = document.activeElement;
     if (el && el.tagName === "BUTTON") el.click();
     else focusFirstRow();
     return;
   }
-  if (topIndex() >= 0) document.activeElement.click();
+  if (topIndex() >= 0) { playUiSound("confirm"); document.activeElement.click(); }
   else playCurrent();
 }
 
 // B / Esc: one step out. Library -> systems; Settings, Profile -> where
 // they were opened; on the systems screen there is nothing further out.
 function goBack() {
-  if (letterSheetOpen) { closeLetterSheet(); return; }
-  if (cacheOpen) { closeCache(); return; }
-  if (osk.open) { closeOsk(); return; }
+  if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }
+  if (cacheOpen) { playUiSound("back"); closeCache(); return; }
+  if (osk.open) { playUiSound("back"); closeOsk(); return; }
   // Launch failure: B / Esc dismisses back to the library (the
   // failed badge stays on the shelf). While the launch steps
   // show there is no cancel command, so B does nothing.
-  if (launchFailureOpen) { dismissLaunchFailure(); return; }
+  if (launchFailureOpen) { playUiSound("back"); dismissLaunchFailure(); return; }
   if (!launchViewEl.hidden) return;
   if (busy) return;
+  playUiSound("back");
   if (!isHome(currentScreen)) goHome();
   else if (topIndex() >= 0) document.activeElement.blur();
   else if (currentScreen === "library") {
@@ -2159,10 +2227,12 @@ function goBack() {
 // A / Enter on the focused item: open the system, or start the game.
 function playCurrent() {
   if (launchFailureOpen) {
+    playUiSound("confirm");
     (document.activeElement === launchBackBtn ? launchBackBtn : launchRetryBtn).click();
     return;
   }
   if (!launchViewEl.hidden) return;
+  playUiSound("confirm");
   if (noticeActive) {
     if (noticeAction) noticeAction();
     return;
@@ -2215,6 +2285,7 @@ document.addEventListener("keydown", (event) => {
       jumpToLetter(letterFocusIdx);
     } else if (event.key === "Escape") {
       event.preventDefault();
+      playUiSound("back");
       closeLetterSheet();
     } else if (event.key === "Tab") {
       trapDialog(event, [...letterGridEl.children].filter((b) => !b.disabled));

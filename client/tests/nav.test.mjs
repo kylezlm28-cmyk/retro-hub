@@ -427,3 +427,52 @@ test("the visible launch view blocks Settings from every path (#94 QA Medium)", 
   assert.equal(RetroNav.settingsBlockedByLaunch(undefined), false);
   assert.equal(RetroNav.settingsBlockedByLaunch(null), false);
 });
+
+test("normalizeUiSoundSettings defaults on and survives garbage (#98)", () => {
+  assert.deepEqual(RetroNav.normalizeUiSoundSettings({}), { uiSoundsOn: true });
+  assert.deepEqual(RetroNav.normalizeUiSoundSettings(null), { uiSoundsOn: true });
+  assert.deepEqual(RetroNav.normalizeUiSoundSettings("junk"), { uiSoundsOn: true });
+  assert.deepEqual(RetroNav.normalizeUiSoundSettings({ uiSoundsOn: false }), { uiSoundsOn: false });
+  assert.deepEqual(RetroNav.normalizeUiSoundSettings({ uiSoundsOn: "off" }), { uiSoundsOn: true });
+});
+
+test("uiSoundAllowed needs the setting on and a first input (#98)", () => {
+  // No sound before the first user input, whatever the setting.
+  assert.equal(RetroNav.uiSoundAllowed({ uiSoundsOn: true }, false), false);
+  assert.equal(RetroNav.uiSoundAllowed({}, false), false);
+  assert.equal(RetroNav.uiSoundAllowed({ uiSoundsOn: true }, undefined), false);
+  // After that input the setting decides.
+  assert.equal(RetroNav.uiSoundAllowed({ uiSoundsOn: true }, true), true);
+  assert.equal(RetroNav.uiSoundAllowed({}, true), true, "default profile is on");
+  assert.equal(RetroNav.uiSoundAllowed({ uiSoundsOn: false }, true), false, "off stays silent");
+  assert.equal(RetroNav.uiSoundAllowed({ uiSoundsOn: false }, false), false);
+});
+
+test("ui sound specs are short, quiet and distinct per kind (#98)", () => {
+  const seen = [];
+  for (const kind of ["move", "confirm", "back"]) {
+    const spec = RetroNav.uiSoundSpec(kind);
+    assert.ok(Array.isArray(spec) && spec.length > 0, kind + " has tones");
+    for (const tone of spec) {
+      assert.ok(tone.freq > 0 && tone.freq < 2000, kind + " freq sane");
+      assert.ok(tone.durationMs > 0 && tone.durationMs <= 100, kind + " tone stays short");
+      assert.ok(tone.delayMs >= 0 && tone.delayMs < 200, kind + " delay sane");
+      assert.ok(tone.gain > 0 && tone.gain <= 0.1, kind + " volume stays low");
+    }
+    seen.push(spec.map((t) => t.freq).join(">"));
+  }
+  assert.equal(new Set(seen).size, 3, "move/confirm/back do not share a sound");
+  assert.equal(RetroNav.uiSoundSpec("unknown"), null, "unknown kinds stay silent");
+  assert.equal(RetroNav.uiSoundSpec(""), null);
+  // Callers get copies: mutating a spec must not poison the next click.
+  const spec = RetroNav.uiSoundSpec("move");
+  spec[0].freq = 1;
+  assert.notEqual(RetroNav.uiSoundSpec("move")[0].freq, 1);
+});
+
+test("ui sound settings round-trip through the profile store shape (#98)", () => {
+  const saved = RetroNav.normalizeUiSoundSettings({ uiSoundsOn: false });
+  const restored = RetroNav.normalizeUiSoundSettings(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(restored, { uiSoundsOn: false });
+  assert.equal(RetroNav.uiSoundAllowed(restored, true), false, "a saved off survives a restart");
+});

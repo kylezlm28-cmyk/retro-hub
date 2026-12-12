@@ -1449,6 +1449,10 @@ button.menu-row .row-value { margin-left: auto; }
 /* The server pane carries one extra fold and note; tighten its
    own spacing so the open fold still fits the fixed surface. */
 .menu-pane[data-pane="server"] .pane-head { margin-bottom: calc(18 * var(--u)); }
+/* Three sound rows now live in Profile (#98); tighten the pane's
+   own spacing so the extra row fits the fixed surface. */
+.menu-pane[data-pane="profile"] .pane-head { min-height: calc(64 * var(--u)); margin-bottom: calc(12 * var(--u)); }
+.menu-pane[data-pane="profile"] .menu-row { min-height: calc(68 * var(--u)); }
 .menu-pane[data-pane="server"] .panel-bottom { margin-top: calc(18 * var(--u)); }
 .advanced-signin { margin-top: calc(12 * var(--u)); }
 .advanced-toggle {
@@ -1894,9 +1898,11 @@ button.menu-row:focus .row-value { color: #344940; }
 .status-chip[data-good="true"]::before { opacity: 1; background: #a9e9a0; }
 .pane-head { min-height: calc(var(--u) * 84); }
 #settings[data-menu-mode="profile"] .avatar-choices { margin-top: calc(var(--u) * 34); }
+#settings .menu-pane[data-pane="profile"] .sound-rows,
+#settings .menu-pane[data-pane="profile"] .avatar-choices { margin-top: calc(var(--u) * 14); }
 #settings[data-menu-mode="profile"] .option-line {
   grid-template-columns: calc(var(--u) * 150) auto;
-  min-height: calc(var(--u) * 110);
+  min-height: calc(var(--u) * 88);
   font-size: calc(var(--u) * 34);
 }
 #settings[data-menu-mode="profile"] #profile-avatars,
@@ -1916,6 +1922,9 @@ button.menu-row:focus .row-value { color: #344940; }
   gap: calc(var(--u) * 28);
   margin-top: calc(var(--u) * 22);
   padding-top: calc(var(--u) * 26);
+  /* Keep the preview chip clear of the Saved/Save row (.menu-save
+     sits at top 885u on the right) at the same height. */
+  padding-right: calc(var(--u) * 450);
   border-top: 1px solid var(--menu-edge);
   font-size: calc(var(--u) * 30);
   color: var(--menu-muted);

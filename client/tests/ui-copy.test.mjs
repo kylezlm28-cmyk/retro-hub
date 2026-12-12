@@ -241,3 +241,21 @@ test("the launch view is modal: Tab traps or is ignored, pad Menu and openMenu c
   // The view announces itself as a modal dialog.
   assert.ok(html.includes('id="launch-view" role="dialog" aria-modal="true"'), "launch view is a modal dialog");
 });
+
+test("Profile has an Interface sounds row wired like the music rows (#98)", () => {
+  const pane = html.slice(html.indexOf('data-pane="profile"'), html.indexOf('data-pane="about"'));
+  assert.ok(pane.includes('id="ui-sounds-toggle"'), "toggle row in Profile");
+  assert.ok(pane.includes("<span>Interface sounds</span>"), "row label");
+  assert.ok(pane.includes('data-value="ui-sounds-on"'), "row shows the draft value");
+  assert.ok(js.includes("RetroNav.normalizeUiSoundSettings(savedProfile)"), "setting loads with the profile");
+  assert.ok(js.includes("draftProfile.uiSoundsOn !== savedProfile.uiSoundsOn"), "Save sees an unsaved toggle");
+  assert.ok(js.includes('playUiSound("move")') && js.includes('playUiSound("confirm")') && js.includes('playUiSound("back")'), "move/confirm/back clicks wired");
+  assert.ok(js.includes("RetroNav.uiSoundAllowed(musicSettingsNow(), musicUnlocked)"), "player is gated on setting + first input");
+});
+
+test("letter sheet and launch view sounds ride the central movers (#98 rebase)", () => {
+  assert.ok(js.includes('function jumpToLetter(idx) {\n  playUiSound("confirm");'), "letter jump confirms");
+  assert.ok(js.includes('function moveLetterFocus(dir) {\n  playUiSound("move");'), "letter moves click");
+  assert.ok(js.includes('if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }'), "letter back clicks via goBack");
+});
+
