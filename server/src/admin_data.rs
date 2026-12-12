@@ -170,12 +170,17 @@ pub(crate) fn detail_extras(
             keyless_row.is_some_and(|r| r.description.is_some()),
             online_entry.is_some_and(|e| e.description.is_some()),
         ),
+        // Keyless images are labelled "libretro", not the
+        // matcher source (Hasheous/DAT): the matcher only
+        // identifies the game, while the image bytes always
+        // come from libretro-thumbnails. Text fields above
+        // keep the matcher source.
         cover: if manual_cover_present {
             Some("manual".to_string())
         } else if sidecar_cover {
             Some("sidecar".to_string())
         } else if keyless_cover {
-            keyless_source.clone()
+            Some("libretro".to_string())
         } else {
             None
         },
@@ -186,7 +191,7 @@ pub(crate) fn detail_extras(
         art: if sidecar_art {
             Some("sidecar".to_string())
         } else if keyless_art {
-            keyless_source.clone()
+            Some("libretro".to_string())
         } else {
             None
         },
@@ -1362,10 +1367,11 @@ mod tests {
         let covers_dir = tmp.path().join("covers");
         std::fs::create_dir_all(&covers_dir).expect("covers dir");
         std::fs::write(covers_dir.join("art.png"), b"art-bytes").expect("art file");
+        std::fs::write(covers_dir.join("cover.png"), b"cover-bytes").expect("cover file");
         sqlx::query(
             "INSERT INTO metadata_cache (rel_path, canonical_name, source, genre, developer, \
-             size_bytes, modified_unix, fetched_unix, dat_fingerprint, cover_pending, art_file) \
-             VALUES ('Game.sfc', 'Canon Game', 'Hasheous', 'Shooter', 'Keyless Dev', 10, 4242, 1700000000, '', 0, 'art.png')",
+             size_bytes, modified_unix, fetched_unix, dat_fingerprint, cover_pending, art_file, cover_file) \
+             VALUES ('Game.sfc', 'Canon Game', 'Hasheous', 'Shooter', 'Keyless Dev', 10, 4242, 1700000000, '', 0, 'art.png', 'cover.png')",
         )
         .execute(&p)
         .await
@@ -1396,10 +1402,15 @@ mod tests {
                 .is_none(),
             "description from nowhere stays absent"
         );
-        // Keyless background art reports its source and present
-        // media, like a keyless cover does.
-        assert_eq!(v["provenance"]["art"], "Hasheous");
+        // Keyless images are labelled "libretro" (where the
+        // bytes come from), not the matcher source asserted
+        // for the text fields above (QA Low on #145).
+        assert_eq!(v["provenance"]["art"], "libretro");
+        assert_eq!(v["provenance"]["cover"], "libretro");
         let media = v["media"].as_array().expect("media");
+        assert_eq!(media[0]["kind"], "cover");
+        assert_eq!(media[0]["present"], true);
+        assert_eq!(media[0]["path"], format!("/api/games/{gid}/image/cover"));
         assert_eq!(media[1]["kind"], "art");
         assert_eq!(media[1]["present"], true);
         assert_eq!(media[1]["path"], format!("/api/games/{gid}/image/art"));
