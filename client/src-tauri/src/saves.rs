@@ -439,7 +439,8 @@ fn prune_backups_with_limits(
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0)
             });
-        backups.push((stamp, path, dir_total_bytes(&path)));
+        let size = dir_total_bytes(&path);
+        backups.push((stamp, path, size));
     }
     backups.sort_by_key(|(stamp, _, _)| *stamp);
     let mut total: u64 = backups.iter().map(|(_, _, size)| *size).sum();
