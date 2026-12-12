@@ -473,6 +473,22 @@ test("save-conflict dialog blocks Play and rides the central movers (#6 slice 2)
     "close happens after the awaited pick, not before",
   );
   assert.ok(choose.includes("saveConflictAnswering = false;"), "a failed pick re-arms the dialog");
+  // A pick that arrives after Rust already resolved (its 120s
+  // timeout, say) gets "no save conflict is waiting": that must
+  // close the dialog, not leave keys trapped behind it.
+  assert.ok(choose.includes('includes("no save conflict is waiting")'), "late pick recognises the closed prompt");
+  assert.ok(choose.split("closeSaveConflict();").length >= 3, "late-pick branch closes the dialog too");
+  // play()'s cancelled branch closes the dialog as well, so a
+  // Rust-side timeout cancel cannot strand it open either.
+  const cancelBranch = js.slice(
+    js.indexOf('String(e).includes("save conflict cancelled")'),
+    js.indexOf("playError = {"),
+  );
+  assert.ok(cancelBranch.includes("closeSaveConflict();"), "cancelled branch closes the dialog");
+  assert.ok(
+    cancelBranch.indexOf("closeSaveConflict();") < cancelBranch.indexOf("hideLaunchView();"),
+    "dialog closes before the launch view hides",
+  );
   // Kept-copy wording matches where each copy really lives: the
   // other PC's on the server, this PC's in the local backups.
   assert.ok(html.includes("an unpicked save from the other PC stays on the server"), "kept-copy wording");

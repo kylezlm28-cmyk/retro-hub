@@ -2692,6 +2692,17 @@ async function chooseSaveConflict(choice) {
   try {
     await invoke("resolve_save_conflict", { choice });
   } catch (e) {
+    if (
+      String(e).includes("no save conflict is waiting") ||
+      String(e).includes("save conflict already answered")
+    ) {
+      // Rust already resolved the prompt (it timed out after
+      // 120s, or the pick landed another way): nothing is
+      // waiting any more, so this dialog is closed — keeping
+      // it open would trap every key behind it.
+      closeSaveConflict();
+      return;
+    }
     // The pick never reached the waiting prepare: keep the
     // dialog open so the player can pick again or cancel,
     // instead of leaving Play blocked behind a closed dialog.
@@ -3293,9 +3304,14 @@ async function play(gameId, title) {
     musicGameSuspended = false;
     syncMusic();
     if (String(e).includes("save conflict cancelled")) {
-      // The player cancelled the conflict dialog: nothing was
-      // written or uploaded and the game must not launch. Back
-      // to the shelf with a plain line, no failure view.
+      // The conflict ended without a pick — the player
+      // cancelled, or Rust resolved as Cancel after its answer
+      // timeout while this dialog was still open here. Close
+      // the dialog either way so keys are not trapped behind
+      // it: nothing was written or uploaded and the game must
+      // not launch. Back to the shelf with a plain line, no
+      // failure view.
+      closeSaveConflict();
       hideLaunchView();
       setStatus("Save conflict cancelled — " + title + " was not started. Both saves are kept.");
       return;
