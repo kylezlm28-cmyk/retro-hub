@@ -1,8 +1,31 @@
 "use strict";
 // Admin login/setup forms (issue #118, S6). Plain fetch POSTs
 // (the admin CSP forbids inline scripts and form posts); the
-// server answers JSON and sets the session cookie.
+// server answers JSON and sets the session cookie. Strings come
+// from the shared i18n table (English/pt-BR by system language,
+// ?lang= override like the main admin); the English text baked
+// into the HTML stays as the no-script fallback.
+let translateAuth = (key) =>
+  ({
+    "auth.unreachable": "Could not reach the server. Is it running?",
+    "auth.genericFailure": "Sign-in failed.",
+  })[key] || key;
 document.addEventListener("DOMContentLoaded", () => {
+  const I18n = window.RetroAdminI18n;
+  if (I18n) {
+    const lang = I18n.pickLanguage(
+      navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language],
+      new URLSearchParams(location.search).get("lang"),
+    );
+    const { t } = I18n.createTranslator(lang);
+    translateAuth = t;
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    const titleEl = document.querySelector("[data-i18n-title]");
+    if (titleEl) document.title = t(titleEl.getAttribute("data-i18n-title"));
+  }
   const err = document.getElementById("auth-error");
   const showError = (msg) => {
     if (!err) return;
@@ -18,14 +41,14 @@ document.addEventListener("DOMContentLoaded", () => {
         body: JSON.stringify(body),
       });
     } catch (_) {
-      showError("Could not reach the server. Is it running?");
+      showError(translateAuth("auth.unreachable"));
       return false;
     }
     if (resp.ok) {
       location.href = "/admin/";
       return true;
     }
-    let msg = "Sign-in failed.";
+    let msg = translateAuth("auth.genericFailure");
     try {
       const data = await resp.json();
       if (data && data.error) msg = String(data.error);

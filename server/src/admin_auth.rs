@@ -1312,11 +1312,34 @@ mod tests {
                 "uri {uri} must not redirect to login/setup"
             );
         }
+        // i18n.js is public (strings only) so the pre-login
+        // pages can render in pt-BR; same CSP as every asset.
+        let (st, hdrs, body) = call(&app, Method::GET, "/admin/i18n.js", &[], "").await;
+        assert_eq!(st, SC::OK, "i18n.js answers without a session");
+        assert!(hdrs
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("default-src 'self'"));
+        assert!(body.contains("auth.signIn"), "auth strings ship in i18n.js");
         for uri in ["/admin/login", "/admin/setup"] {
             let (st, _, _) = call(&app, Method::GET, uri, &[("host", "evil.example")], "").await;
             assert_eq!(st, SC::FORBIDDEN, "evil host on {uri}");
-            let (st, _, _) = call(&app, Method::GET, uri, &[], "").await;
+            let (st, hdrs, body) = call(&app, Method::GET, uri, &[], "").await;
             assert_eq!(st, SC::OK, "loopback on {uri}");
+            assert!(hdrs
+                .get(header::CONTENT_SECURITY_POLICY)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("script-src 'self'"));
+            assert!(
+                body.contains("data-i18n"),
+                "{uri} carries translatable strings"
+            );
+            assert!(body.contains("/admin/i18n.js"), "{uri} loads i18n.js");
+            assert!(!body.contains("<script>"), "{uri} has no inline script");
             let (st, _, _) = call(&app, Method::GET, uri, &[("host", "localhost.:3000")], "").await;
             assert_eq!(st, SC::OK, "trailing-dot localhost on {uri}");
         }

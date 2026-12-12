@@ -276,6 +276,40 @@ test("letterOf buckets titles for the letter rail", () => {
   assert.equal(Logic.letterOf("1942"), "#");
 });
 
+test("login/setup pages are bilingual via the shared table (#122 follow-up)", () => {
+  const en = I18n.createTranslator("en");
+  const pt = I18n.createTranslator("pt-BR");
+  assert.equal(en.t("auth.signIn"), "Sign in");
+  assert.equal(pt.t("auth.signIn"), "Entrar");
+  assert.equal(pt.t("auth.password"), "Senha de administrador");
+  assert.equal(pt.t("auth.setupHeading"), "Defina a senha de administrador");
+  assert.equal(pt.t("auth.setPassword"), "Definir senha e entrar");
+  assert.equal(pt.t("auth.unreachable"), "Não foi possível alcançar o servidor. Ele está em execução?");
+  assert.equal(en.t("auth.genericFailure"), "Sign-in failed.");
+  assert.equal(pt.t("auth.genericFailure"), "Falha ao entrar.");
+  // Both pages load i18n.js before auth.js, mark every string
+  // with data-i18n, and carry no inline script/style (CSP).
+  const dir = dirname(fileURLToPath(import.meta.url));
+  for (const page of ["login.html", "setup.html"]) {
+    const html = readFileSync(join(dir, "..", page), "utf8");
+    assert.ok(html.includes('src="/admin/i18n.js"'), `${page} loads i18n.js`);
+    assert.ok(html.includes('src="/admin/auth.js"'), `${page} loads auth.js`);
+    assert.ok(
+      html.indexOf("/admin/i18n.js") < html.indexOf("/admin/auth.js"),
+      `${page} loads i18n.js before auth.js`,
+    );
+    assert.ok(html.includes("data-i18n"), `${page} marks strings for translation`);
+    assert.ok(!/<script>(?![^>]*\bsrc=)/.test(html), `${page} has no inline script`);
+    assert.ok(!html.includes("<script>"), `${page} has no bare inline script tag`);
+    assert.ok(!html.includes('style="'), `${page} has no inline style`);
+  }
+  const auth = readFileSync(join(dir, "..", "auth.js"), "utf8");
+  assert.ok(auth.includes("RetroAdminI18n"), "auth.js uses the shared i18n table");
+  assert.ok(auth.includes("pickLanguage"), "auth.js picks the language like app.js");
+  assert.ok(auth.includes("data-i18n"), "auth.js applies data-i18n strings");
+  assert.ok(auth.includes("auth.unreachable"), "auth.js localizes the unreachable error");
+});
+
 test("GB/GBC admin entries: short codes and hues, no shipped photo yet (#119)", () => {
   const dir = dirname(fileURLToPath(import.meta.url));
   const app = readFileSync(join(dir, "..", "app.js"), "utf8");
