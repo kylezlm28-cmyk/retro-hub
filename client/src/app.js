@@ -2666,6 +2666,9 @@ async function confirmRemove() {
   try {
     await invoke("remove_game_from_device", { gameId: game.id });
     game.cached = false;
+    // Rust cleared the finished job entry; mirror it locally so
+    // an open Downloads list cannot offer a stale resume.
+    downloadsJobs = downloadsJobs.filter((j) => j.gameId !== game.id);
     removeConfirmOpen = false;
     removeConfirmEl.hidden = true;
     closeOptionsSheet();

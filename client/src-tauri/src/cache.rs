@@ -107,6 +107,10 @@ pub fn remove_game(cache_root: &Path, game_id: i64) {
 /// - the folder must carry our `.last_used` marker, like the
 ///   eviction guards — an unrelated numeric folder a user kept
 ///   in a custom cache root is never deleted;
+/// - the folder must hold no save/state files
+///   (`folder_has_save_files`): with save-in-content-directory
+///   RetroArch puts saves beside the ROM, inside this folder,
+///   and those are the player's progress, never cache copies;
 /// - a missing folder is already-removed, not an error.
 ///
 /// Nothing outside the cache root is touched: saves and states
@@ -133,7 +137,52 @@ pub fn remove_cached_game(cache_root: &Path, game_id: i64) -> Result<(), String>
     if !dir.join(LAST_USED_FILE).is_file() {
         return Err("this folder was not put here by Retro Hub; leaving it alone".to_string());
     }
+    // A RetroArch config that saves into the content directory
+    // puts .srm/.state files inside this folder (#79 slice 6
+    // review). Those are the player's saves, not cache copies:
+    // refuse rather than delete anyone's progress.
+    if folder_has_save_files(&dir) {
+        return Err(
+            "This game's folder on this PC contains save files. Retro Hub will not delete a folder with saves in it."
+                .to_string(),
+        );
+    }
     fs::remove_dir_all(&dir).map_err(|e| format!("cannot remove the downloaded game copy: {e}"))
+}
+
+/// Whether `dir` holds any save/state file at any depth:
+/// `.srm`/`.sram`/`.sav` saves and `.state`/`.state.auto`
+/// savestates, case-insensitive. RetroArch normally writes them
+/// under its own saves/states folders, but a user config with
+/// save-in-content-directory puts them beside the ROM — inside
+/// the cache folder about to be removed or evicted. Shared by
+/// both destructive paths so neither can take saves with it.
+pub fn folder_has_save_files(dir: &Path) -> bool {
+    fn walk(dir: &Path) -> bool {
+        let Ok(read_dir) = fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if walk(&path) {
+                    return true;
+                }
+            } else {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.ends_with(".srm")
+                    || name.ends_with(".sram")
+                    || name.ends_with(".sav")
+                    || name.ends_with(".state")
+                    || name.ends_with(".state.auto")
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    walk(dir)
 }
 
 pub fn touch_last_used(cache_root: &Path, game_id: i64) {
@@ -228,8 +277,21 @@ pub fn cached_game_ids(cache_root: &Path) -> std::collections::HashSet<i64> {
 
 /// Evict oldest games until the cache fits the limit, skipping
 /// every protected game id. Returns the evicted game ids.
+/// A folder holding save/state files (save-in-content-directory
+/// configs write them beside the ROM) is skipped too, exactly
+/// like a protected game: automatic eviction must never delete
+/// saves the explicit remove command would refuse to touch.
 pub fn evict(cache_root: &Path, limit_bytes: u64, protected: &[i64]) -> Vec<i64> {
-    let evicted = plan_evictions(&scan_entries(cache_root), limit_bytes, protected);
+    let entries = scan_entries(cache_root);
+    let mut guarded: Vec<i64> = protected.to_vec();
+    for entry in &entries {
+        if !guarded.contains(&entry.game_id)
+            && folder_has_save_files(&cache_root.join(entry.game_id.to_string()))
+        {
+            guarded.push(entry.game_id);
+        }
+    }
+    let evicted = plan_evictions(&entries, limit_bytes, &guarded);
     for game_id in &evicted {
         let dir = cache_root.join(game_id.to_string());
         if let Err(e) = fs::remove_dir_all(&dir) {
@@ -508,6 +570,73 @@ mod tests {
             remove_cached_game(&root.join("does-not-exist"), 7).is_err(),
             "a missing cache root is an error, never a guess"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Save-in-content-directory residue: a marked cache folder
+    /// holding .srm/.state files among the ROM files must be
+    /// refused by removal (nothing deleted), at any depth and
+    /// case. This is the folder an ordinary cache copy also
+    /// looks like right up until a save lands in it.
+    #[test]
+    fn remove_cached_game_refuses_a_folder_holding_saves() {
+        let root = temp_root("remove-saves-inside");
+        let dir = root.join("7");
+        fs::create_dir_all(dir.join("states")).expect("states subdir");
+        fs::write(dir.join("disc.iso"), b"rom").expect("rom");
+        fs::write(dir.join(LAST_USED_FILE), "10").expect("marker");
+        assert!(
+            remove_cached_game(&root, 7).is_ok(),
+            "plain copy removes cleanly"
+        );
+        // Rebuild as a save-in-content-directory folder.
+        fs::create_dir_all(&dir).expect("game dir");
+        fs::write(dir.join("disc.iso"), b"rom").expect("rom");
+        fs::write(dir.join(LAST_USED_FILE), "10").expect("marker");
+        fs::write(dir.join("Game.SRM"), b"save-progress").expect("srm");
+        assert!(
+            remove_cached_game(&root, 7).is_err(),
+            "folder with a .srm refused"
+        );
+        assert_eq!(
+            fs::read(dir.join("Game.SRM")).expect("srm intact"),
+            b"save-progress"
+        );
+        fs::remove_file(dir.join("Game.SRM")).expect("remove srm");
+        fs::write(dir.join("states/Game.state.auto"), b"state-progress").expect("state");
+        assert!(
+            remove_cached_game(&root, 7).is_err(),
+            "nested .state.auto also refused"
+        );
+        assert!(dir.join("disc.iso").exists(), "ROM copy also untouched");
+        assert!(folder_has_save_files(&dir));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Automatic eviction takes the same guard: the oldest game
+    /// is skipped when its folder holds saves, and the next
+    /// oldest is evicted instead. Saves and ROM both survive.
+    #[test]
+    fn eviction_skips_a_folder_holding_save_files() {
+        let root = temp_root("evict-saves");
+        for (id, used) in [(1_i64, "10"), (2, "20"), (3, "30")] {
+            let dir = root.join(id.to_string());
+            fs::create_dir_all(&dir).expect("game dir");
+            fs::write(dir.join("disc.iso"), vec![0u8; 100]).expect("rom");
+            fs::write(dir.join(LAST_USED_FILE), used).expect("marker");
+        }
+        fs::write(root.join("1/Game.srm"), b"save-progress").expect("srm in oldest");
+        // Room for about two copies: game 1 would be first
+        // evicted if unguarded; the guard moves eviction to 2.
+        let evicted = evict(&root, 250, &[]);
+        assert_eq!(evicted, vec![2], "eviction skips the save-holding folder");
+        assert_eq!(
+            fs::read(root.join("1/Game.srm")).expect("srm intact"),
+            b"save-progress"
+        );
+        assert!(root.join("1/disc.iso").exists(), "guarded game untouched");
+        assert!(!root.join("2").exists(), "next-oldest evicted instead");
+        assert!(root.join("3/disc.iso").exists(), "newest kept by the cap");
         let _ = fs::remove_dir_all(&root);
     }
 

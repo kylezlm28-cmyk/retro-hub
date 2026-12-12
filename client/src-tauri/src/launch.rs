@@ -36,6 +36,11 @@ fullscreen = true
 /// fullscreen, never save back over their config, autoconfigure
 /// pads, no menu toggle from the pad, and Start+Select quits
 /// RetroArch cleanly (`input_quit_gamepad_combo` 4).
+/// `write_retroarch_profile` appends the save directories (see
+/// there): saves/states pin to `<retroarch dir>/saves|states`,
+/// the same folders the sync code reads, so a user config that
+/// saves into the content directory cannot put saves inside the
+/// client cache (where removal/eviction could reach them).
 const RETROARCH_PROFILE: &str = "\
 # Written by Retro Hub (issue #27) and rewritten on every launch; do not edit.
 video_fullscreen = \"true\"
@@ -111,8 +116,26 @@ pub fn write_xenia_profile(dir: &Path) -> Result<PathBuf, String> {
     write_profile(dir, XENIA_PROFILE_FILE, XENIA_PROFILE)
 }
 
-pub fn write_retroarch_profile(dir: &Path) -> Result<PathBuf, String> {
-    write_profile(dir, RETROARCH_PROFILE_FILE, RETROARCH_PROFILE)
+/// Write the RetroArch appended profile, pinning
+/// `savefile_directory`/`savestate_directory` to the
+/// `<retroarch_dir>/saves|states` folders save sync already
+/// reads and writes (`saves::candidate_files`), so saves made
+/// during our launches land in the same place on both sides.
+/// Nothing existing is moved or deleted: saves already in those
+/// folders keep being found exactly as before, and saves a
+/// per-core/per-game RetroArch override may still write into
+/// the content (cache) folder stay untouched there — removal
+/// and eviction refuse any cache folder holding save files
+/// (`cache::folder_has_save_files`), which covers that residue.
+pub fn write_retroarch_profile(dir: &Path, retroarch_dir: &Path) -> Result<PathBuf, String> {
+    let cfg_path = |p: &Path| p.display().to_string().replace('\\', "/").replace('"', "");
+    let text = format!(
+        "{}savefile_directory = \"{}\"\nsavestate_directory = \"{}\"\n",
+        RETROARCH_PROFILE,
+        cfg_path(&retroarch_dir.join("saves")),
+        cfg_path(&retroarch_dir.join("states")),
+    );
+    write_profile(dir, RETROARCH_PROFILE_FILE, &text)
 }
 
 /// Xenia arguments: game first, then our profile and fullscreen
@@ -695,9 +718,27 @@ mod tests {
             .expect("read")
             .contains("fullscreen = true"));
 
-        let retroarch = write_retroarch_profile(&profile_dir).expect("retroarch profile");
+        let ra_dir = dir.join("RetroArch");
+        let retroarch = write_retroarch_profile(&profile_dir, &ra_dir).expect("retroarch profile");
         let text = std::fs::read_to_string(&retroarch).expect("read");
         assert!(text.contains("video_fullscreen = \"true\""), "{text}");
+        // Saves/states pin to the folders save sync reads, with
+        // forward slashes for the config parser (#79 slice 6).
+        let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+        assert!(
+            text.contains(&format!(
+                "savefile_directory = \"{}\"",
+                slashes(&ra_dir.join("saves"))
+            )),
+            "savefile_directory pinned: {text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "savestate_directory = \"{}\"",
+                slashes(&ra_dir.join("states"))
+            )),
+            "savestate_directory pinned: {text}"
+        );
         assert!(
             text.contains("config_save_on_exit = \"false\""),
             "user config must never be overwritten: {text}"

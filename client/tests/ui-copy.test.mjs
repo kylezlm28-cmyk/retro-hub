@@ -380,6 +380,7 @@ test("remove from this device: Keep-first confirm, cache-only delete, gated (#79
   assert.ok(js.includes("trapDialog(event, [removeKeepBtn, removeConfirmBtn])"), "Tab traps in the confirm");
   assert.ok(js.includes("game.cached = false;"), "success marks the copy gone locally");
   assert.ok(js.includes("Your saves were not touched."), "success status line is plain");
+  assert.ok(js.includes("downloadsJobs = downloadsJobs.filter((j) => j.gameId !== game.id);"), "stale finished job cleared locally after removal");
 });
 
 test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", () => {
