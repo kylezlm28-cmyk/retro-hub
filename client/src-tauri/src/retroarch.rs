@@ -556,7 +556,7 @@ fn replace_managed_dir(final_dir: &Path, extracted_root: &Path) -> Result<(), St
         let _ = std::fs::rename(&aside, final_dir);
         return Err(format!("cannot move RetroArch into place: {e}"));
     }
-    merge_preserved(&aside, &final_dir);
+    merge_preserved(&aside, final_dir);
     Ok(())
 }
 
