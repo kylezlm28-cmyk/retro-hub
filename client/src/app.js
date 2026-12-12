@@ -92,6 +92,18 @@ MOCK_GAMES.push(
   { id: 204, title: "Pokémon Emerald", system_id: "gba", size_bytes: 16777216, hash_state: "done", cached: false,
     genre: "Role-playing", year: 2004, developer: "Game Freak",
     description: "Catch and train creatures across the Hoenn region." },
+  { id: 301, title: "Tetris", system_id: "gb", size_bytes: 32768, hash_state: "done", cached: true,
+    genre: "Puzzle", year: 1989, developer: "Nintendo R&D1",
+    description: "Stack the falling blocks and clear lines on the little grey screen." },
+  { id: 302, title: "Super Mario Land", system_id: "gb", size_bytes: 65536, hash_state: "done", cached: false,
+    genre: "Platformer", year: 1989, developer: "Nintendo R&D1",
+    description: "Mario's first handheld outing, through the Sarasaland Kingdom." },
+  { id: 401, title: "Link's Awakening DX", system_id: "gbc", size_bytes: 524288, hash_state: "done", cached: true,
+    genre: "Action-adventure", year: 1998, developer: "Nintendo EAD",
+    description: "The color remake of the island adventure, with a bonus dungeon." },
+  { id: 402, title: "Pokémon Gold", system_id: "gbc", size_bytes: 1048576, hash_state: "done", cached: false,
+    genre: "Role-playing", year: 1999, developer: "Game Freak",
+    description: "A new region, a new day-and-night cycle, in glorious color." },
 );
 const mockConfig = {
   serverUrl: "http://127.0.0.1:3000",
@@ -125,7 +137,8 @@ async function mockInvoke(cmd, args) {
       // like the real command (no cached target, no saves; #108).
       const game = MOCK_GAMES.find((g) => g.id === args.gameId);
       if (!game || game.cached !== true
-        || (game.system_id !== "snes" && game.system_id !== "gba")) return [];
+        || (game.system_id !== "snes" && game.system_id !== "gba"
+          && game.system_id !== "gb" && game.system_id !== "gbc")) return [];
       const now = Math.floor(Date.now() / 1000);
       return [
         { name: game.title + ".srm", sizeBytes: 32768, mtimeUnix: now - 86400 },
@@ -447,6 +460,8 @@ const SYSTEM_INFO = {
   xbox360: { name: "Xbox 360", maker: "Microsoft", year: 2005, aspect: 0.815, color: "#4b7a38", trim: true },
   snes: { name: "Super Nintendo", maker: "Nintendo", year: 1990, aspect: 1.43, color: "#7b4a9e" },
   gba: { name: "Game Boy Advance", maker: "Nintendo", year: 2001, aspect: 1.0, color: "#3b5fa8" },
+  gb: { name: "Game Boy", maker: "Nintendo", year: 1989, aspect: 1.11, color: "#6d7c5f" },
+  gbc: { name: "Game Boy Color", maker: "Nintendo", year: 1998, aspect: 1.11, color: "#a87f2d" },
   ps1: { name: "PlayStation", maker: "Sony", year: 1994, aspect: 1.0, color: "#a85d34" },
   ps2: { name: "PlayStation 2", maker: "Sony", year: 2000, aspect: 0.72, color: "#2e5f8f" },
   n64: { name: "Nintendo 64", maker: "Nintendo", year: 1996, aspect: 1.43, color: "#1f7a6c" },
@@ -461,6 +476,8 @@ const STAGE_ROOMS = {
   xbox360: ["#10301a", "#4f8f46"],
   snes: ["#3a3236", "#9a8d92"],
   gba: ["#140d3c", "#7388dc"],
+  gb: ["#20261c", "#8a9a7b"],
+  gbc: ["#2b2110", "#c9a94f"],
   ps1: ["#3a1d12", "#a85a36"],
   ps2: ["#1d5199", "#aad0fb"],
   n64: ["#0f3333", "#3a9088"],

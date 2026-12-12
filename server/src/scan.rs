@@ -361,13 +361,21 @@ mod tests {
         write(&tmp.path().join("cover.zip"), b"PK");
         write(&tmp.path().join("snes/Chrono.sfc"), b"rom");
         write(&tmp.path().join("gba/Advance.gba"), b"rom");
+        write(&tmp.path().join("gb/Tetris.gb"), b"rom");
+        write(&tmp.path().join("gbc/Zelda.gbc"), b"rom");
 
         let roms = discover(tmp.path()).expect("scan");
-        assert_eq!(roms.len(), 2);
+        assert_eq!(roms.len(), 4);
         assert!(roms
             .iter()
             .any(|r| r.system_id == "snes" && r.title == "Chrono"));
         assert!(roms.iter().any(|r| r.system_id == "gba"));
+        assert!(roms
+            .iter()
+            .any(|r| r.system_id == "gb" && r.title == "Tetris"));
+        assert!(roms
+            .iter()
+            .any(|r| r.system_id == "gbc" && r.title == "Zelda"));
     }
 
     #[test]

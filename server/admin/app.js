@@ -59,7 +59,13 @@ const SYSTEM_META = {
   xbox360: { short: "X360" },
   snes: { short: "SNES" },
   gba: { short: "GBA" },
+  gb: { short: "GB" },
+  gbc: { short: "GBC" },
 };
+// Ids with a shipped controller photo (issue #119): gb/gbc have
+// none yet (preview-only art, license decision pending), so they
+// keep the typeset tile instead of requesting a 404 asset.
+const SYSTEM_PHOTOS = { xbox360: true, snes: true, gba: true };
 function metaOf(system) {
   if (SYSTEM_META[system.id]) return SYSTEM_META[system.id];
   return { short: String(system.name || system.id).slice(0, 4).toUpperCase() };
@@ -67,7 +73,7 @@ function metaOf(system) {
 function hueClass(system) {
   return SYSTEM_META[system.id] ? " hue-" + system.id : "";
 }
-const hasPhoto = (id) => Object.prototype.hasOwnProperty.call(SYSTEM_META, id);
+const hasPhoto = (id) => Object.prototype.hasOwnProperty.call(SYSTEM_PHOTOS, id);
 
 let SYSTEMS = [], GAMES = [], LOADED = false, LOAD_FAILED = false;
 let PROVIDERS = null, PROVIDERS_FAILED = false, PROVIDERS_INFLIGHT = false;

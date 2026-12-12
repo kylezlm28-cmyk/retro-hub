@@ -251,6 +251,8 @@ button.chipbtn:hover, button.hash:hover { border-color: var(--ink3); color: var(
 .hue-xbox360 { --h: 104; }
 .hue-snes { --h: 268; }
 .hue-gba { --h: 222; }
+.hue-gb { --h: 95; }
+.hue-gbc { --h: 42; }
 
 .gc, .ptile { scroll-margin-top: 84px; }
 input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }

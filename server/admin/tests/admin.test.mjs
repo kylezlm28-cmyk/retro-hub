@@ -275,3 +275,19 @@ test("letterOf buckets titles for the letter rail", () => {
   assert.equal(Logic.letterOf("The Legend"), "L", "leading article is skipped");
   assert.equal(Logic.letterOf("1942"), "#");
 });
+
+test("GB/GBC admin entries: short codes and hues, no shipped photo yet (#119)", () => {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const app = readFileSync(join(dir, "..", "app.js"), "utf8");
+  const css = readFileSync(join(dir, "..", "style.css"), "utf8");
+  assert.ok(app.includes('gb: { short: "GB" }'), "GB short code");
+  assert.ok(app.includes('gbc: { short: "GBC" }'), "GBC short code");
+  assert.ok(css.includes(".hue-gb { --h: 95; }"), "GB hue");
+  assert.ok(css.includes(".hue-gbc { --h: 42; }"), "GBC hue");
+  // hasPhoto is decoupled from SYSTEM_META: only ids with a
+  // shipped PNG may request /admin/assets/<id>.png (gb/gbc stay
+  // on the typeset tile until the art license is decided).
+  assert.ok(app.includes("const SYSTEM_PHOTOS = { xbox360: true, snes: true, gba: true };"), "photo ids are the shipped three");
+  assert.ok(app.includes("hasOwnProperty.call(SYSTEM_PHOTOS, id)"), "hasPhoto reads SYSTEM_PHOTOS");
+  assert.ok(!app.includes("hasOwnProperty.call(SYSTEM_META, id)"), "hasPhoto no longer keys off meta presence");
+});

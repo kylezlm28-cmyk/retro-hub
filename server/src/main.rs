@@ -804,6 +804,11 @@ mod tests {
         }
         for uri in [
             "/admin/assets/nes.png",
+            // No shipped controller art for GB/GBC yet (issue #119
+            // licensing flag): the admin typeset-tile fallback
+            // serves them, the asset endpoint stays 404.
+            "/admin/assets/gb.png",
+            "/admin/assets/gbc.png",
             "/admin/assets/../style.css",
             "/admin/nope.js",
         ] {
