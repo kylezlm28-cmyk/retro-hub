@@ -422,8 +422,12 @@ fn clear_cookie(secure: bool) -> String {
 /// True only when the request arrived over HTTPS as told by a
 /// loopback proxy (Tailscale Serve terminates HTTPS and
 /// forwards to 127.0.0.1 with X-Forwarded-Proto). The peer
-/// must be loopback: a direct LAN client forging the header
-/// gets no `Secure` cookie. Callers gate this behind the Host
+/// must be loopback, so a direct (non-proxy) client cannot
+/// trigger this. The LAN socket proxy is a loopback peer too:
+/// a LAN client forging the header through it gets its own
+/// cookie marked `Secure` — stricter for itself only, never
+/// looser for anyone else (it cannot strip the flag a genuine
+/// HTTPS request earns). Callers gate this behind the Host
 /// allowlist and Origin checks, which run first.
 pub fn forwarded_https(peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> bool {
     let Some(peer) = peer else { return false };
@@ -1518,7 +1522,7 @@ mod tests {
         );
         assert!(
             !forwarded_https(Some(lan), &https),
-            "LAN peer cannot forge it"
+            "direct non-loopback peer cannot forge it"
         );
         assert!(!forwarded_https(None, &https), "unknown peer never trusted");
         assert!(
@@ -1570,8 +1574,11 @@ mod tests {
     /// Issue #130 (1)+(2): behind Tailscale Serve (loopback
     /// peer, X-Forwarded-Proto: https, Host with :443, Origin
     /// without) setup, login and logout all pass the Origin
-    /// check and the cookies carry Secure. A LAN peer forging
-    /// the same header gets a plain (non-Secure) cookie.
+    /// check and the cookies carry Secure. A direct
+    /// non-loopback peer forging the same header gets a plain
+    /// (non-Secure) cookie (through the LAN socket proxy the
+    /// peer is loopback, so a forged header there would only
+    /// make the forger's own cookie stricter).
     #[tokio::test]
     async fn https_tailnet_flow_gets_secure_cookies_lan_forgery_does_not() {
         let pool = test_pool().await;
@@ -1635,8 +1642,10 @@ mod tests {
         assert_eq!(st, SC::OK, "logout via https tailnet origin: {body}");
         let raw = hdrs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
         assert!(raw.contains("; Secure"), "clear cookie Secure: {raw}");
-        // Forgery: a LAN peer with the same forwarded header
-        // still signs in, but never earns the Secure flag.
+        // Forgery: a direct non-loopback peer with the same
+        // forwarded header still signs in, but earns no Secure
+        // flag (a forged header via the loopback socket proxy
+        // would only tighten the forger's own cookie).
         let lan: std::net::SocketAddr = "192.168.2.50:12345".parse().unwrap();
         let (st, hdrs, body) = call_peer(
             &app,
@@ -1655,7 +1664,7 @@ mod tests {
         let raw = hdrs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
         assert!(
             !raw.contains("; Secure"),
-            "LAN-forged proto must not set Secure: {raw}"
+            "non-loopback forged proto must not set Secure: {raw}"
         );
         // Loopback without the forwarded header stays plain.
         let (st, hdrs, _) = call_peer(
