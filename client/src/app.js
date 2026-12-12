@@ -1955,11 +1955,23 @@ function renderUpdateStatus(status) {
     updateStateEl.textContent = "Up to date";
     updateNotesEl.textContent = "";
     updateNotesEl.hidden = true;
+    // Issue #90: a later "Up to date" check must not leave an
+    // earlier download error (or a stale progress bar) behind.
+    updateDetailEl.textContent = "";
+    updateDetailEl.hidden = true;
+    updateProgressEl.value = 0;
+    updateProgressEl.hidden = true;
     updateDownloadBtn.hidden = true;
     updateBtn.hidden = true;
   } else {
     updateCandidate = null;
     updateStateEl.textContent = "Couldn't check";
+    updateNotesEl.textContent = "";
+    updateNotesEl.hidden = true;
+    updateDetailEl.textContent = "";
+    updateDetailEl.hidden = true;
+    updateProgressEl.value = 0;
+    updateProgressEl.hidden = true;
     updateDownloadBtn.hidden = true;
     updateBtn.hidden = true;
   }

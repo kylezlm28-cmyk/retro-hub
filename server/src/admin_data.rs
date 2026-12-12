@@ -88,7 +88,14 @@ fn verification_for(game: &Game) -> Verification {
     Verification {
         state: if verified { "verified" } else { "unverified" }.to_string(),
         hash_state: game.hash_state.as_str().to_string(),
-        sha256: game.sha256.clone(),
+        // Issue #90 item 2: the verification hash is reported
+        // only under the verified state. A stale stored hash
+        // while unverified (deferred, or done-without-hash is
+        // impossible here) is omitted from this object; the
+        // admin UI renders a hash only when verified, so both
+        // sides stay consistent. The game's own `sha256` field
+        // in the manifest is untouched (additive-only change).
+        sha256: if verified { game.sha256.clone() } else { None },
     }
 }
 
@@ -273,6 +280,12 @@ pub struct AdminSaveVersion {
 /// client-facing saves API keeps its token gate; this admin
 /// listing follows the open read-only admin pattern of the
 /// detail endpoint.
+/// Cap on save versions listed (and therefore per-version file
+/// queries run) by `admin_saves` (issue #90 item 3). The
+/// response reports the cap and whether it truncated the list,
+/// so a capped listing is never mistaken for the whole history.
+pub const ADMIN_SAVES_VERSION_LIMIT: i64 = 50;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AdminSavesResponse {
     pub game_id: i64,
@@ -281,6 +294,13 @@ pub struct AdminSavesResponse {
     pub save_states: usize,
     pub other: usize,
     pub versions: Vec<AdminSaveVersion>,
+    /// Issue #90 item 3 (additive): the version cap applied.
+    pub limit: i64,
+    /// Total stored versions for the game (before the cap).
+    pub total_versions: i64,
+    /// True when `versions` holds only the first `limit` rows.
+    /// The counts above cover the listed versions only.
+    pub truncated: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -297,9 +317,10 @@ struct SaveFileRow {
     size_bytes: i64,
 }
 
-/// `GET /api/admin/games/{id}/saves` — every stored save version
-/// for the game with each file classified as save / save_state
-/// / other. Unknown games are 404.
+/// `GET /api/admin/games/{id}/saves` — stored save versions
+/// for the game (capped at `ADMIN_SAVES_VERSION_LIMIT`, see the
+/// response `limit`/`truncated` fields) with each file
+/// classified as save / save_state / other. Unknown games are 404.
 pub async fn admin_saves(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<i64>,
@@ -321,14 +342,27 @@ pub async fn admin_saves(
         }
         Err(e) => return Err(internal(&e)),
     }
-    let rows = sqlx::query_as::<_, SaveVersionRow>(
+    let total_versions: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM save_versions WHERE game_id = ?")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|e| internal(&e))?;
+    // Fetch one row past the cap so truncation is detected
+    // without a second count pass over the page itself.
+    let mut rows = sqlx::query_as::<_, SaveVersionRow>(
         "SELECT machine_id, version, played_unix FROM save_versions \
-         WHERE game_id = ? ORDER BY machine_id, version",
+         WHERE game_id = ? ORDER BY machine_id, version LIMIT ?",
     )
     .bind(id)
+    .bind(ADMIN_SAVES_VERSION_LIMIT + 1)
     .fetch_all(&state.pool)
     .await
     .map_err(|e| internal(&e))?;
+    let truncated = rows.len() as i64 > ADMIN_SAVES_VERSION_LIMIT;
+    if truncated {
+        rows.truncate(ADMIN_SAVES_VERSION_LIMIT as usize);
+    }
     let mut versions = Vec::new();
     let (mut saves, mut save_states, mut other) = (0usize, 0usize, 0usize);
     for row in &rows {
@@ -371,6 +405,9 @@ pub async fn admin_saves(
         save_states,
         other,
         versions,
+        limit: ADMIN_SAVES_VERSION_LIMIT,
+        total_versions,
+        truncated,
     }))
 }
 
@@ -638,6 +675,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn detail_done_without_sha256_is_unverified_and_omits_hash() {
+        // Issue #90 item 1: hash_state=done with sha256 NULL must
+        // be unverified. (Mutating "verified" to ignore the hash
+        // would flip this test red.)
+        let tmp = Tmp::new("detail-done-null");
+        let root = tmp.path().join("library");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        std::fs::write(root.join("Game.sfc"), b"rom").expect("rom");
+        let p = pool().await;
+        let gid = insert_game(&p, "Game.sfc", 3, 100, None, "done").await;
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::empty(),
+            crate::providers::OnlineProvider::disabled(),
+            crate::keyless::KeylessMatcher::disabled(),
+        );
+        let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(v["verification"]["state"], "unverified");
+        assert_eq!(v["verification"]["hash_state"], "done");
+        assert!(
+            v["verification"]
+                .as_object()
+                .expect("verification")
+                .get("sha256")
+                .is_none(),
+            "no hash is reported for done-without-sha256"
+        );
+    }
+
+    #[tokio::test]
+    async fn detail_unverified_omits_stale_verification_sha256() {
+        // Issue #90 item 2: a stale stored hash under a deferred
+        // game is unverified, and verification.sha256 is omitted
+        // entirely (not merely nulled).
+        let tmp = Tmp::new("detail-stale-hash");
+        let root = tmp.path().join("library");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        std::fs::write(root.join("Game.sfc"), b"rom").expect("rom");
+        let p = pool().await;
+        let gid = insert_game(&p, "Game.sfc", 3, 100, Some("stalehash"), "deferred").await;
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::empty(),
+            crate::providers::OnlineProvider::disabled(),
+            crate::keyless::KeylessMatcher::disabled(),
+        );
+        let (status, text, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(v["verification"]["state"], "unverified");
+        assert_eq!(v["verification"]["hash_state"], "deferred");
+        assert!(
+            v["verification"]
+                .as_object()
+                .expect("verification")
+                .get("sha256")
+                .is_none(),
+            "stale hash must not appear under verification"
+        );
+        // The manifest game object keeps its own sha256 field
+        // (additive-only change here); only verification omits it.
+        assert_eq!(v["game"]["sha256"], "stalehash");
+        assert!(!text.is_empty());
+    }
+
+    #[tokio::test]
     async fn detail_provenance_follows_keyless_then_wikidata() {
         let tmp = Tmp::new("detail-mixed");
         let root = tmp.path().join("library");
@@ -761,5 +866,55 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _, _) = get(&app, Method::POST, format!("/api/admin/games/{gid}/saves")).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+    #[tokio::test]
+    async fn admin_saves_caps_versions_and_reports_truncation() {
+        // Issue #90 item 3: more stored versions than the cap
+        // lists exactly the cap, flags truncation, and reports
+        // the true total. Counts cover listed versions only.
+        let tmp = Tmp::new("admin-saves-cap");
+        let root = tmp.path().join("library");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let p = pool().await;
+        let gid = insert_game(&p, "SaveGame.sfc", 3, 100, None, "deferred").await;
+        let total = super::ADMIN_SAVES_VERSION_LIMIT + 5;
+        for version in 1..=total {
+            sqlx::query(
+                "INSERT INTO save_versions (game_id, machine_id, version, played_unix, stored_unix)                  VALUES (?, 'mach-a', ?, ?, ?)",
+            )
+            .bind(gid)
+            .bind(version)
+            .bind(version)
+            .bind(version)
+            .execute(&p)
+            .await
+            .expect("version row");
+            sqlx::query(
+                "INSERT INTO save_files (game_id, machine_id, version, name, sha256, size_bytes)                  VALUES (?, 'mach-a', ?, 'game.srm', ?, 10)",
+            )
+            .bind(gid)
+            .bind(version)
+            .bind("a".repeat(64))
+            .execute(&p)
+            .await
+            .expect("file row");
+        }
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::empty(),
+            crate::providers::OnlineProvider::disabled(),
+            crate::keyless::KeylessMatcher::disabled(),
+        );
+        let (status, _, v) = get(&app, Method::GET, format!("/api/admin/games/{gid}/saves")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(v["limit"], super::ADMIN_SAVES_VERSION_LIMIT);
+        assert_eq!(v["total_versions"], total);
+        assert_eq!(v["truncated"], true);
+        assert_eq!(
+            v["versions"].as_array().expect("versions").len() as i64,
+            super::ADMIN_SAVES_VERSION_LIMIT
+        );
+        assert_eq!(v["saves"], super::ADMIN_SAVES_VERSION_LIMIT as usize);
     }
 }
