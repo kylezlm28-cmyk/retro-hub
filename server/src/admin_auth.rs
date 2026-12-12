@@ -87,6 +87,10 @@ pub struct AdminAuthState {
     pub hosts: Vec<String>,
     pub backoff: std::sync::Mutex<Backoff>,
     pub argon_permits: Arc<tokio::sync::Semaphore>,
+    /// Writable directory next to the database file: home of the
+    /// one-time setup code file. Deliberately NOT under the
+    /// library, which may be read-only to the service user.
+    pub data_dir: PathBuf,
 }
 
 impl Default for AdminAuthState {
@@ -95,6 +99,7 @@ impl Default for AdminAuthState {
             hosts: loopback_hosts(),
             backoff: std::sync::Mutex::new(Backoff::default()),
             argon_permits: Arc::new(tokio::sync::Semaphore::new(2)),
+            data_dir: PathBuf::from("."),
         }
     }
 }
@@ -102,6 +107,8 @@ impl Default for AdminAuthState {
 pub fn loopback_hosts() -> Vec<String> {
     vec![
         "localhost".to_string(),
+        // Trailing-dot FQDN spelling of the same loopback name.
+        "localhost.".to_string(),
         "127.0.0.1".to_string(),
         "[::1]".to_string(),
         "::1".to_string(),
@@ -202,16 +209,70 @@ pub async fn store_password_hash(pool: &SqlitePool, hash: &str) -> Result<(), sq
     Ok(())
 }
 
-pub fn setup_code_path(root: &Path) -> PathBuf {
-    root.join(".retro-hub").join("admin-setup-code")
+/// The SQLite file named by a `sqlite://...` DATABASE_URL, if
+/// it names a real file (not `:memory:`).
+pub fn sqlite_file_path(database_url: &str) -> Option<PathBuf> {
+    let rest = database_url
+        .strip_prefix("sqlite://")
+        .unwrap_or(database_url);
+    let file = rest.split('?').next().unwrap_or(rest);
+    if file.is_empty() || file == ":memory:" {
+        return None;
+    }
+    Some(PathBuf::from(file))
+}
+
+/// Writable data directory next to the database file: the
+/// database's parent dir, or `.` when the URL names no file
+/// (relative `retro-hub.db`, in-memory). The service user owns
+/// this dir even when the library dir is read-only.
+pub fn data_dir_from_database_url(database_url: &str) -> PathBuf {
+    match sqlite_file_path(database_url) {
+        Some(file) => file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(".")),
+        None => PathBuf::from("."),
+    }
+}
+
+pub fn setup_code_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("admin-setup-code")
+}
+
+/// Constant-time equality for secret comparisons (setup-code
+/// and CSRF hashes): folds length and every byte into one
+/// accumulator, no early exit.
+pub fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff: u8 = (a.len() ^ b.len()) as u8;
+    let n = a.len().max(b.len());
+    for i in 0..n {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Delete every expired session row (not just the one looked
+/// up), so dead rows do not accumulate.
+pub async fn prune_expired_sessions(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM admin_sessions WHERE expires_unix <= ?")
+        .bind(now_unix())
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Ensure a usable setup code exists when no password is set:
 /// regenerate when missing/expired/exhausted or when the
-/// `0600` code file vanished. Returns the code file path.
-/// The code itself is never logged.
-pub async fn ensure_setup_code(pool: &SqlitePool, root: &Path) -> Result<PathBuf, String> {
-    let path = setup_code_path(root);
+/// `0600` code file vanished. `data_dir` is the writable dir
+/// next to the database (never the library root). Returns the
+/// code file path. The code itself is never logged.
+pub async fn ensure_setup_code(pool: &SqlitePool, data_dir: &Path) -> Result<PathBuf, String> {
+    let path = setup_code_path(data_dir);
     if password_exists(pool).await {
         let _ = std::fs::remove_file(&path);
         sqlx::query("DELETE FROM admin_setup")
@@ -274,11 +335,7 @@ pub fn harden_db_permissions(database_url: &str) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let rest = database_url
-            .strip_prefix("sqlite://")
-            .unwrap_or(database_url);
-        let file = rest.split('?').next().unwrap_or(rest);
-        if !file.is_empty() {
+        if let Some(file) = sqlite_file_path(database_url) {
             let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
         }
     }
@@ -308,6 +365,7 @@ async fn setup_row(pool: &SqlitePool) -> Option<SetupRow> {
 }
 
 async fn create_session(pool: &SqlitePool) -> Result<(String, String), String> {
+    let _ = prune_expired_sessions(pool).await;
     let token = random_hex(32);
     let csrf = random_hex(32);
     let now = now_unix();
@@ -359,10 +417,7 @@ async fn session_for_token(pool: &SqlitePool, token: &str) -> Option<SessionInfo
     .ok()
     .flatten()?;
     if row.1 <= now_unix() {
-        let _ = sqlx::query("DELETE FROM admin_sessions WHERE token_hash = ?")
-            .bind(&hash)
-            .execute(pool)
-            .await;
+        let _ = prune_expired_sessions(pool).await;
         return None;
     }
     Some(SessionInfo {
@@ -440,6 +495,19 @@ fn json_error(status: StatusCode, msg: &str) -> Response<Body> {
         header::HeaderValue::from_static("no-store"),
     );
     resp
+}
+
+/// Host-allowlist-only guard for the public GET login/setup
+/// pages: same 403 as the POSTs, so a bad Host gets nothing.
+pub async fn host_guard(
+    State(state): State<crate::AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response<Body> {
+    if !host_allowed(&state, req.headers()) {
+        return json_error(StatusCode::FORBIDDEN, "host not allowed");
+    }
+    next.run(req).await
 }
 
 /// Guard for every protected `/admin/*` route: Host allowlist,
@@ -623,7 +691,7 @@ pub async fn setup(
     if row.expires <= now_unix() || row.attempts >= SETUP_MAX_ATTEMPTS {
         return json_error(StatusCode::FORBIDDEN, "setup code expired or used up");
     }
-    if sha256_hex(&code) != row.code_hash {
+    if !ct_eq(&sha256_hex(&code), &row.code_hash) {
         let _ = sqlx::query("UPDATE admin_setup SET attempts = attempts + 1 WHERE id = 1")
             .execute(&state.pool)
             .await;
@@ -641,7 +709,7 @@ pub async fn setup(
         eprintln!("password store failed: {e}");
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
     }
-    let _ = std::fs::remove_file(setup_code_path(&state.root));
+    let _ = std::fs::remove_file(setup_code_path(&state.admin.data_dir));
     match create_session(&state.pool).await {
         Ok((token, csrf)) => auth_response(&token, &csrf),
         Err(e) => {
@@ -676,7 +744,7 @@ pub async fn logout(
             })
         });
     let presented = presented_owned.as_deref().unwrap_or("");
-    if presented.is_empty() || sha256_hex(presented) != sess.csrf_hash {
+    if presented.is_empty() || !ct_eq(&sha256_hex(presented), &sess.csrf_hash) {
         return json_error(StatusCode::FORBIDDEN, "bad csrf token");
     }
     let _ = sqlx::query("DELETE FROM admin_sessions WHERE token_hash = ?")
@@ -769,6 +837,7 @@ mod tests {
     }
 
     fn test_app(pool: SqlitePool, root: PathBuf) -> axum::Router {
+        let data_dir = root.clone();
         crate::app(crate::AppState {
             pool,
             root,
@@ -780,6 +849,9 @@ mod tests {
             hash_locks: Default::default(),
             admin: Arc::new(AdminAuthState {
                 hosts: hosts_from_env(Some("192.0.2.10:8080")),
+                // Tests pass one temp dir as both library root
+                // (unused by auth) and writable data dir.
+                data_dir,
                 ..Default::default()
             }),
         })
@@ -1133,5 +1205,122 @@ mod tests {
             .unwrap();
         assert_eq!(sessions, 0);
         assert_eq!(setups, 0);
+    }
+
+    #[test]
+    fn data_dir_comes_from_database_url_and_localhost_dot_is_allowed() {
+        assert_eq!(
+            data_dir_from_database_url("sqlite:///var/lib/retro-hub/retro-hub.db?mode=rwc"),
+            PathBuf::from("/var/lib/retro-hub")
+        );
+        assert_eq!(
+            data_dir_from_database_url("sqlite://retro-hub.db?mode=rwc"),
+            PathBuf::from(".")
+        );
+        assert_eq!(
+            data_dir_from_database_url("sqlite::memory:"),
+            PathBuf::from(".")
+        );
+        assert_eq!(
+            setup_code_path(Path::new("/data")),
+            PathBuf::from("/data/admin-setup-code")
+        );
+        let hosts = loopback_hosts();
+        assert!(hosts.iter().any(|h| h == "localhost."));
+        assert_eq!(host_name("localhost.:3000"), "localhost.");
+        assert_eq!(host_name("localhost."), "localhost.");
+    }
+
+    #[test]
+    fn constant_time_eq_matches_only_identical_strings() {
+        assert!(ct_eq("abc123", "abc123"));
+        assert!(!ct_eq("abc123", "abc124"));
+        assert!(!ct_eq("abc123", "abc12"));
+        assert!(!ct_eq("abc12", "abc123"));
+        assert!(ct_eq("", ""));
+    }
+
+    #[tokio::test]
+    async fn prune_expired_sessions_removes_only_dead_rows() {
+        let pool = test_pool().await;
+        for (token, expires) in [("dead", 10_i64), ("alive", 9999999999_i64)] {
+            sqlx::query(
+                "INSERT INTO admin_sessions (token_hash, csrf_hash, created_unix, expires_unix) \
+                 VALUES (?, ?, 0, ?)",
+            )
+            .bind(token)
+            .bind("c")
+            .bind(expires)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        prune_expired_sessions(&pool).await.expect("prune");
+        let left: Vec<String> = sqlx::query_scalar("SELECT token_hash FROM admin_sessions")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, vec!["alive".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn unknown_paths_are_404_and_login_pages_check_host() {
+        let pool = test_pool().await;
+        let root = test_root("unknown");
+        let app = test_app(pool.clone(), root.clone());
+        for uri in ["/api/nope", "/nope", "/admin/nope.js"] {
+            let (st, hdrs, _) = call(&app, Method::GET, uri, &[], "").await;
+            assert_eq!(st, SC::NOT_FOUND, "uri {uri}");
+            assert!(
+                hdrs.get(header::LOCATION).is_none(),
+                "uri {uri} must not redirect to login/setup"
+            );
+        }
+        for uri in ["/admin/login", "/admin/setup"] {
+            let (st, _, _) = call(&app, Method::GET, uri, &[("host", "evil.example")], "").await;
+            assert_eq!(st, SC::FORBIDDEN, "evil host on {uri}");
+            let (st, _, _) = call(&app, Method::GET, uri, &[], "").await;
+            assert_eq!(st, SC::OK, "loopback on {uri}");
+            let (st, _, _) = call(&app, Method::GET, uri, &[("host", "localhost.:3000")], "").await;
+            assert_eq!(st, SC::OK, "trailing-dot localhost on {uri}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// QA blocker on #122: the library dir is read-only to the
+    /// service on the live host, so the setup code must land in
+    /// the writable data dir next to the DB, never under it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn setup_code_writes_to_data_dir_when_library_is_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let pool = test_pool().await;
+        let base = test_root("readonly-lib");
+        let library = base.join("library");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&library).expect("library");
+        std::fs::create_dir_all(&data_dir).expect("data dir");
+        std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o555))
+            .expect("chmod library read-only");
+        let path = ensure_setup_code(&pool, &data_dir)
+            .await
+            .expect("setup code must succeed with a read-only library");
+        std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o755))
+            .expect("restore library perms");
+        assert_eq!(path, data_dir.join("admin-setup-code"));
+        assert!(path.is_file(), "code file written under the data dir");
+        assert!(
+            !library.join("admin-setup-code").exists()
+                && !library.join(".retro-hub/admin-setup-code").exists(),
+            "nothing written under the read-only library"
+        );
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "setup code file is owner-only");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap().trim().len(),
+            12,
+            "generate a real code in the data dir"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -206,6 +206,10 @@ async fn game_detail(
     }))
 }
 
+async fn plain_not_found() -> axum::http::StatusCode {
+    axum::http::StatusCode::NOT_FOUND
+}
+
 fn app(state: AppState) -> Router {
     // Protected admin surface (issue #118, S6): the read-only
     // admin API moved under /admin/api/* so the Path=/admin
@@ -230,7 +234,12 @@ fn app(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             admin_auth::guard,
-        ));
+        ))
+        // Plain 404 fallback outside the guard (QA on #122):
+        // added after layering, so unknown paths answer 404,
+        // never a login/setup redirect, and merging cannot
+        // turn the guard into the whole app's fallback.
+        .fallback(plain_not_found);
     Router::new()
         .route("/health", get(health))
         .route("/api/systems", get(list_systems))
@@ -250,11 +259,19 @@ fn app(state: AppState) -> Router {
         .route("/api/pair", post(pairing::pair))
         // Admin login/setup (issue #118): public pages and the
         // two POSTs (Host/Origin checked in the handlers, body
-        // capped). style.css and auth.js are public so the
-        // login/setup pages render before authentication; they
-        // carry no data.
-        .route("/admin/login", get(admin::login_page))
-        .route("/admin/setup", get(admin::setup_page))
+        // capped). The GET pages carry the Host allowlist too
+        // (route_layer: these routes only, no fallback effect);
+        // style.css and auth.js are public so the login/setup
+        // pages render before authentication; they carry no data.
+        .merge(
+            Router::new()
+                .route("/admin/login", get(admin::login_page))
+                .route("/admin/setup", get(admin::setup_page))
+                .route_layer(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    admin_auth::host_guard,
+                )),
+        )
         .route("/admin/style.css", get(admin::style))
         .route("/admin/auth.js", get(admin::auth_js))
         .route(
@@ -329,9 +346,8 @@ async fn run_admin_password_reset() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|e| e.to_string())??;
     admin_auth::store_password_hash(&pool, &hash).await?;
-    let library_dir =
-        std::env::var("RETRO_HUB_LIBRARY_DIR").unwrap_or_else(|_| "library".to_string());
-    let _ = std::fs::remove_file(admin_auth::setup_code_path(Path::new(&library_dir)));
+    let data_dir = admin_auth::data_dir_from_database_url(&database_url);
+    let _ = std::fs::remove_file(admin_auth::setup_code_path(&data_dir));
     println!("Admin password set. All admin sessions have been signed out.");
     Ok(())
 }
@@ -462,7 +478,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // setup code lives only in a 0600 file (never logged).
     let admin_hosts =
         admin_auth::hosts_from_env(std::env::var("RETRO_HUB_ADMIN_HOSTS").ok().as_deref());
-    match admin_auth::ensure_setup_code(&pool, root).await {
+    // Setup code goes next to the database (writable by the
+    // service user), never under the library root, which may
+    // be read-only to the service.
+    let data_dir = admin_auth::data_dir_from_database_url(&database_url);
+    match admin_auth::ensure_setup_code(&pool, &data_dir).await {
         Ok(path) => {
             if !admin_auth::password_exists(&pool).await {
                 println!(
@@ -494,6 +514,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             hash_locks: Default::default(),
             admin: std::sync::Arc::new(admin_auth::AdminAuthState {
                 hosts: admin_hosts,
+                data_dir: data_dir.clone(),
                 ..Default::default()
             }),
         }),
