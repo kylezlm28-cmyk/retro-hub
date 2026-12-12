@@ -42,6 +42,30 @@ pub async fn lock_game_changes() -> tokio::sync::MutexGuard<'static, ()> {
         .await
 }
 
+/// Non-blocking form of `lock_game_changes` (issue #128 QA Low):
+/// `None` while a Play/resume download or a save upload holds
+/// the lock. The update installer takes this before it may exit
+/// the app, so it can never cut into that work halfway.
+pub fn try_lock_game_changes() -> Option<tokio::sync::MutexGuard<'static, ()>> {
+    GAME_CHANGE_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .try_lock()
+        .ok()
+}
+
+/// Whether a job list holds a waiting or downloading entry.
+/// Pure so the install gate's rule is testable without the
+/// process-global registry.
+fn active_download_in(jobs: &[DownloadJob]) -> bool {
+    jobs.iter()
+        .any(|j| j.state == JobState::Waiting.as_str() || j.state == JobState::Downloading.as_str())
+}
+
+/// Whether any registered download is waiting or downloading.
+pub fn has_active_download() -> bool {
+    active_download_in(&list())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobState {
     Waiting,
@@ -439,5 +463,25 @@ mod tests {
         assert_eq!(mine[0].state, "done");
         assert_eq!(mine[1].state, "downloading");
         assert_eq!(mine[1].title, "Second");
+    }
+
+    #[test]
+    fn active_download_in_only_counts_waiting_and_downloading() {
+        let job = |state: &str| DownloadJob {
+            game_id: 1,
+            title: "Game".to_string(),
+            state: state.to_string(),
+            downloaded_bytes: 0,
+            total_bytes: 1,
+            error: None,
+        };
+        assert!(!active_download_in(&[]), "empty list is inactive");
+        for state in ["paused", "cancelled", "done", "failed"] {
+            assert!(!active_download_in(&[job(state)]), "{state} is not active");
+        }
+        for state in ["waiting", "downloading"] {
+            assert!(active_download_in(&[job(state)]), "{state} is active");
+        }
+        assert!(active_download_in(&[job("done"), job("downloading")]));
     }
 }

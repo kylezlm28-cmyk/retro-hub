@@ -298,6 +298,21 @@ async fn show_update_file(path: String) -> Result<(), String> {
 /// needed for it.
 #[tauri::command]
 fn install_update(app: AppHandle, path: String, sha256: String) -> Result<(), String> {
+    // Rust-side gate (#128 QA Low): the UI checks the same
+    // conditions, but closing the app must never cut into work
+    // the UI did not see. Holding the game-change lock excludes
+    // a Play/resume download and an in-flight save upload (the
+    // close watcher takes it before uploading); the running and
+    // job checks cover the windows the lock does not.
+    let _guard = downloads::try_lock_game_changes().ok_or_else(|| {
+        "a game download or save sync is active; finish it before installing".to_string()
+    })?;
+    if !launch::running_game_ids().is_empty() {
+        return Err("close the game before installing the update".to_string());
+    }
+    if downloads::has_active_download() {
+        return Err("a game download is active; finish it before installing".to_string());
+    }
     update::install(&path, &sha256)?;
     app.exit(0);
     Ok(())
