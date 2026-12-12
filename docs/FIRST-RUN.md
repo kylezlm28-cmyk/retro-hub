@@ -4,7 +4,19 @@ For the first hands-on test: one Windows PC running both the
 server and the client, one Xbox 360 game. Xenia Canary is
 fetched automatically by the client (step 3). Running the client
 on a second PC on your home network is also possible behind a
-proxy; see "Server address and home LAN" in step 1.
+proxy; see "Server address and home LAN" in step 1. In the real
+setup the server does not run on Windows: it runs on the
+homeserver (Linux), usually as a service, and only the client
+runs on this PC. Running both on this one PC is just this test
+build's shortcut.
+
+**Requirements on the Windows PC:** Windows 10 or newer, and the
+Microsoft Visual C++ 2015-2022 Redistributable (x64). Both
+Windows binaries (the client and this test build's server exe)
+need `VCRUNTIME140.dll`, and the installer does not bundle the
+redistributable. On a clean Windows install a missing-DLL dialog
+can appear instead of the app starting; install the
+redistributable from Microsoft and try again.
 
 > **Unverified yet:** this test build has not been run on a real
 > Windows install, and no real Xenia launch has been tried. The
@@ -160,8 +172,13 @@ executable** setting in automatically. Progress is shown in the
 status line; a checksum mismatch refuses to unpack. Typing a
 path into **Xenia executable** in Settings still overrides the
 automatic copy (leave it blank to go back to automatic). Runs
-are launched from Xenia's own folder, so it finds its
-`xenia.config.toml` beside the exe.
+are launched from Xenia's own folder (for its beside-the-exe
+assets), but the config Retro Hub hands it is the client's own
+profile: every launch passes `--config` pointing at a
+client-written profile in the client's `profiles` folder, plus
+`--fullscreen=true`. A `xenia.config.toml` beside the exe is
+therefore bypassed, and the client's profile is rewritten on
+every launch, so hand edits to it do not stick.
 
 ## 4. Install and configure the client
 
@@ -191,17 +208,31 @@ are launched from Xenia's own folder, so it finds its
      limit. Xbox 360 games are several GB each.
 3. Click **Save settings**, then **Refresh**.
 
+**Updates:** the client checks for a newer build at startup. If
+one is available, a small icon appears in the top bar — there is
+no full-screen popup. Click that icon to open Settings > About,
+where you check for updates, download the new build and verify
+its checksum yourself. Retro Hub never installs an update by
+itself; you run the downloaded installer.
+
 ## 5. Play
 
-**Use Play for Xbox 360 games only.** Play is unsupported for
-SNES and GBA games: they can appear in the game list, but there
-is no SNES or GBA emulator wired up, and pressing Play on one
-today still hands its file to Xenia, which cannot run it, so the
-launch fails. Click **Play** on an Xbox 360 game. The client
-fetches the manifest,
-downloads each file into the cache with resume (an interrupted
-download continues where it stopped), verifies the SHA-256 of
-everything downloaded, and only then launches Xenia with the game
+Play is wired up for three systems. Xbox 360 games launch
+through Xenia Canary (step 3). SNES and GBA games launch through
+RetroArch, but only when RetroArch is already installed on this
+PC: the client looks in its managed emulators folder and then in
+the standard per-machine install locations, and downloads
+nothing. The matching core must also be installed next to
+RetroArch (`snes9x_libretro.dll` for SNES, `mgba_libretro.dll`
+for GBA, in its `cores` folder). For any other system Play fails
+right away with "no emulator is configured for system ... yet"
+(see "If something fails").
+
+Click **Play** on an Xbox 360, SNES or GBA game. The client
+fetches the manifest, resolves the system's emulator, downloads
+each file into the cache with resume (an interrupted download
+continues where it stopped), verifies the SHA-256 of everything
+downloaded, and only then launches the emulator with the game
 path (`default.xex` for folder games, the `.iso` for disc images).
 Progress is shown while downloading. A file whose hash does not
 match is thrown away with the game's cache folder, so the next
@@ -220,6 +251,10 @@ Play downloads it clean.
 | Problem message above the game list | The client names the problem it found: pairing not done, server unreachable, 401, 503 (pairing disabled on the server), or an empty library. Follow that text first. Exactly how an empty library is shown may vary; if no games appear, check the layout in step 2. |
 | "Xenia download failed" / checksum mismatch | Check internet access (the download is ~5 MB from GitHub). A checksum mismatch means the file changed in transit; nothing was unpacked. Press Play or the Settings button to retry. If you typed a manual Xenia path, check that file exists. |
 | Xenia opens but the game does not start | Outside Retro Hub's control for now: check Xenia's own window/log, your GPU drivers (Xenia Canary needs Vulkan or D3D12), and whether Xenia can run that game at all (per-game compatibility varies). Try launching the same file directly with `xenia_canary.exe <path>` outside Retro Hub to separate the two. |
+| Play on SNES/GBA: "RetroArch is not installed on this PC, so this system cannot be played yet" | Install RetroArch on this PC first. Retro Hub does not download it: the client looks in its managed emulators folder and then in the standard per-machine install locations, and fails before downloading the game when it finds none. |
+| Play on SNES/GBA: "RetroArch core snes9x_libretro.dll is not installed next to RetroArch (...); install the core to play this system" (GBA names `mgba_libretro.dll`) | Install that core next to RetroArch, in its `cores` folder, then press Play again. |
+| Play: "no emulator is configured for system ... yet" | That system has no emulator wired up in this build. Play supports Xbox 360 (Xenia) and SNES/GBA (RetroArch, when installed); other systems can appear in the list but cannot be played yet. |
+| App does not start; a dialog says a DLL such as `VCRUNTIME140.dll` is missing | Install the Microsoft Visual C++ 2015-2022 Redistributable (x64) — Windows 10 or newer is also required (see "Requirements" at the top). The installer does not bundle the redistributable. |
 | Windows SmartScreen warning on the installer/exe | Expected for an unsigned test build. Verify `SHA256SUMS.txt`, then "More info → Run anyway". |
 
 Please report back: what you clicked, the exact error text, and
@@ -282,12 +317,15 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    desligado, código recusado 401, pareamento bloqueado 429,
    biblioteca vazia), a mensagem do cliente explica o problema;
    siga esse texto primeiro.
-6. **Play:** use só para Xbox 360. SNES e GBA não têm suporte:
-   podem aparecer na lista, mas não há emulador para eles, e o
-   Play de hoje ainda entrega o arquivo ao Xenia, que não roda
-   esses jogos, então a abertura falha. Para Xbox 360: baixa o
-   Xenia se preciso, baixa o jogo para o cache com retomada,
-   confere o SHA-256 e só então abre o Xenia.
+6. **Play:** Xbox 360 roda pelo Xenia Canary. SNES e GBA rodam
+   pelo RetroArch, mas só se ele já estiver instalado nesta PC
+   (o cliente não baixa o RetroArch nem os cores
+   `snes9x_libretro.dll`/`mgba_libretro.dll`): sem RetroArch ou
+   sem o core, o Play falha com a mensagem que explica o que
+   falta. Para qualquer outro sistema, o Play falha com
+   "no emulator is configured for system ... yet". Em todos os
+   casos: baixa o jogo para o cache com retomada, confere o
+   SHA-256 e só então abre o emulador.
 7. **Metadados (opcional):** um arquivo `metadata.json` ao lado da
    biblioteca (`library\.retro-hub\metadata.json`, ou a variável
    `RETRO_HUB_METADATA_FILE`) pode trazer gênero, ano, desenvolvedor,
@@ -305,7 +343,8 @@ Limites desta primeira versão: o servidor escuta só em loopback
 **mesma PC**; para
 outra PC na LAN doméstica, um proxy na frente do servidor (sem
 suporte e sem proteção, HTTP puro, só LAN confiável, nunca
-internet). O Play abre só jogos de Xbox 360. Se a biblioteca
+internet). O Play abre Xbox 360 (Xenia) e SNES/GBA (RetroArch,
+se instalado). Se a biblioteca
 estiver vazia, siga a mensagem do cliente e confira o layout do
 passo 3. Nada disso foi testado ainda numa instalação Windows
 real nem com um Xenia de verdade. Se falhar, anote o erro exato,
