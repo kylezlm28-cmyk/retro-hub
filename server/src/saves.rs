@@ -245,26 +245,49 @@ pub async fn head(
     Ok(Json(manifest))
 }
 
-/// `GET /api/games/{id}/saves/latest/{index}` — one file of the
-/// latest version by index (never a client supplied path), streamed.
-pub async fn latest_file(
+/// All kept versions of a game, newest first (issue #6 history/
+/// restore slice): every machine's versions with their files, so
+/// the client can list history and pick one to restore. An empty
+/// list means the server has no save for this game yet.
+pub async fn versions(
     State(state): State<AppState>,
     headers: HeaderMap,
-    AxumPath((id, index)): AxumPath<(i64, usize)>,
-) -> ApiResult<Response> {
+    AxumPath(id): AxumPath<i64>,
+) -> ApiResult<Json<Vec<SaveManifest>>> {
     require_token(&state, &headers)?;
     load_game(&state, id).await?;
-    let row = head_row(&state.pool, id)
-        .await
-        .map_err(|e| internal(&e))?
-        .ok_or_else(|| err(StatusCode::NOT_FOUND, "no save yet"))?;
-    let manifest = manifest_of(&state.pool, &row)
+    let rows = sqlx::query_as::<_, VersionRow>(
+        "SELECT game_id, machine_id, version, played_unix, stored_unix \
+         FROM save_versions WHERE game_id = ? \
+         ORDER BY played_unix DESC, stored_unix DESC, machine_id DESC, version DESC",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| internal(&e))?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        out.push(
+            manifest_of(&state.pool, row)
+                .await
+                .map_err(|e| internal(&e))?,
+        );
+    }
+    Ok(Json(out))
+}
+
+/// Stream one file of one exact version (never a client supplied
+/// path): index into that version's manifest, canonicalized
+/// inside the saves root like the latest-file route.
+async fn file_response(state: &AppState, row: &VersionRow, index: usize) -> ApiResult<Response> {
+    let manifest = manifest_of(&state.pool, row)
         .await
         .map_err(|e| internal(&e))?;
     let Some(file) = manifest.files.get(index) else {
         return Err(err(StatusCode::NOT_FOUND, "file not found"));
     };
-    let root = saves_dir(&state);
+    let id = row.game_id;
+    let root = saves_dir(state);
     let candidate = version_dir(&root, id, &row.machine_id, row.version).join(&file.name);
     let canonical_root =
         fs::canonicalize(&root).map_err(|_| err(StatusCode::NOT_FOUND, "not found"))?;
@@ -294,6 +317,51 @@ pub async fn latest_file(
         h.insert(header::ETAG, v);
     }
     Ok(response)
+}
+
+/// `GET /api/games/{id}/saves/latest/{index}` — one file of the
+/// latest version by index (never a client supplied path), streamed.
+pub async fn latest_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((id, index)): AxumPath<(i64, usize)>,
+) -> ApiResult<Response> {
+    require_token(&state, &headers)?;
+    load_game(&state, id).await?;
+    let row = head_row(&state.pool, id)
+        .await
+        .map_err(|e| internal(&e))?
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "no save yet"))?;
+    file_response(&state, &row, index).await
+}
+
+/// `GET /api/games/{id}/saves/versions/{machine}/{version}/{index}`
+/// — one file of one exact kept version, for restore (issue #6
+/// history slice). The machine id is validated like an upload id
+/// and the version must exist; nothing here can escape the saves
+/// root (see `file_response`).
+pub async fn version_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((id, machine_id, version, index)): AxumPath<(i64, String, i64, usize)>,
+) -> ApiResult<Response> {
+    require_token(&state, &headers)?;
+    load_game(&state, id).await?;
+    if !valid_id(&machine_id) || version < 1 {
+        return Err(err(StatusCode::NOT_FOUND, "version not found"));
+    }
+    let row = sqlx::query_as::<_, VersionRow>(
+        "SELECT game_id, machine_id, version, played_unix, stored_unix \
+         FROM save_versions WHERE game_id = ? AND machine_id = ? AND version = ?",
+    )
+    .bind(id)
+    .bind(&machine_id)
+    .bind(version)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| internal(&e))?
+    .ok_or_else(|| err(StatusCode::NOT_FOUND, "version not found"))?;
+    file_response(&state, &row, index).await
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -945,6 +1013,85 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn versions_list_and_exact_version_download() {
+        let fx = fixture("history", Some("secret")).await;
+        // No saves yet: an empty list, still 200 behind the token.
+        let (status, body) = get(
+            &fx,
+            format!("/api/games/{}/saves/versions", fx.game_id),
+            Some("secret"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let list: Vec<SaveManifest> = serde_json::from_slice(&body).expect("empty list");
+        assert!(list.is_empty());
+        // And without the token it is gated like every saves route.
+        let (status, _) = get(
+            &fx,
+            format!("/api/games/{}/saves/versions", fx.game_id),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        // Two machines, one version each.
+        for (machine, upload_id, bytes, played) in [
+            ("mach-a", "up1", &b"a-bytes"[..], 1_700_000_000_i64),
+            ("mach-b", "up1", &b"b-bytes"[..], 1_700_100_000_i64),
+        ] {
+            assert_eq!(
+                upload(&fx, machine, upload_id, "game.srm", bytes, Some("secret")).await,
+                StatusCode::CREATED
+            );
+            let (status, _) = commit(
+                &fx,
+                machine,
+                upload_id,
+                played,
+                vec![info("game.srm", bytes)],
+                Some("secret"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+        }
+
+        // Newest played first, across machines.
+        let (status, body) = get(
+            &fx,
+            format!("/api/games/{}/saves/versions", fx.game_id),
+            Some("secret"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let list: Vec<SaveManifest> = serde_json::from_slice(&body).expect("versions list");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].machine_id, "mach-b");
+        assert_eq!(list[0].version, 1);
+        assert_eq!(list[0].files[0].sha256, sha256_hex(b"b-bytes"));
+        assert_eq!(list[1].machine_id, "mach-a");
+
+        // The exact older version downloads its own bytes, not the head's.
+        let (status, bytes) = get(
+            &fx,
+            format!("/api/games/{}/saves/versions/mach-a/1/0", fx.game_id),
+            Some("secret"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(bytes, b"a-bytes");
+
+        // Unknown version, unknown machine and bad index are 404.
+        for uri in [
+            format!("/api/games/{}/saves/versions/mach-a/9/0", fx.game_id),
+            format!("/api/games/{}/saves/versions/mach-z/1/0", fx.game_id),
+            format!("/api/games/{}/saves/versions/mach-a/1/9", fx.game_id),
+        ] {
+            let (status, _) = get(&fx, uri.clone(), Some("secret")).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        }
     }
 
     #[tokio::test]

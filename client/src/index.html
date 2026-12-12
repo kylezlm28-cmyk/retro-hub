@@ -342,8 +342,8 @@
       </div>
     </div>
     <!-- Game options sheet (issue #105, #79 slice 6): X on a
-         focused game. Play/Download, Saves (read-only list),
-         Information, and Remove from this device. Remove asks
+         focused game. Play/Download, Saves (local list, server
+         versions and restore), Information, and Remove. Remove asks
          first (Keep focused by default) and deletes only the
          downloaded copy in this PC's cache; saves stay. -->
     <div id="options-sheet" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="options-title" hidden>
@@ -364,7 +364,19 @@
           <p id="saves-sub" class="options-sub"></p>
           <div id="saves-list"></div>
           <p id="saves-empty" class="saves-empty" hidden>No saves found on this device.</p>
-          <p class="option-note">Saves are read-only here. Nothing can be deleted yet.</p>
+          <h3 id="saves-versions-title" class="saves-heading">Versions on the server</h3>
+          <div id="saves-versions-list" class="options-rows"></div>
+          <p id="saves-versions-empty" class="saves-empty" hidden>No saved versions on the server yet.</p>
+          <p id="saves-versions-error" class="saves-empty" role="alert" hidden></p>
+          <div id="saves-restore-confirm" hidden>
+            <p id="saves-restore-sub" class="options-sub"></p>
+            <div class="options-rows">
+              <button id="saves-restore-cancel" class="option-row" type="button"><span>Cancel</span></button>
+              <button id="saves-restore-confirm-btn" class="option-row" type="button"><span>Restore</span></button>
+            </div>
+            <p class="option-note">Your current save is backed up first, and the restored save is kept as a new version on the server. Nothing is deleted from the server.</p>
+          </div>
+          <p class="option-note">Restoring replaces this PC's save with the chosen version.</p>
           <button id="saves-back" class="option-row" type="button"><span>Back</span></button>
         </div>
         <div id="options-info-view" hidden>

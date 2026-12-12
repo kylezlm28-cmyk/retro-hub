@@ -325,7 +325,7 @@ test("Downloads screen is wired: Y opens, R only refreshes, actions ride the mov
   assert.ok(js.includes("RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)") && js.includes("void openDownloads();"), "openDownloads guards on the launch view");
 });
 
-test("game options sheet (X): rows, gated remove, read-only saves (#105, #79 slice 6)", () => {
+test("game options sheet (X): rows, gated remove, saves and restore (#105, #79 slice 6)", () => {
   const sheet = html.slice(html.indexOf('id="options-sheet"'), html.indexOf('<script src="nav.js">'));
   assert.ok(sheet.includes('role="dialog" aria-modal="true"'), "sheet is a modal dialog");
   assert.ok(sheet.includes('id="opt-play"') && sheet.includes('id="opt-saves"') && sheet.includes('id="opt-info"'), "Play/Saves/Information rows exist");
@@ -336,8 +336,19 @@ test("game options sheet (X): rows, gated remove, read-only saves (#105, #79 sli
   assert.ok(sheet.includes("Only a downloaded copy can be removed from this device."), "plain gate note on remove");
   // Nothing in the sheet deletes: no Delete/Delete-save control at all.
   assert.ok(!sheet.includes("Delete"), "no delete wording or button in the sheet");
-  assert.ok(sheet.includes("read-only"), "saves view says read-only");
   assert.ok(sheet.includes('id="saves-list"') && sheet.includes('id="saves-empty"'), "saves list + empty state");
+  // History slice (issue #6): server versions list + restore
+  // confirm inside the same Saves view, Cancel focused first.
+  assert.ok(sheet.includes('id="saves-versions-list"'), "versions list slot");
+  assert.ok(sheet.includes('id="saves-restore-confirm"'), "restore confirm slot");
+  assert.ok(
+    sheet.indexOf('id="saves-restore-cancel"') < sheet.indexOf('id="saves-restore-confirm-btn"'),
+    "Cancel row comes before Restore in the confirm",
+  );
+  assert.ok(js.includes('invoke("list_save_versions", { gameId: game.id })'), "versions come from the Rust list");
+  assert.ok(js.includes('invoke("restore_save_version"'), "restore goes through the Rust command");
+  assert.ok(js.includes("restoreConfirmOpen") && js.includes("saveVersionsError[game.id]"), "restore state + honest error line wired");
+  assert.ok(js.includes('case "list_save_versions"') && js.includes('case "restore_save_version"'), "preview mock serves both commands");
   // Library legend gained the real X Options binding.
   const lib = html.slice(html.indexOf('id="screen-library"'), html.indexOf('id="notice"'));
   assert.ok(lib.includes('aria-label="X"') && lib.includes("> Options</span>"), "library legend X Options item");
