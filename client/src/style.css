@@ -1341,15 +1341,38 @@ button.menu-row .row-value { margin-left: auto; }
 /* About pane budget (issue #88): the update block must fit the
    fixed surface. Compact rows, clamped notes/detail, and the
    disclaimer yields while notes/detail/progress are showing. */
-.menu-pane[data-pane="about"] .pane-head { margin-bottom: calc(12 * var(--u)); }
-.menu-pane[data-pane="about"] .menu-row { min-height: calc(56 * var(--u)); }
+.menu-pane[data-pane="about"] .pane-head { margin-bottom: calc(12 * var(--u)); min-height: 0; }
+.menu-pane[data-pane="about"] .menu-row { min-height: calc(52 * var(--u)); }
 .menu-pane[data-pane="about"] .panel-bottom { margin-top: calc(16 * var(--u)); }
 #update-notes, #update-detail {
   overflow-wrap: anywhere;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+#update-notes { -webkit-line-clamp: 2; }
+#update-detail { -webkit-line-clamp: 3; }
+/* The help line must never paint over the About buttons (QA on
+   #91): while About is open the surface grows, the pane flexes,
+   and the help line takes reserved flow space at the bottom
+   instead of floating over the pane content. */
+.menu-surface:has(.menu-pane[data-pane="about"]:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  height: calc(700 * var(--u));
+}
+.menu-surface:has(.menu-pane[data-pane="about"]:not([hidden])) .menu-pane[data-pane="about"] {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.menu-surface:has(.menu-pane[data-pane="about"]:not([hidden])) .menu-help {
+  position: static;
+  margin-top: calc(16 * var(--u));
+  flex: none;
+  /* Stay clear of the Saved/Save-settings row at the surface's
+     bottom right instead of running underneath it. */
+  max-width: calc(640 * var(--u));
+  overflow-wrap: anywhere;
 }
 .menu-pane[data-pane="about"]:has(#update-notes:not([hidden])) #update-disclaimer,
 .menu-pane[data-pane="about"]:has(#update-detail:not([hidden])) #update-disclaimer,

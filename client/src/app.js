@@ -1640,7 +1640,7 @@ function openMenu(mode = "settings") {
   menuNav.hidden = mode === "profile";
   menu.querySelector(".profile-identity").hidden = mode !== "profile";
   saveButton.textContent = mode === "profile" ? "Save profile" : "Save settings";
-  setCategory(mode === "profile" ? "profile" : "server", false);
+  setCategory(mode === "profile" || mode === "about" ? mode : "server", false);
   showScreen("settings", "deeper");
 }
 

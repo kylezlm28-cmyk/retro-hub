@@ -35,9 +35,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      # Version source of truth (issue #88): tauri.conf.json. A tag
-      # whose core differs would ship an installer that looks older
-      # or newer than it is, so tag builds fail fast instead.
+      # Version source of truth (issue #88): tauri.conf.json must
+      # match the workspace Cargo.toml version (the updater compares
+      # against CARGO_PKG_VERSION) and, on tag builds, the tag core.
+      # A drift ships an installer that looks older or newer than it
+      # is, so tag builds fail fast instead.
       - name: check tag matches app version (tag builds)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -46,8 +48,9 @@ jobs:
         run: |
           $tagCore = ($env:TAG -replace '^v', '' -split '-')[0]
           $appVersion = (Get-Content client/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ($tagCore -ne $appVersion) {
-            throw "Tag $env:TAG (core $tagCore) != app version $appVersion in client/src-tauri/tauri.conf.json. Bump both together, then re-tag."
+          $cargoVersion = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if ($tagCore -ne $appVersion -or $tagCore -ne $cargoVersion) {
+            throw "Tag $env:TAG (core $tagCore) != app version $appVersion (tauri.conf.json) / $cargoVersion (Cargo.toml). Bump them together, then re-tag."
           }
           Write-Host "Tag $env:TAG matches app version $appVersion"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -66,8 +69,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist-windows | Out-Null
           Copy-Item target\release\retro-hub-server.exe dist-windows\
-          $installer = Get-ChildItem -Path target\release\bundle\nsis,client\src-tauri\target\release\bundle\nsis -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $installer) { throw 'NSIS installer not found under target/release/bundle/nsis' }
+          $appVersion = (Get-Content client/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $installers = @(Get-ChildItem -Path target\release\bundle\nsis,client\src-tauri\target\release\bundle\nsis -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*_$appVersion*" })
+          if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer for version $appVersion under target/release/bundle/nsis, found $($installers.Count): $($installers.Name -join ', ')" }
+          $installer = $installers[0]
           Copy-Item $installer.FullName dist-windows\
           # GitHub renames spaces to dots in asset names on upload;
           # publish under the dotted name so SHA256SUMS.txt (written

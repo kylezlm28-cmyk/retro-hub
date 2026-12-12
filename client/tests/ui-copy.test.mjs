@@ -164,6 +164,7 @@ test("updates never take over the home screen; only the top-bar icon speaks (#88
   assert.ok(js.includes("updateBtn.hidden = true"), "icon hidden when current/unavailable");
   assert.ok(js.includes("topItems = () => [systemBtn, profileBtn, updateBtn, settingsBtn]"), "icon reachable in the top-bar focus order");
   assert.ok(js.includes('openMenu("about")'), "icon opens Settings About");
+  assert.ok(js.includes('setCategory(mode === "profile" || mode === "about" ? mode : "server", false)'), "openMenu passes about through instead of falling back to server (#91 QA high)");
   assert.ok(css.includes('#topbar .update-btn[data-state="busy"]'), "busy icon state");
   assert.ok(css.includes('#topbar .update-btn[data-state="done"] .update-check'), "done icon state");
   assert.ok(css.includes('.menu-pane[data-pane="about"] .menu-row'), "compact About rows");

@@ -412,9 +412,11 @@ fn asset_names_match(entry: &str, file_name: &str) -> bool {
 /// `SHA256SUMS.txt` body (`<hash>  <name>` lines; a `*` binary
 /// marker before the name is tolerated). The name is the rest of
 /// the line after the hash, so names containing spaces parse as
-/// one name. An exact-name entry wins; normalized matches must
-/// agree on a single hash or the lookup refuses (None) instead
-/// of guessing.
+/// one name. An exact-name entry wins over normalized matches;
+/// that cannot bypass the hash check because the returned hash
+/// is still compared exactly against the downloaded bytes.
+/// Normalized matches must agree on a single hash or the lookup
+/// refuses (None) instead of guessing.
 fn parse_checksums(text: &str, file_name: &str) -> Option<String> {
     let mut normalized: Option<String> = None;
     for line in text.lines() {
