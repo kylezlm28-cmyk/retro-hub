@@ -121,14 +121,16 @@ fn has_link_attributes(attrs: u32) -> bool {
     attrs & 0x400 != 0 || (attrs >> 16) & 0o170000 == 0o120000
 }
 
-/// One pinned download, streamed to `tmp_path` under the size cap
-/// and SHA-256-verified before return. On any failure the temp
-/// file is deleted and nothing was extracted. `stage` names the
-/// download in progress events ("emulator" / "cores").
+/// One pinned download, streamed to `tmp_path` under the size cap,
+/// checked against the pinned byte size and SHA-256 before
+/// return. On any failure the temp file is deleted and nothing
+/// was extracted. `stage` names the download in progress events
+/// ("emulator" / "cores").
 #[allow(clippy::too_many_arguments)]
 async fn download_pinned(
     url: &str,
     sha256: &str,
+    expected_bytes: u64,
     label: &str,
     tmp_path: &Path,
     stage: &str,
@@ -196,6 +198,12 @@ async fn download_pinned(
     if too_large {
         tokio::fs::remove_file(tmp_path).await.ok();
         return Err(oversized_download_error(label, downloaded));
+    }
+    if downloaded != expected_bytes {
+        tokio::fs::remove_file(tmp_path).await.ok();
+        return Err(format!(
+            "{label} download has {downloaded} bytes, not the pinned {expected_bytes}; nothing was installed"
+        ));
     }
     if let Err(e) = xenia::verify_sha256(tmp_path, sha256) {
         tokio::fs::remove_file(tmp_path).await.ok();
@@ -420,6 +428,7 @@ pub async fn install(
         download_pinned(
             RETROARCH_URL,
             RETROARCH_SHA256,
+            RETROARCH_BYTES,
             "RetroArch",
             &tmp,
             "emulator",
@@ -463,6 +472,7 @@ pub async fn install(
         download_pinned(
             CORES_URL,
             CORES_SHA256,
+            CORES_BYTES,
             "emulator cores",
             &tmp,
             "cores",
