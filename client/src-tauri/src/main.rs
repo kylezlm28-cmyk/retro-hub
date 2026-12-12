@@ -289,6 +289,20 @@ async fn show_update_file(path: String) -> Result<(), String> {
     update::show_in_folder(&path)
 }
 
+/// Slice 2 (issue #35): start the exact downloaded installer,
+/// after Rust re-verifies its SHA-256 against the download-time
+/// hash, then close the app so the installer can replace files.
+/// Only ever reached from the UI's explicit Install-now confirm;
+/// nothing calls this automatically. A plain Rust command like
+/// the other update commands, so no new Tauri capability is
+/// needed for it.
+#[tauri::command]
+fn install_update(app: AppHandle, path: String, sha256: String) -> Result<(), String> {
+    update::install(&path, &sha256)?;
+    app.exit(0);
+    Ok(())
+}
+
 /// Settings button: fetch Xenia Canary now (the same automatic
 /// install Play performs when no valid Xenia path is set).
 #[tauri::command]
@@ -629,7 +643,8 @@ fn main() {
             pair_server,
             check_for_update,
             download_update,
-            show_update_file
+            show_update_file,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Retro Hub");

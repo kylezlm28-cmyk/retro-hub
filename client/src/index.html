@@ -259,6 +259,7 @@
                 <button type="button" class="menu-action" id="update-check">Check for updates</button>
                 <button type="button" class="menu-action" id="update-download" hidden>Download update</button>
                 <button type="button" class="menu-action" id="update-show" hidden>Show downloaded installer</button>
+                <button type="button" class="menu-action" id="update-install" hidden>Install now</button>
               </div>
               <p class="pane-note" id="update-disclaimer">Retro Hub never installs an update by itself. Test builds are unsigned, so Windows may warn.</p>
             </section>
@@ -391,6 +392,23 @@
           <button id="remove-confirm" class="option-row" type="button"><span>Remove</span></button>
         </div>
         <p class="option-note">Only the downloaded copy on this PC is deleted. Nothing on the server changes, and your saves are not touched. You can download it again.</p>
+        <footer class="console-legend" aria-label="Controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        </footer>
+      </div>
+    </div>
+    <!-- Update install confirm (issue #35 slice 2): explicit
+         confirm, Later focused first; nothing installs silently. -->
+    <div id="update-install-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="update-install-title" hidden>
+      <div class="options-panel dialog-panel">
+        <h2 id="update-install-title">Install now?</h2>
+        <p id="update-install-sub" class="options-sub"></p>
+        <div class="options-rows">
+          <button id="update-install-later" class="option-row" type="button"><span>Later</span></button>
+          <button id="update-install-confirm" class="option-row" type="button"><span>Install now</span></button>
+        </div>
+        <p class="option-note">Retro Hub closes and the installer runs. The file is checked again before it starts. Builds are unsigned, so Windows may warn. Nothing is installed until you choose Install now.</p>
         <footer class="console-legend" aria-label="Controls">
           <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
           <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
