@@ -214,6 +214,69 @@
     }
   }
 
+  // Launch steps (issue #94, slice 7 of #79), as words on the
+  // existing play_game progress events: Preparing covers emulator
+  // and game downloads, Checking starts the moment the progress
+  // text says it, Opening is any later progress after checking
+  // finished (the backend emits nothing between verify and spawn
+  // today, so the view closes from Checking straight to Started).
+  const LAUNCH_STEPS = ["Preparing", "Checking the game files", "Opening the emulator"];
+
+  function launchStepFor(job) {
+    if (!job) return 0;
+    const text = typeof job.text === "string" ? job.text : "";
+    if (/^Opening/.test(text)) return 2;
+    if (job.seenChecking && !/^Checking/.test(text)) return 2;
+    if (/^Checking/.test(text)) return 1;
+    return 0;
+  }
+
+  // Full-screen state icon selection (issue #94): the notice
+  // screen shows exactly one SVG per state kind. Unknown kinds
+  // fall back to the generic alert, never to nothing.
+  function noticeIconFor(kind) {
+    switch (kind) {
+      case "empty": return "folder";
+      case "unreachable": return "offline";
+      case "token_missing": return "link";
+      case "unauthorized": return "lock";
+      case "unavailable": return "lock";
+      case "loading": return "clock";
+      default: return "alert";
+    }
+  }
+
+  // Launch-failure copy (issue #94): the plain reassurance first,
+  // the backend's own error text second (only when there is one).
+  // "The game did not start" covers download/verify failures too,
+  // not only the final emulator spawn. "Library and saves" because a
+  // failed download/install can leave a partial cached copy behind;
+  // the library and the saves are untouched in every path (#94 QA).
+  function launchFailureCopy(errorText) {
+    const detail = typeof errorText === "string" ? errorText.trim() : "";
+    return {
+      message: "The game did not start. Your library and saves are safe.",
+      detail: detail && detail !== "Could not start: " ? detail : "",
+    };
+  }
+
+  // Modal launch view (issue #94, QA): while #launch-view is visible
+  // it sits over every screen, so Tab and the pad Menu/Start button
+  // must not open Settings underneath it. While the steps run there
+  // is nothing to focus, so Tab is ignored; on the failure view Tab
+  // traps between its two buttons (Try again / Back). A hidden
+  // launch view intercepts nothing (null: normal Tab/Menu handling).
+  function launchTabAction(state) {
+    if (!state || !state.launchVisible) return null;
+    return state.failureOpen ? "trap" : "ignore";
+  }
+
+  // Whether the visible launch view blocks opening Settings/Profile
+  // (keyboard Tab, pad Menu, or a still-focused top-bar button).
+  function settingsBlockedByLaunch(launchVisible) {
+    return !!launchVisible;
+  }
+
   // Game image source the UI may actually render (issue #21): the
   // Rust shell inlines server cover/art bytes as data: URLs (blob:
   // is allowed by the CSP too), so only those schemes may reach an
@@ -360,6 +423,12 @@
     nextVolumeStep,
     musicGain,
     loadErrorCopy,
+    LAUNCH_STEPS,
+    launchStepFor,
+    noticeIconFor,
+    launchFailureCopy,
+    launchTabAction,
+    settingsBlockedByLaunch,
     displayImageSrc,
   };
 
