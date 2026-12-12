@@ -449,6 +449,7 @@ test("preview mock saves: uncached games have none, like the real command (#108)
   assert.ok(mock.includes("game.cached !== true"), "mock returns no saves for an uncached game");
   assert.ok(mock.includes('game.system_id !== "snes" && game.system_id !== "gba"'), "mock samples stay RetroArch-only");
   assert.ok(mock.includes('game.system_id !== "gb" && game.system_id !== "gbc"'), "mock samples cover GB/GBC (#119)");
+  assert.ok(mock.includes('game.system_id !== "nds"'), "mock samples cover DS (#26)");
 });
 
 test("OSK legend: adaptive Done glyphs and the Space keycap (#81, #108)", () => {
@@ -590,5 +591,5 @@ test("RetroArch auto-install progress rides the launch view (#127)", () => {
   assert.ok(js.includes('"Downloading emulator cores"'), "launch detail names the cores download");
   assert.ok(js.includes('p.stage === "cores"'), "stage picks the cores wording");
   assert.ok(js.includes('mockEmit("retroarch-progress"'), "preview mock serves the same event");
-  assert.ok(js.includes('["snes", "gba", "gb", "gbc"].includes(game.system_id)'), "mock installs only for RetroArch systems");
+  assert.ok(js.includes('["snes", "gba", "gb", "gbc", "nds"].includes(game.system_id)'), "mock installs only for RetroArch systems (incl. DS, #26)");
 });

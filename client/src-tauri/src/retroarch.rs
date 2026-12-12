@@ -71,10 +71,14 @@ pub const CORES_SHA256: &str = "86b871e11b9b4772ac644b40a38f2c8e9449da1f355eae7d
 pub const CORES_BYTES: u64 = 229_761_684;
 
 /// The only cores this client launches (see
-/// `launch::retroarch_core_for_system`): both are taken from one
+/// `launch::retroarch_core_for_system`): all are taken from one
 /// cores-bundle download, so a later SNES or Game Boy Play never
 /// downloads the bundle again.
-pub const PINNED_CORES: [&str; 2] = ["snes9x_libretro.dll", "mgba_libretro.dll"];
+pub const PINNED_CORES: [&str; 3] = [
+    "snes9x_libretro.dll",
+    "mgba_libretro.dll",
+    "melonds_libretro.dll",
+];
 
 /// Root folder inside both pinned archives.
 const ARCHIVE_ROOT: &str = "RetroArch-Win64";
@@ -85,7 +89,7 @@ const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 /// RetroArch.7z really extracts to ~542 MiB; anything near this
 /// cap is a zip bomb, not an emulator.
 const MAX_EXTRACTED_BYTES: u64 = 768 * 1024 * 1024;
-/// The two written cores really total ~5.5 MiB.
+/// The three written cores really total ~9 MiB.
 const MAX_CORE_BYTES: u64 = 64 * 1024 * 1024;
 /// RetroArch.7z really has 15,646 entries; the cores bundle 199.
 const MAX_ENTRIES: usize = 50_000;
@@ -756,7 +760,14 @@ mod tests {
             );
         }
         assert_ne!(RETROARCH_SHA256, CORES_SHA256);
-        assert_eq!(PINNED_CORES, ["snes9x_libretro.dll", "mgba_libretro.dll"]);
+        assert_eq!(
+            PINNED_CORES,
+            [
+                "snes9x_libretro.dll",
+                "mgba_libretro.dll",
+                "melonds_libretro.dll"
+            ]
+        );
         // The pinned cores are exactly the cores launch can ask for.
         assert_eq!(
             launch::retroarch_core_for_system("snes"),
@@ -768,6 +779,10 @@ mod tests {
                 Some(PINNED_CORES[1])
             );
         }
+        assert_eq!(
+            launch::retroarch_core_for_system("nds"),
+            Some(PINNED_CORES[2])
+        );
     }
 
     #[test]
@@ -879,13 +894,14 @@ mod tests {
             &[
                 ("RetroArch-Win64/cores/snes9x_libretro.dll", b"snes core"),
                 ("RetroArch-Win64/cores/mgba_libretro.dll", b"gba core"),
+                ("RetroArch-Win64/cores/melonds_libretro.dll", b"ds core"),
                 ("RetroArch-Win64/cores/other_libretro.dll", b"unwanted"),
                 ("RetroArch-Win64/retroarch.exe", b"not a core"),
             ],
         );
         let dest = base.join("cores-out");
         let written = extract_7z_cores(&archive, &dest, &PINNED_CORES).expect("extract cores");
-        assert_eq!(written.len(), 2, "both pinned cores written: {written:?}");
+        assert_eq!(written.len(), 3, "all pinned cores written: {written:?}");
         assert_eq!(
             std::fs::read(dest.join("snes9x_libretro.dll")).expect("snes"),
             b"snes core"
@@ -893,6 +909,10 @@ mod tests {
         assert_eq!(
             std::fs::read(dest.join("mgba_libretro.dll")).expect("mgba"),
             b"gba core"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("melonds_libretro.dll")).expect("nds"),
+            b"ds core"
         );
         assert!(
             !dest.join("other_libretro.dll").exists(),
