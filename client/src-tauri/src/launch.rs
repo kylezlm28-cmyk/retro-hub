@@ -223,6 +223,10 @@ pub fn retroarch_core_for_system(system_id: &str) -> Option<&'static str> {
         // mGBA covers the whole Game Boy family (issue #119):
         // one already-installed core, no new download source.
         "gba" | "gb" | "gbc" => Some("mgba_libretro.dll"),
+        // melonDS from the same pinned cores bundle (issue #26);
+        // its BIOS/firmware files are optional in the core info,
+        // so none are bundled or fetched.
+        "nds" => Some("melonds_libretro.dll"),
         _ => None,
     }
 }
@@ -942,6 +946,10 @@ mod tests {
         assert_eq!(retroarch_core_for_system("gba"), Some("mgba_libretro.dll"));
         assert_eq!(retroarch_core_for_system("gb"), Some("mgba_libretro.dll"));
         assert_eq!(retroarch_core_for_system("gbc"), Some("mgba_libretro.dll"));
+        assert_eq!(
+            retroarch_core_for_system("nds"),
+            Some("melonds_libretro.dll")
+        );
         assert_eq!(retroarch_core_for_system("xbox360"), None);
         assert_eq!(retroarch_core_for_system("ps2"), None);
 

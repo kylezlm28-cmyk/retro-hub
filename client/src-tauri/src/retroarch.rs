@@ -71,10 +71,14 @@ pub const CORES_SHA256: &str = "86b871e11b9b4772ac644b40a38f2c8e9449da1f355eae7d
 pub const CORES_BYTES: u64 = 229_761_684;
 
 /// The only cores this client launches (see
-/// `launch::retroarch_core_for_system`): both are taken from one
+/// `launch::retroarch_core_for_system`): all are taken from one
 /// cores-bundle download, so a later SNES or Game Boy Play never
 /// downloads the bundle again.
-pub const PINNED_CORES: [&str; 2] = ["snes9x_libretro.dll", "mgba_libretro.dll"];
+pub const PINNED_CORES: [&str; 3] = [
+    "snes9x_libretro.dll",
+    "mgba_libretro.dll",
+    "melonds_libretro.dll",
+];
 
 /// Root folder inside both pinned archives.
 const ARCHIVE_ROOT: &str = "RetroArch-Win64";
@@ -85,7 +89,7 @@ const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 /// RetroArch.7z really extracts to ~542 MiB; anything near this
 /// cap is a zip bomb, not an emulator.
 const MAX_EXTRACTED_BYTES: u64 = 768 * 1024 * 1024;
-/// The two written cores really total ~5.5 MiB.
+/// The three written cores really total ~9 MiB.
 const MAX_CORE_BYTES: u64 = 64 * 1024 * 1024;
 /// RetroArch.7z really has 15,646 entries; the cores bundle 199.
 const MAX_ENTRIES: usize = 50_000;
@@ -630,14 +634,24 @@ fn newest_preserved_mtime(aside: &Path) -> std::time::SystemTime {
     best.unwrap_or(std::time::SystemTime::UNIX_EPOCH)
 }
 
+/// A parked folder's own modification time: set when the folder
+/// was last changed in place, before it was renamed aside — the
+/// parking-time tiebreak when preserved-file times tie.
+fn folder_modified(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::symlink_metadata(p)
+        .ok()
+        .and_then(|m| m.modified().ok())
+}
+
 /// Merge any parked previous installs back into the managed
 /// folder. Runs at app startup and at the start of every install,
 /// so a swap interrupted between the renames still ends with the
 /// player's saves in place. Newest parked folder first (#129 QA
 /// follow-up): when two parked folders hold a save with the same
 /// name, the copy from the folder with the newest preserved-file
-/// modification time (then the highest sequence number) is the
-/// one merged in and used; the older copy stays on disk in its
+/// modification time is the one merged in and used; ties break
+/// by the parked folder's own modification (parking) time, then
+/// by sequence number. The older copy stays on disk in its
 /// parked folder (pruning never touches saves/).
 pub fn restore_parked(emulators_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(emulators_dir) else {
@@ -655,6 +669,7 @@ pub fn restore_parked(emulators_dir: &Path) {
     parked.sort_by(|a, b| {
         newest_preserved_mtime(b)
             .cmp(&newest_preserved_mtime(a))
+            .then_with(|| folder_modified(b).cmp(&folder_modified(a)))
             .then_with(|| {
                 let (ka, kb) = (
                     a.file_name().map(parked_sequence).unwrap_or(1),
@@ -930,7 +945,14 @@ mod tests {
             );
         }
         assert_ne!(RETROARCH_SHA256, CORES_SHA256);
-        assert_eq!(PINNED_CORES, ["snes9x_libretro.dll", "mgba_libretro.dll"]);
+        assert_eq!(
+            PINNED_CORES,
+            [
+                "snes9x_libretro.dll",
+                "mgba_libretro.dll",
+                "melonds_libretro.dll"
+            ]
+        );
         // The pinned cores are exactly the cores launch can ask for.
         assert_eq!(
             launch::retroarch_core_for_system("snes"),
@@ -942,6 +964,10 @@ mod tests {
                 Some(PINNED_CORES[1])
             );
         }
+        assert_eq!(
+            launch::retroarch_core_for_system("nds"),
+            Some(PINNED_CORES[2])
+        );
     }
 
     #[test]
@@ -1053,13 +1079,14 @@ mod tests {
             &[
                 ("RetroArch-Win64/cores/snes9x_libretro.dll", b"snes core"),
                 ("RetroArch-Win64/cores/mgba_libretro.dll", b"gba core"),
+                ("RetroArch-Win64/cores/melonds_libretro.dll", b"ds core"),
                 ("RetroArch-Win64/cores/other_libretro.dll", b"unwanted"),
                 ("RetroArch-Win64/retroarch.exe", b"not a core"),
             ],
         );
         let dest = base.join("cores-out");
         let written = extract_7z_cores(&archive, &dest, &PINNED_CORES).expect("extract cores");
-        assert_eq!(written.len(), 2, "both pinned cores written: {written:?}");
+        assert_eq!(written.len(), 3, "all pinned cores written: {written:?}");
         assert_eq!(
             std::fs::read(dest.join("snes9x_libretro.dll")).expect("snes"),
             b"snes core"
@@ -1067,6 +1094,10 @@ mod tests {
         assert_eq!(
             std::fs::read(dest.join("mgba_libretro.dll")).expect("mgba"),
             b"gba core"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("melonds_libretro.dll")).expect("nds"),
+            b"ds core"
         );
         assert!(
             !dest.join("other_libretro.dll").exists(),
@@ -1087,6 +1118,21 @@ mod tests {
             None
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Stamp a file with an exact modification time so ordering
+    /// tests never depend on the kernel clock tick between two
+    /// writes in the same test (#135 QA follow-up).
+    fn set_mtime(path: &Path, unix_secs: u64) {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("open for stamp");
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(unix_secs)),
+        )
+        .expect("stamp mtime");
     }
 
     fn aside_dirs(parent: &Path) -> Vec<PathBuf> {
@@ -1328,9 +1374,13 @@ mod tests {
         std::fs::write(final_dir.join("retroarch.exe"), b"exe").expect("exe");
         let older = base.join(".retroarch-old-1.22.2");
         let newer = base.join(".retroarch-old-1.22.2-2");
-        for (dir, bytes) in [(&older, b"older save" as &[u8]), (&newer, b"newer save")] {
+        for (dir, bytes, stamp) in [
+            (&older, b"older save" as &[u8], 1_700_000_000),
+            (&newer, b"newer save", 1_700_000_100),
+        ] {
             std::fs::create_dir_all(dir.join("saves")).expect("parked saves");
             std::fs::write(dir.join("saves/Game.srm"), bytes).expect("parked srm");
+            set_mtime(&dir.join("saves/Game.srm"), stamp);
         }
         assert_eq!(
             parked_sequence(older.file_name().expect("name")),
@@ -1387,11 +1437,15 @@ mod tests {
         std::fs::create_dir_all(final_dir.join("saves")).expect("empty saves");
         let older = base.join(".retroarch-old-1.22.2-2");
         let newer = base.join(".retroarch-old-1.22.2");
-        // Written in real order: older folder first, newer second.
+        // Written in real order: older folder first, newer second,
+        // with distinct mtimes stamped explicitly (two writes in
+        // one test can share a kernel clock tick on Linux).
         std::fs::create_dir_all(older.join("saves")).expect("older saves");
         std::fs::write(older.join("saves/Game.srm"), b"older save").expect("older srm");
+        set_mtime(&older.join("saves/Game.srm"), 1_700_000_000);
         std::fs::create_dir_all(newer.join("saves")).expect("newer saves");
         std::fs::write(newer.join("saves/Game.srm"), b"newer save").expect("newer srm");
+        set_mtime(&newer.join("saves/Game.srm"), 1_700_000_100);
 
         restore_parked(&base);
 
