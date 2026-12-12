@@ -2540,7 +2540,7 @@ function openOptionsForFocused() {
 
 function closeOptionsSheet() {
   if (!optionsOpen) return;
-  if (removeConfirmOpen) { removeConfirmOpen = false; removeConfirmEl.hidden = true; }
+  if (removeConfirmOpen) { removeConfirmOpen = false; removeConfirmEl.hidden = true; removeConfirmBusy = false; }
   optionsOpen = false;
   optionsSheetEl.hidden = true;
   optionsGame = null;
@@ -2649,6 +2649,11 @@ function closeRemoveConfirm() {
   if (!removeConfirmOpen) return;
   removeConfirmOpen = false;
   removeConfirmEl.hidden = true;
+  // Closing while the deletion invoke is still pending must not
+  // leave the busy flag set: the next open could never confirm.
+  // (The pending invoke is idempotent in Rust and its finally
+  // clears the flag again when it settles.)
+  removeConfirmBusy = false;
   optRemoveBtn.focus();
 }
 

@@ -19,7 +19,7 @@
 //! later resume (or Play) continues from it through the existing
 //! resume-by-size logic in `library::download_file` (untouched).
 //! "Clear" only removes the list entry. Destructive paths stay
-//! the pre-existing hash-mismatch cache throwaway in main.rs
+//! the save-guarded hash-mismatch cache throwaway in main.rs
 //! and the guarded remove-from-device command above.
 
 use serde::Serialize;

@@ -381,6 +381,12 @@ test("remove from this device: Keep-first confirm, cache-only delete, gated (#79
   assert.ok(js.includes("game.cached = false;"), "success marks the copy gone locally");
   assert.ok(js.includes("Your saves were not touched."), "success status line is plain");
   assert.ok(js.includes("downloadsJobs = downloadsJobs.filter((j) => j.gameId !== game.id);"), "stale finished job cleared locally after removal");
+  // Closing the confirm while the invoke is pending resets the
+  // busy flag, so a reopened confirm is never stuck unconfirmable.
+  const closeConfirm = js.slice(js.indexOf("function closeRemoveConfirm"), js.indexOf("function moveRemoveConfirmFocus"));
+  assert.ok(closeConfirm.includes("removeConfirmBusy = false;"), "closing the confirm resets its busy flag");
+  const closeSheet = js.slice(js.indexOf("function closeOptionsSheet"), js.indexOf("function optionsStepBack"));
+  assert.ok(closeSheet.includes("removeConfirmBusy = false;"), "closing the sheet over the confirm resets its busy flag");
 });
 
 test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", () => {

@@ -83,13 +83,78 @@ pub fn absolutize(path: &Path) -> PathBuf {
     out
 }
 
+/// Whether a file name (already lowercased) is a save/state file
+/// RetroArch or a core may write beside the ROM: the common
+/// `.srm`/`.sram`/`.sav`, battery/header variants (`.eep`, `.sra`,
+/// `.fla`, `.mpk`, `.rtc`, `.nv`, `.dsv`), savestates (`.state`,
+/// `.state.auto`, `.state1`–`.state9`). Shared by every path that
+/// deletes a cache folder so none of them can take saves with it.
+fn is_save_file_name(lower_name: &str) -> bool {
+    const SUFFIXES: &[&str] = &[
+        ".srm",
+        ".sram",
+        ".sav",
+        ".eep",
+        ".sra",
+        ".fla",
+        ".mpk",
+        ".rtc",
+        ".nv",
+        ".dsv",
+        ".state",
+        ".state.auto",
+        ".state1",
+        ".state2",
+        ".state3",
+        ".state4",
+        ".state5",
+        ".state6",
+        ".state7",
+        ".state8",
+        ".state9",
+    ];
+    SUFFIXES.iter().any(|s| lower_name.ends_with(s))
+}
+
 /// Delete one game's cache folder (used on hash mismatch so the
 /// next Play downloads clean instead of re-hashing corrupt files).
+/// A folder holding save/state files (save-in-content-directory
+/// configs write them beside the ROM) loses only its non-save
+/// files: the bad ROM goes, the saves stay byte-identical, and
+/// the folder left behind holds no `.last_used` marker, so it
+/// never counts as a cached copy again.
 pub fn remove_game(cache_root: &Path, game_id: i64) {
     let dir = cache_root.join(game_id.to_string());
+    if folder_has_save_files(&dir) {
+        remove_non_save_files(&dir);
+        // Prune the folder itself only if nothing (save) remains.
+        let _ = fs::remove_dir(&dir);
+        return;
+    }
     if let Err(e) = fs::remove_dir_all(&dir) {
         if dir.exists() {
             eprintln!("cache: cannot remove game {game_id} folder: {e}");
+        }
+    }
+}
+
+/// Delete every non-save file under `dir` (recursively), pruning
+/// subfolders left empty. Save files and any folder still
+/// holding them are kept exactly as they are.
+fn remove_non_save_files(dir: &Path) {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            remove_non_save_files(&path);
+            let _ = fs::remove_dir(&path);
+        } else {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if !is_save_file_name(&name) {
+                let _ = fs::remove_file(&path);
+            }
         }
     }
 }
@@ -150,13 +215,13 @@ pub fn remove_cached_game(cache_root: &Path, game_id: i64) -> Result<(), String>
     fs::remove_dir_all(&dir).map_err(|e| format!("cannot remove the downloaded game copy: {e}"))
 }
 
-/// Whether `dir` holds any save/state file at any depth:
-/// `.srm`/`.sram`/`.sav` saves and `.state`/`.state.auto`
-/// savestates, case-insensitive. RetroArch normally writes them
-/// under its own saves/states folders, but a user config with
-/// save-in-content-directory puts them beside the ROM — inside
-/// the cache folder about to be removed or evicted. Shared by
-/// both destructive paths so neither can take saves with it.
+/// Whether `dir` holds any save/state file at any depth (see
+/// `is_save_file_name` for the extensions), case-insensitive.
+/// RetroArch normally writes them under its own saves/states
+/// folders, but a user config with save-in-content-directory
+/// puts them beside the ROM — inside the cache folder about to
+/// be removed or evicted. Shared by every destructive path so
+/// none of them can take saves with it.
 pub fn folder_has_save_files(dir: &Path) -> bool {
     fn walk(dir: &Path) -> bool {
         let Ok(read_dir) = fs::read_dir(dir) else {
@@ -170,12 +235,7 @@ pub fn folder_has_save_files(dir: &Path) -> bool {
                 }
             } else {
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if name.ends_with(".srm")
-                    || name.ends_with(".sram")
-                    || name.ends_with(".sav")
-                    || name.ends_with(".state")
-                    || name.ends_with(".state.auto")
-                {
+                if is_save_file_name(&name) {
                     return true;
                 }
             }
@@ -663,6 +723,75 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    /// Hash-mismatch throwaway (#79 slice 6 review, Low): the bad
+    /// ROM is deleted so the next Play downloads clean, but save
+    /// files in the same folder (save-in-content-directory) stay
+    /// byte-identical — across the extended extensions too.
+    #[test]
+    fn remove_game_deletes_the_bad_rom_but_keeps_saves() {
+        let root = temp_root("remove-game-keeps-saves");
+        let dir = root.join("7");
+        fs::create_dir_all(dir.join("nested")).expect("nested dir");
+        fs::write(dir.join("disc.iso"), b"corrupt-rom").expect("rom");
+        fs::write(dir.join("notes.txt"), b"junk").expect("junk");
+        fs::write(dir.join(LAST_USED_FILE), "10").expect("marker");
+        fs::write(dir.join("Game.srm"), b"save-progress").expect("srm");
+        fs::write(dir.join("Game.eep"), b"eeprom-progress").expect("eep");
+        fs::write(dir.join("nested/Game.state3"), b"state-progress").expect("state3");
+
+        remove_game(&root, 7);
+
+        assert!(!dir.join("disc.iso").exists(), "bad ROM deleted");
+        assert!(!dir.join("notes.txt").exists(), "non-save file deleted");
+        assert!(!dir.join(LAST_USED_FILE).exists(), "marker deleted");
+        assert_eq!(
+            fs::read(dir.join("Game.srm")).expect("srm after"),
+            b"save-progress",
+            "srm kept byte-identical"
+        );
+        assert_eq!(
+            fs::read(dir.join("Game.eep")).expect("eep after"),
+            b"eeprom-progress",
+            "extended extension kept"
+        );
+        assert_eq!(
+            fs::read(dir.join("nested/Game.state3")).expect("state3 after"),
+            b"state-progress",
+            "numbered state kept"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Without saves the throwaway still removes the whole folder,
+    /// and every extended save extension protects a folder (the
+    /// name predicate behind removal, eviction and the throwaway).
+    #[test]
+    fn remove_game_without_saves_and_extended_save_extensions() {
+        let root = temp_root("remove-game-plain");
+        let dir = root.join("8");
+        fs::create_dir_all(&dir).expect("game dir");
+        fs::write(dir.join("disc.iso"), b"rom").expect("rom");
+        fs::write(dir.join(LAST_USED_FILE), "10").expect("marker");
+        remove_game(&root, 8);
+        assert!(!dir.exists(), "plain folder fully gone");
+
+        for ext in [
+            "eep", "sra", "fla", "mpk", "rtc", "nv", "dsv", "state1", "state9", "sram", "sav",
+        ] {
+            let name = format!("game.{ext}");
+            assert!(is_save_file_name(&name), "{name} is a save file");
+        }
+        for not_save in ["disc.iso", "game.sfc", "game.state10", "notes.txt"] {
+            assert!(
+                !is_save_file_name(not_save),
+                "{not_save} is not a save file"
+            );
+        }
+        assert!(is_save_file_name("game.state.auto"));
+        assert!(is_save_file_name("game.state"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
