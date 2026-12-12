@@ -1,19 +1,21 @@
-//! In-app update check + download (issue #35, slice 1).
+//! In-app update check + download + install (issue #35).
 //!
-//! Slice 1 is check + download + verify only: nothing here executes
-//! an installer, installs the Tauri updater plugin, or generates
-//! signing keys (all slice 2). The verified installer lands in a
-//! known temp location (`<temp>/retro-hub-update/<tag>/<file>`) with
-//! its SHA-256, ready for the user to run manually and for slice 2
-//! to swap in the plugin's apply step without rework.
+//! Slice 1 is check + download + verify. Slice 2 adds `install`:
+//! after the UI's explicit confirm (never automatic), Rust
+//! re-verifies the file's SHA-256 against the download-time hash
+//! and starts that exact installer, and the command then closes
+//! the app. No updater plugin and no signing keys are involved;
+//! see the integrity note on `install`. The verified installer
+//! lands in a known temp location
+//! (`<temp>/retro-hub-update/<tag>/<file>`) with its SHA-256.
 //!
 //! Check channel: the pinned prerelease-inclusive GitHub releases
 //! feed of this repo (decided on #35). Deliberately not GitHub's
 //! `releases/latest` URL, which only ever serves the latest stable
 //! release and would hide prerelease test builds, and no moving
-//! `latest` tag is created. Slice 2 replaces this hand-rolled
-//! check/download with the Tauri updater plugin pointed at a
-//! pinned versioned `latest.json`.
+//! `latest` tag is created. (A future signed-release step could
+//! replace this hand-rolled flow with the Tauri updater plugin
+//! pointed at a pinned versioned `latest.json`.)
 //!
 //! Integrity in this slice: the downloaded installer's SHA-256
 //! must match the release's published `SHA256SUMS.txt` before the
@@ -722,10 +724,10 @@ where
     })
 }
 
-/// Open Explorer with the verified installer selected. Refuses any
-/// path outside the update download folder. This never executes
-/// the installer itself: running it stays a manual user decision.
-pub fn show_in_folder(path: &str) -> Result<(), String> {
+/// Canonical path of a file inside the update download folder.
+/// Refuses anything outside it, so neither the folder opener nor
+/// the installer launch can be pointed at an arbitrary file.
+fn canonical_update_file(path: &str) -> Result<PathBuf, String> {
     let root = update_root();
     let canonical_root = root
         .canonicalize()
@@ -734,8 +736,83 @@ pub fn show_in_folder(path: &str) -> Result<(), String> {
         .canonicalize()
         .map_err(|_| "downloaded installer not found".to_string())?;
     if !canonical.starts_with(&canonical_root) {
-        return Err("refusing to open a file outside the update download folder".to_string());
+        return Err("refusing to use a file outside the update download folder".to_string());
     }
+    Ok(canonical)
+}
+
+/// Streaming SHA-256 of one file, lowercase hex (the form the
+/// release checksums and `DownloadedUpdate.sha256` carry).
+fn hash_file(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| format!("cannot read the downloaded installer: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("cannot read the downloaded installer: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Slice 2 (issue #35): start the exact downloaded installer after
+/// re-verifying its SHA-256 against the hash recorded at download
+/// time. Confinement and the installer-name rule are re-checked
+/// here, and any mismatch refuses without starting anything.
+/// The caller (the Tauri command) closes the app right after this
+/// returns Ok; this function never waits for the installer.
+/// Integrity note: the expected hash originates from the same
+/// release's `SHA256SUMS.txt` (same channel as the download), and
+/// builds are unsigned, so this proves the bytes are unchanged
+/// since verification, not publisher identity.
+pub fn install(path: &str, expected_sha256: &str) -> Result<(), String> {
+    let canonical = canonical_update_file(path)?;
+    let file_name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    if !valid_installer_name(file_name) {
+        return Err("refusing to start a file that is not a downloaded installer".to_string());
+    }
+    let expected = expected_sha256.trim();
+    if expected.is_empty() {
+        return Err("refusing to install without the verified checksum".to_string());
+    }
+    let actual = hash_file(&canonical)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(
+            "installer checksum no longer matches the verified download; not starting it"
+                .to_string(),
+        );
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new(&canonical)
+            .spawn()
+            .map_err(|e| format!("cannot start the installer: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("installing an update is only available on Windows".to_string())
+    }
+}
+
+/// Open Explorer with the verified installer selected. Refuses any
+/// path outside the update download folder. This never executes
+/// the installer itself: running it stays a manual user decision.
+pub fn show_in_folder(path: &str) -> Result<(), String> {
+    let canonical = canonical_update_file(path)?;
     #[cfg(windows)]
     {
         std::process::Command::new("explorer")
@@ -953,6 +1030,77 @@ mod tests {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect()
+    }
+
+    fn unique_tag(suffix: &str) -> String {
+        format!(
+            "v0.0.0-{suffix}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )
+    }
+
+    #[test]
+    fn hash_file_matches_the_download_digest() {
+        let dir = update_dir(&unique_tag("hash"));
+        std::fs::create_dir_all(&dir).expect("update dir");
+        let file = dir.join("Retro.Hub_0.0.0_x64-setup.exe");
+        std::fs::write(&file, b"known installer bytes").expect("write");
+        assert_eq!(
+            hash_file(&file).expect("hash"),
+            sha256_hex(b"known installer bytes")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_refuses_a_checksum_mismatch_without_starting() {
+        let tag = unique_tag("mismatch");
+        let dir = update_dir(&tag);
+        std::fs::create_dir_all(&dir).expect("update dir");
+        let file = dir.join("Retro.Hub_0.0.0_x64-setup.exe");
+        std::fs::write(&file, b"installer bytes").expect("write");
+        let err = install(&file.display().to_string(), &sha256_hex(b"other bytes"))
+            .expect_err("mismatch must refuse");
+        assert!(err.contains("no longer matches"), "unexpected error: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_refuses_non_installer_names_inside_the_folder() {
+        let tag = unique_tag("name");
+        let dir = update_dir(&tag);
+        std::fs::create_dir_all(&dir).expect("update dir");
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, b"installer bytes").expect("write");
+        let err = install(&file.display().to_string(), &sha256_hex(b"installer bytes"))
+            .expect_err("non-installer name must refuse");
+        assert!(
+            err.contains("not a downloaded installer"),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_refuses_paths_outside_the_update_folder() {
+        let outside = std::env::temp_dir().join(format!(
+            "retro-hub-install-outside-{}-{:?}.exe",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::write(&outside, b"x").expect("write outside");
+        let root = update_dir("v0.0.0-test");
+        std::fs::create_dir_all(&root).expect("update root");
+        let err = install(&outside.display().to_string(), &sha256_hex(b"x"))
+            .expect_err("outside path must refuse");
+        assert!(err.contains("outside"), "unexpected error: {err}");
+        let _ = std::fs::remove_file(&outside);
     }
 
     /// Slice-1 download flow against the loopback stand-in: the

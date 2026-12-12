@@ -170,6 +170,10 @@ async function mockInvoke(cmd, args) {
       };
     case "show_update_file":
       return null;
+    case "install_update":
+      // Preview only: the real command starts the installer and
+      // exits the app; the mock records nothing and stays open.
+      return null;
     case "list_downloads":
       return mockDownloads.map((j) => ({ ...j }));
     case "pause_download": {
@@ -313,11 +317,20 @@ const updateDetailEl = document.getElementById("update-detail");
 const updateCheckBtn = document.getElementById("update-check");
 const updateDownloadBtn = document.getElementById("update-download");
 const updateShowBtn = document.getElementById("update-show");
+const updateInstallBtn = document.getElementById("update-install");
+const installConfirmEl = document.getElementById("update-install-dialog");
+const installConfirmSubEl = document.getElementById("update-install-sub");
+const installLaterBtn = document.getElementById("update-install-later");
+const installNowBtn = document.getElementById("update-install-confirm");
 const updateBtn = document.getElementById("update-btn");
-// Last available update candidate + verified download (issue #35,
-// slice 1). The installer is never run by this page.
+// Last available update candidate + verified download (issue #35).
+// Slice 2: the installer runs only from the explicit Install-now
+// confirm below, never automatically.
 let updateCandidate = null;
 let downloadedUpdate = null;
+let installConfirmOpen = false;
+let installConfirmBusy = false;
+let updateDownloadInFlight = false;
 const noticeIconEl = document.getElementById("notice-icon");
 const launchViewEl = document.getElementById("launch-view");
 const launchCoverEl = document.getElementById("launch-cover");
@@ -1406,6 +1419,7 @@ const isHome = (name) => name === "systems" || name === "library";
 
 // Puts a screen on the page at once (no animation).
 function applyScreen(name) {
+  if (installConfirmOpen) { installConfirmOpen = false; installConfirmEl.hidden = true; installConfirmBusy = false; }
   closeOsk();
   closeOptionsSheet();
   closeLetterSheet();
@@ -2863,6 +2877,9 @@ function renderUpdateStatus(status) {
     updateProgressEl.value = 0;
     updateProgressEl.hidden = true;
     updateDownloadBtn.hidden = false;
+    // Install now is only for the exact verified download of the
+    // candidate now on screen (issue #35 slice 2).
+    updateInstallBtn.hidden = !(downloadedUpdate && downloadedUpdate.tag === status.candidate.tag);
     updateBtn.hidden = false;
     updateBtn.dataset.state = "available";
     updateBtn.setAttribute("aria-label",
@@ -2879,6 +2896,7 @@ function renderUpdateStatus(status) {
     updateProgressEl.value = 0;
     updateProgressEl.hidden = true;
     updateDownloadBtn.hidden = true;
+    updateInstallBtn.hidden = true;
     updateBtn.hidden = true;
   } else {
     updateCandidate = null;
@@ -2892,6 +2910,7 @@ function renderUpdateStatus(status) {
     updateProgressEl.value = 0;
     updateProgressEl.hidden = true;
     updateDownloadBtn.hidden = true;
+    updateInstallBtn.hidden = true;
     updateBtn.hidden = true;
   }
 }
@@ -2910,11 +2929,13 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
   if (!updateCandidate) return;
   downloadedUpdate = null;
   updateShowBtn.hidden = true;
+  updateInstallBtn.hidden = true;
   updateProgressEl.hidden = false;
   updateProgressEl.value = 0;
   updateDetailEl.hidden = false;
   updateDetailEl.textContent = "Downloading…";
   updateBtn.dataset.state = "busy";
+  updateDownloadInFlight = true;
   let result;
   try {
     result = await invoke("download_update", {
@@ -2928,6 +2949,8 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
     updateDetailEl.textContent = "Could not download or verify: " + e;
     updateBtn.dataset.state = "available";
     throw e;
+  } finally {
+    updateDownloadInFlight = false;
   }
   downloadedUpdate = result;
   updateBtn.dataset.state = "done";
@@ -2935,8 +2958,9 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
   updateProgressEl.value = 100;
   updateDetailEl.textContent =
     "Downloaded and checksum-verified. Installer: " + result.path +
-    " — open the folder and run it yourself when you're ready.";
+    " — choose Install now, or open the folder and run it yourself when you're ready.";
   updateShowBtn.hidden = false;
+  updateInstallBtn.hidden = false;
   menuFeedback("Update downloaded and verified. Nothing is installed yet.");
 }, "Could not download or verify the update. Nothing was installed.", "Downloading update…", true));
 
@@ -2945,6 +2969,91 @@ updateShowBtn.addEventListener("click", () => runMenuAction(updateShowBtn, async
   await invoke("show_update_file", { path: downloadedUpdate.path });
   menuFeedback("Opened the folder with the verified installer.");
 }, "Could not open the folder.", "Opening folder…", true));
+
+// Install confirmation (issue #35 slice 2, R2): Later is focused
+// first, so a stray confirm press installs nothing. Only the
+// Install-now row invokes install_update, and only after the
+// guards below pass again at that moment: the exact file whose
+// download was verified for the candidate now on screen, no
+// game running, no download active. Rust re-verifies the SHA-256
+// before starting it and the app closes right after.
+function installBlockedReason() {
+  if (!downloadedUpdate || !updateCandidate || downloadedUpdate.tag !== updateCandidate.tag) {
+    return "This verified download is no longer the version on screen.";
+  }
+  if (playing || job) return "Close the game before installing the update.";
+  if (updateDownloadInFlight) return "Wait for the update download to finish.";
+  if (downloadsJobs.some((j) => j.state === "downloading" || j.state === "waiting")) {
+    return "Wait for the game download to finish.";
+  }
+  return null;
+}
+
+function openInstallConfirm() {
+  if (installConfirmOpen || !downloadedUpdate) return;
+  const blocked = installBlockedReason();
+  if (blocked) {
+    menuFeedback(blocked, true);
+    return;
+  }
+  // This modal owns Esc/B now: drop any queued transition back.
+  pendingBack = false;
+  playUiSound("confirm");
+  installConfirmSubEl.textContent =
+    "Version " + downloadedUpdate.version + " will install, and Retro Hub will close. " +
+    "The installer file is checked again before it starts.";
+  installConfirmEl.hidden = false;
+  installConfirmOpen = true;
+  installLaterBtn.focus();
+}
+
+function closeInstallConfirm() {
+  if (!installConfirmOpen) return;
+  installConfirmOpen = false;
+  installConfirmEl.hidden = true;
+  installConfirmBusy = false;
+  updateInstallBtn.focus();
+}
+
+function moveInstallConfirmFocus(dir) {
+  playUiSound("move");
+  const items = [installLaterBtn, installNowBtn];
+  const next = RetroNav.menuRowAfter(items.indexOf(document.activeElement), dir, items.length);
+  if (next >= 0) items[next].focus();
+}
+
+async function confirmInstallUpdate() {
+  if (!downloadedUpdate || !installConfirmOpen || installConfirmBusy) return;
+  installConfirmBusy = true;
+  try {
+    // Re-check at the moment of no return, with a fresh job list.
+    const freshJobs = await invoke("list_downloads").catch(() => downloadsJobs);
+    if (Array.isArray(freshJobs)) downloadsJobs = freshJobs;
+    const blocked = installBlockedReason();
+    if (blocked) throw new Error(blocked);
+    const target = downloadedUpdate;
+    installConfirmOpen = false;
+    installConfirmEl.hidden = true;
+    // On success Rust starts the installer and exits the app, so
+    // this normally never comes back; in the preview mock it does.
+    await invoke("install_update", { path: target.path, sha256: target.sha256 });
+    updateDetailEl.textContent = "Installing… Retro Hub is closing.";
+    updateDetailEl.hidden = false;
+  } catch (e) {
+    // Nothing was started: back to the pane with the real reason.
+    installConfirmOpen = false;
+    installConfirmEl.hidden = true;
+    updateDetailEl.textContent = "Could not install: " + e;
+    updateDetailEl.hidden = false;
+    menuFeedback("Could not install the update. Nothing was installed.", true);
+  } finally {
+    installConfirmBusy = false;
+  }
+}
+
+updateInstallBtn.addEventListener("click", openInstallConfirm);
+installLaterBtn.addEventListener("click", () => { playUiSound("back"); closeInstallConfirm(); });
+installNowBtn.addEventListener("click", () => { void confirmInstallUpdate(); });
 
 // Silent startup check (once): fail-open. An available update
 // only lights the top-bar icon (issue #88) — home is never
@@ -3050,6 +3159,7 @@ saveConflictRows.forEach((btn) => {
 });
 
 function handleDirection(dir) {
+  if (installConfirmOpen) { moveInstallConfirmFocus(dir); return; }
   if (removeConfirmOpen) { moveRemoveConfirmFocus(dir); return; }
   if (saveConflictOpen) { moveSaveConflictFocus(dir); return; }
   if (userPickerOpen) { moveUserPickerFocus(dir); return; }
@@ -3100,6 +3210,11 @@ function handleDirection(dir) {
 }
 
 function activateFocused() {
+  if (installConfirmOpen) {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    return;
+  }
   if (removeConfirmOpen) {
     const el = document.activeElement;
     if (el && el.tagName === "BUTTON") el.click();
@@ -3151,6 +3266,8 @@ function activateFocused() {
 // B / Esc: one step out. Library -> systems; Settings, Profile -> where
 // they were opened; on the systems screen there is nothing further out.
 function goBack() {
+  // B/Esc on the install confirm is Later: nothing installs.
+  if (installConfirmOpen) { playUiSound("back"); closeInstallConfirm(); return; }
   // B on the conflict dialog is its Cancel row: nothing is
   // written or uploaded and the game does not launch.
   if (removeConfirmOpen) { playUiSound("back"); closeRemoveConfirm(); return; }
@@ -3319,6 +3436,28 @@ document.addEventListener("keydown", (event) => {
       backUserPicker();
     } else if (event.key === "Tab") {
       trapDialog(event, userPickerFocusable());
+    }
+    return;
+  }
+  if (installConfirmOpen) {
+    // Modal install confirmation (issue #35 slice 2): arrows
+    // move between Later and Install now, Enter clicks the
+    // focused row, Esc/B is Later, Tab traps. Later holds the
+    // initial focus, so installing is never the default.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveInstallConfirmFocus(dirs[event.key]);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const el = document.activeElement;
+      if (el && el.tagName === "BUTTON") el.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      playUiSound("back");
+      closeInstallConfirm();
+    } else if (event.key === "Tab") {
+      trapDialog(event, [installLaterBtn, installNowBtn]);
     }
     return;
   }

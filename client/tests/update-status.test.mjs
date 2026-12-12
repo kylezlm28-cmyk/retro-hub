@@ -26,10 +26,12 @@ function rig() {
     updateStateEl: el(),
     updateNotesEl: el(),
     updateDownloadBtn: el(),
+    updateInstallBtn: el(),
     updateBtn: el(),
     updateProgressEl: el(),
     updateDetailEl: el(),
     updateCandidate: null,
+    downloadedUpdate: null,
   };
   vm.createContext(sandbox);
   vm.runInContext(fnText + "\nthis.__render = renderUpdateStatus;", sandbox);
@@ -51,6 +53,7 @@ function assertCleared(s, label) {
   assert.equal(s.updateNotesEl.textContent, "", label + ": notes text cleared");
   assert.equal(s.updateNotesEl.hidden, true, label + ": notes hidden");
   assert.equal(s.updateDownloadBtn.hidden, true, label + ": download hidden");
+  assert.equal(s.updateInstallBtn.hidden, true, label + ": install hidden (#35 slice 2)");
   assert.equal(s.updateBtn.hidden, true, label + ": top-bar icon hidden");
 }
 
