@@ -110,6 +110,7 @@ fn thumbnail_repo(system_id: &str) -> Option<&'static str> {
         "gba" => Some("Nintendo_-_Game_Boy_Advance"),
         "gb" => Some("Nintendo_-_Game_Boy"),
         "gbc" => Some("Nintendo_-_Game_Boy_Color"),
+        "nds" => Some("Nintendo_-_Nintendo_DS"),
         "xbox360" => Some("Microsoft_-_Xbox_360"),
         _ => None,
     }

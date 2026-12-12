@@ -60,7 +60,15 @@ const GBC: SystemDef = SystemDef {
     folder_file_prefixes: &[],
 };
 
-pub const SYSTEMS: &[SystemDef] = &[XBOX360, SNES, GBA, GB, GBC];
+const NDS: SystemDef = SystemDef {
+    id: "nds",
+    name: "Nintendo DS",
+    extensions: &["nds"],
+    folder_files: &[],
+    folder_file_prefixes: &[],
+};
+
+pub const SYSTEMS: &[SystemDef] = &[XBOX360, SNES, GBA, GB, GBC, NDS];
 
 pub fn system_for_extension<'a>(systems: &'a [SystemDef], ext: &str) -> Option<&'a SystemDef> {
     systems
@@ -115,6 +123,8 @@ mod tests {
         assert_eq!(system_for_extension(SYSTEMS, "gba").unwrap().id, "gba");
         assert_eq!(system_for_extension(SYSTEMS, "gb").unwrap().id, "gb");
         assert_eq!(system_for_extension(SYSTEMS, "GBC").unwrap().id, "gbc");
+        assert_eq!(system_for_extension(SYSTEMS, "nds").unwrap().id, "nds");
+        assert_eq!(system_for_extension(SYSTEMS, "NDS").unwrap().id, "nds");
         assert!(system_for_extension(SYSTEMS, "zip").is_none());
         assert!(system_for_extension(SYSTEMS, "txt").is_none());
     }
