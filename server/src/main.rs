@@ -1,4 +1,5 @@
 mod admin;
+mod admin_data;
 mod db;
 mod download;
 mod keyless;
@@ -156,7 +157,7 @@ async fn list_games(
 async fn game_detail(
     State(state): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<i64>,
-) -> Result<Json<retro_hub_core::GameManifest>, (axum::http::StatusCode, String)> {
+) -> Result<Json<admin_data::GameDetailResponse>, (axum::http::StatusCode, String)> {
     let mut game = db::get_game(&state.pool, id).await.map_err(|e| {
         eprintln!("game detail query failed: {e}");
         (
@@ -171,16 +172,33 @@ async fn game_detail(
         ));
     };
     state.metadata.apply_to(game);
-    if state.keyless.enabled() {
-        if let Ok(rows) = keyless::load_rows(&state.pool).await {
-            state.keyless.apply_cached(&rows, game);
-        }
+    let keyless_rows = if state.keyless.enabled() {
+        keyless::load_rows(&state.pool).await.ok()
+    } else {
+        None
+    };
+    if let Some(rows) = &keyless_rows {
+        state.keyless.apply_cached(rows, game);
     }
     state.online.apply_cached(game);
+    // Additive read-only extras (issue #85): provenance mirrors
+    // the merge order above; verification and media report only
+    // what the server really holds.
+    let keyless_row = keyless_rows
+        .as_ref()
+        .and_then(|rows| state.keyless.fresh_row(rows, game));
+    let online_entry = state.online.cached_entry(&game.rel_path);
+    let (provenance, verification, media) =
+        admin_data::detail_extras(&state, game, keyless_row, online_entry.as_ref());
     let files = download::detail_files(&state, game);
-    Ok(Json(retro_hub_core::GameManifest {
-        game: game.clone(),
-        files,
+    Ok(Json(admin_data::GameDetailResponse {
+        manifest: retro_hub_core::GameManifest {
+            game: game.clone(),
+            files,
+        },
+        provenance,
+        verification,
+        media,
     }))
 }
 
@@ -190,6 +208,10 @@ fn app(state: AppState) -> Router {
         .route("/api/systems", get(list_systems))
         .route("/api/games", get(list_games))
         .route("/api/games/{id}/detail", get(game_detail))
+        // Read-only admin data (issue #85): open like the detail
+        // endpoint until admin auth (S6); never exposes secrets.
+        .route("/api/admin/providers", get(admin_data::providers))
+        .route("/api/admin/games/{id}/saves", get(admin_data::admin_saves))
         .route("/api/games/{id}/manifest", get(download::manifest))
         .route("/api/games/{id}/download", get(download::download))
         .route("/api/games/{id}/image/{kind}", get(metadata::game_image))

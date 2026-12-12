@@ -970,6 +970,32 @@ impl KeylessMatcher {
         self.enabled
     }
 
+    /// This game's cache row when `apply_cached` would use it:
+    /// enabled, a hit, and fresh for this exact file under the
+    /// current DAT set. Read-only provenance support (issue #85).
+    pub fn fresh_row<'a>(
+        &self,
+        rows: &'a HashMap<String, CacheRow>,
+        game: &Game,
+    ) -> Option<&'a CacheRow> {
+        if !self.enabled {
+            return None;
+        }
+        let row = rows.get(&game.rel_path)?;
+        if row.is_miss() || !row.fresh_for(game, self.dats.fingerprint()) {
+            return None;
+        }
+        Some(row)
+    }
+
+    /// Whether this row's cover file really exists within the
+    /// #21 size cap (the same check `apply_cached` advertises).
+    pub fn cover_file_ok(&self, row: &CacheRow) -> bool {
+        row.cover_file
+            .as_deref()
+            .is_some_and(|file| self.cover_ok(file))
+    }
+
     /// Fill still-empty fields on `game` from its cache row (the
     /// sidecar and the Wikidata provider run before/around this;
     /// see `list_games`). A cover is only advertised when the

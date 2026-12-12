@@ -1,0 +1,765 @@
+//! Read-only admin data (issue #85, ADMIN-V4-SCOPE group B).
+//!
+//! Additive GET endpoints and fields only: no writes, no new
+//! outbound network calls, and nothing here ever exposes a key
+//! or secret (provider status reports enabled/keyed booleans
+//! only, from the config the server already holds). The game
+//! detail response keeps its existing `{game, files}` shape and
+//! gains top-level `provenance`, `verification` and `media`
+//! fields, so the Windows client (which reads the same shape)
+//! is unaffected: unknown JSON fields are ignored there.
+
+use axum::extract::{Path as AxumPath, State};
+use axum::Json;
+use retro_hub_core::{Game, GameManifest};
+use serde::Serialize;
+
+use crate::keyless::CacheRow;
+use crate::AppState;
+
+/// One provider's status for the admin status card. `keyed` says
+/// whether a credential is configured; the credential itself is
+/// never part of this shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProviderStatus {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub keyed: bool,
+    pub status: String,
+}
+
+/// Where each display field on a game detail came from, in the
+/// same merge order `game_detail` applies (sidecar, then keyless,
+/// then Wikidata). A field is absent when no source filled it;
+/// absent is never reported as filled or verified.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct FieldProvenance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub developer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
+}
+
+/// Verification derived only from the game's real hash state:
+/// `verified` requires a completed hash with a sha256 present.
+/// Anything else (deferred, or done without a hash) is
+/// `unverified`; missing data is never reported as verified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Verification {
+    pub state: String,
+    pub hash_state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+/// One media kind the server really holds today. The kind list
+/// is ready for manual/guide/screenshots/soundtrack later, but
+/// only kinds with a real store are ever emitted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MediaItem {
+    pub kind: String,
+    pub present: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// The detail response: the existing manifest shape flattened at
+/// the top level, plus the additive issue #85 fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GameDetailResponse {
+    #[serde(flatten)]
+    pub manifest: GameManifest,
+    pub provenance: FieldProvenance,
+    pub verification: Verification,
+    pub media: Vec<MediaItem>,
+}
+
+fn verification_for(game: &Game) -> Verification {
+    let verified = game.hash_state == retro_hub_core::HashState::Done && game.sha256.is_some();
+    Verification {
+        state: if verified { "verified" } else { "unverified" }.to_string(),
+        hash_state: game.hash_state.as_str().to_string(),
+        sha256: game.sha256.clone(),
+    }
+}
+
+/// Build provenance/media for a game after the normal merges have
+/// run. `keyless_row` is the fresh row `apply_cached` would use
+/// (already guarded by enabled/hit/freshness), `online_entry` the
+/// cached Wikidata hit when enabled.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn detail_extras(
+    state: &AppState,
+    game: &Game,
+    keyless_row: Option<&CacheRow>,
+    online_entry: Option<&crate::metadata::MetadataEntry>,
+) -> (FieldProvenance, Verification, Vec<MediaItem>) {
+    let sidecar = state.metadata.get(&game.rel_path);
+    let keyless_source = keyless_row.map(|row| row.source.clone());
+    let text_source = |in_sidecar: bool, in_keyless: bool, in_online: bool| -> Option<String> {
+        if in_sidecar {
+            Some("sidecar".to_string())
+        } else if in_keyless {
+            keyless_source.clone()
+        } else if in_online {
+            Some("wikidata".to_string())
+        } else {
+            None
+        }
+    };
+    let provenance = FieldProvenance {
+        genre: text_source(
+            sidecar.is_some_and(|e| e.genre.is_some()),
+            keyless_row.is_some_and(|r| r.genre.is_some()),
+            online_entry.is_some_and(|e| e.genre.is_some()),
+        ),
+        year: text_source(
+            sidecar.is_some_and(|e| e.year.is_some()),
+            keyless_row.is_some_and(|r| r.year.is_some()),
+            online_entry.is_some_and(|e| e.year.is_some()),
+        ),
+        developer: text_source(
+            sidecar.is_some_and(|e| e.developer.is_some()),
+            keyless_row.is_some_and(|r| r.developer.is_some()),
+            online_entry.is_some_and(|e| e.developer.is_some()),
+        ),
+        description: text_source(
+            sidecar.is_some_and(|e| e.description.is_some()),
+            keyless_row.is_some_and(|r| r.description.is_some()),
+            online_entry.is_some_and(|e| e.description.is_some()),
+        ),
+        cover: if sidecar.is_some_and(|e| e.cover.is_some()) {
+            Some("sidecar".to_string())
+        } else if keyless_row.is_some_and(|r| state.keyless.cover_file_ok(r)) {
+            keyless_source.clone()
+        } else {
+            None
+        },
+        art: if sidecar.is_some_and(|e| e.art.is_some()) {
+            Some("sidecar".to_string())
+        } else {
+            None
+        },
+    };
+
+    // Media reports only files that really resolve on disk now:
+    // a sidecar cover entry whose file is gone is not present,
+    // and neither is a keyless cover evicted from the store.
+    let cover_present = state.metadata.image_path(&game.rel_path, "cover").is_some()
+        || keyless_row.is_some_and(|r| state.keyless.cover_file_ok(r));
+    let art_present = state.metadata.image_path(&game.rel_path, "art").is_some();
+    let media = vec![
+        MediaItem {
+            kind: "cover".to_string(),
+            present: cover_present,
+            path: if cover_present {
+                game.cover.clone()
+            } else {
+                None
+            },
+        },
+        MediaItem {
+            kind: "art".to_string(),
+            present: art_present,
+            path: if art_present { game.art.clone() } else { None },
+        },
+    ];
+
+    (provenance, verification_for(game), media)
+}
+
+/// The provider list for `GET /api/admin/providers`, from the
+/// config the server already holds. No key material exists in
+/// this shape, and no provider is queried.
+pub fn provider_statuses(state: &AppState) -> Vec<ProviderStatus> {
+    let online = state.online.enabled();
+    let keyless = state.keyless.enabled();
+    let not_wired = |id: &str, name: &str| ProviderStatus {
+        id: id.to_string(),
+        name: name.to_string(),
+        enabled: false,
+        keyed: false,
+        status: "Not wired up on this server".to_string(),
+    };
+    vec![
+        ProviderStatus {
+            id: "wikidata".to_string(),
+            name: "Wikidata".to_string(),
+            enabled: online,
+            keyed: false,
+            status: if online {
+                "Enabled; no account or key needed".to_string()
+            } else {
+                "Disabled (set RETRO_HUB_METADATA_ONLINE=1 to enable)".to_string()
+            },
+        },
+        ProviderStatus {
+            id: "libretro".to_string(),
+            name: "Libretro thumbnails".to_string(),
+            enabled: keyless,
+            keyed: false,
+            status: if keyless {
+                "Enabled via keyless matching; no key needed".to_string()
+            } else {
+                "Disabled (set RETRO_HUB_METADATA_KEYLESS=1 to enable)".to_string()
+            },
+        },
+        ProviderStatus {
+            id: "hasheous".to_string(),
+            name: "Hasheous".to_string(),
+            enabled: keyless,
+            keyed: false,
+            status: if keyless {
+                "Enabled via keyless matching; keyless lookup, no key".to_string()
+            } else {
+                "Disabled (set RETRO_HUB_METADATA_KEYLESS=1 to enable)".to_string()
+            },
+        },
+        not_wired("thegamesdb", "TheGamesDB"),
+        not_wired("igdb", "IGDB"),
+        not_wired("screenscraper", "ScreenScraper"),
+    ]
+}
+
+/// `GET /api/admin/providers` — provider status, read-only like
+/// the rest of the admin surface (open until admin auth, S6).
+pub async fn providers(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ProviderStatus>>, (axum::http::StatusCode, String)> {
+    Ok(Json(provider_statuses(&state)))
+}
+
+/// Classify a save file name. Distinguishable only by filename:
+/// RetroArch battery saves are `.srm`, save states are
+/// `.state` / `.state.auto`; everything else is `other`. Nothing
+/// inside the file is ever parsed for this.
+pub fn classify_save_file(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".srm") {
+        "save"
+    } else if lower.ends_with(".state") || lower.ends_with(".state.auto") {
+        "save_state"
+    } else {
+        "other"
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminSaveFile {
+    pub name: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminSaveVersion {
+    pub machine_id: String,
+    pub version: i64,
+    pub played_unix: i64,
+    pub files: Vec<AdminSaveFile>,
+}
+
+/// Read-only saves listing for one game (issue #85 item 4). The
+/// client-facing saves API keeps its token gate; this admin
+/// listing follows the open read-only admin pattern of the
+/// detail endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminSavesResponse {
+    pub game_id: i64,
+    pub classification_basis: String,
+    pub saves: usize,
+    pub save_states: usize,
+    pub other: usize,
+    pub versions: Vec<AdminSaveVersion>,
+}
+
+#[derive(sqlx::FromRow)]
+struct SaveVersionRow {
+    machine_id: String,
+    version: i64,
+    played_unix: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct SaveFileRow {
+    name: String,
+    sha256: String,
+    size_bytes: i64,
+}
+
+/// `GET /api/admin/games/{id}/saves` — every stored save version
+/// for the game with each file classified as save / save_state
+/// / other. Unknown games are 404.
+pub async fn admin_saves(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<AdminSavesResponse>, (axum::http::StatusCode, String)> {
+    let internal = |e: &dyn std::fmt::Display| {
+        eprintln!("admin saves query failed: {e}");
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error".to_string(),
+        )
+    };
+    match crate::db::get_game(&state.pool, id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return Err((
+                axum::http::StatusCode::NOT_FOUND,
+                "game not found".to_string(),
+            ));
+        }
+        Err(e) => return Err(internal(&e)),
+    }
+    let rows = sqlx::query_as::<_, SaveVersionRow>(
+        "SELECT machine_id, version, played_unix FROM save_versions \
+         WHERE game_id = ? ORDER BY machine_id, version",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| internal(&e))?;
+    let mut versions = Vec::new();
+    let (mut saves, mut save_states, mut other) = (0usize, 0usize, 0usize);
+    for row in &rows {
+        let files = sqlx::query_as::<_, SaveFileRow>(
+            "SELECT name, sha256, size_bytes FROM save_files \
+             WHERE game_id = ? AND machine_id = ? AND version = ? ORDER BY name",
+        )
+        .bind(id)
+        .bind(&row.machine_id)
+        .bind(row.version)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|e| internal(&e))?;
+        let mut listed = Vec::new();
+        for f in files {
+            let kind = classify_save_file(&f.name).to_string();
+            match kind.as_str() {
+                "save" => saves += 1,
+                "save_state" => save_states += 1,
+                _ => other += 1,
+            }
+            listed.push(AdminSaveFile {
+                name: f.name,
+                size_bytes: f.size_bytes.max(0) as u64,
+                sha256: f.sha256,
+                kind,
+            });
+        }
+        versions.push(AdminSaveVersion {
+            machine_id: row.machine_id.clone(),
+            version: row.version,
+            played_unix: row.played_unix,
+            files: listed,
+        });
+    }
+    Ok(Json(AdminSavesResponse {
+        game_id: id,
+        classification_basis: "filename_extension".to_string(),
+        saves,
+        save_states,
+        other,
+        versions,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Method, Request, StatusCode};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tower::ServiceExt;
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    const SECRET: &str = "super-secret-token-value";
+
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new(name: &str) -> Self {
+            let n = NEXT.fetch_add(1, Ordering::SeqCst);
+            let p = std::env::temp_dir().join(format!(
+                "retro-hub-admin-data-{name}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).expect("tmp dir");
+            Tmp(p)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn pool() -> sqlx::SqlitePool {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        crate::db::init_schema(&pool).await.expect("schema");
+        pool
+    }
+
+    async fn insert_game(
+        pool: &sqlx::SqlitePool,
+        rel: &str,
+        size: i64,
+        modified: i64,
+        sha: Option<&str>,
+        hash_state: &str,
+    ) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state) \
+             VALUES ('snes', 'Game', ?, 'file', ?, ?, ?, ?) RETURNING id",
+        )
+        .bind(rel)
+        .bind(size)
+        .bind(modified)
+        .bind(sha)
+        .bind(hash_state)
+        .fetch_one(pool)
+        .await
+        .expect("insert game")
+    }
+
+    fn app(
+        pool: sqlx::SqlitePool,
+        root: PathBuf,
+        metadata: crate::metadata::MetadataStore,
+        online: crate::providers::OnlineProvider,
+        keyless: crate::keyless::KeylessMatcher,
+    ) -> axum::Router {
+        crate::app(crate::AppState {
+            pool,
+            root,
+            token: Some(SECRET.to_string()),
+            pairing: crate::pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata),
+            online: std::sync::Arc::new(online),
+            keyless: std::sync::Arc::new(keyless),
+            hash_locks: Default::default(),
+        })
+    }
+
+    async fn get(
+        app: &axum::Router,
+        method: Method,
+        uri: String,
+    ) -> (StatusCode, String, serde_json::Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(req).await.expect("response");
+        let status = response.status();
+        let text = String::from_utf8(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body")
+                .to_vec(),
+        )
+        .expect("utf8");
+        let value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+        (status, text, value)
+    }
+
+    #[tokio::test]
+    async fn providers_status_is_honest_and_leaks_no_secret() {
+        let tmp = Tmp::new("providers");
+        let root = tmp.path().join("library");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let p = pool().await;
+        let dat_dir = tmp.path().join("dats");
+        std::fs::create_dir_all(&dat_dir).expect("dat dir");
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::empty(),
+            crate::providers::OnlineProvider::new(true, tmp.path().join("wikidata.json")),
+            crate::keyless::KeylessMatcher::new(true, &dat_dir, tmp.path().join("covers")),
+        );
+        let (status, text, value) =
+            get(&app, Method::GET, "/api/admin/providers".to_string()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!text.contains(SECRET), "token must never leak: {text}");
+        let list = value.as_array().expect("provider array");
+        for entry in list {
+            let keys: Vec<&str> = entry
+                .as_object()
+                .expect("object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(
+                keys,
+                vec!["enabled", "id", "keyed", "name", "status"],
+                "no key-shaped fields: {entry}"
+            );
+        }
+        let by_id = |id: &str| {
+            list.iter()
+                .find(|e| e["id"] == id)
+                .unwrap_or_else(|| panic!("provider {id} listed"))
+                .clone()
+        };
+        let wikidata = by_id("wikidata");
+        assert_eq!(wikidata["enabled"], true);
+        assert_eq!(wikidata["keyed"], false);
+        for id in ["libretro", "hasheous"] {
+            assert_eq!(by_id(id)["enabled"], true, "{id}");
+            assert_eq!(by_id(id)["keyed"], false, "{id}");
+        }
+        for id in ["thegamesdb", "igdb", "screenscraper"] {
+            let entry = by_id(id);
+            assert_eq!(entry["enabled"], false, "{id} is not wired up");
+            assert_eq!(entry["keyed"], false, "{id}");
+            assert!(
+                entry["status"]
+                    .as_str()
+                    .expect("status")
+                    .contains("Not wired"),
+                "{id}: {}",
+                entry["status"]
+            );
+        }
+        let (status, _, _) = get(&app, Method::POST, "/api/admin/providers".to_string()).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[tokio::test]
+    async fn detail_reports_sidecar_provenance_verified_and_real_media() {
+        let tmp = Tmp::new("detail-sidecar");
+        let root = tmp.path().join("library");
+        let game_rel = "snes/Game.sfc";
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join(game_rel), b"rom-bytes").expect("rom");
+        let meta_dir = tmp.path().join("meta");
+        std::fs::create_dir_all(meta_dir.join("covers")).expect("covers dir");
+        std::fs::write(meta_dir.join("covers/c.jpg"), b"jpeg").expect("cover file");
+        std::fs::write(
+            meta_dir.join("metadata.json"),
+            format!(r#"{{"{game_rel}": {{"genre": "RPG", "cover": "covers/c.jpg"}}}}"#),
+        )
+        .expect("sidecar");
+        let p = pool().await;
+        let gid = insert_game(&p, game_rel, 9, 100, Some("abc123"), "done").await;
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::load(&meta_dir.join("metadata.json")),
+            crate::providers::OnlineProvider::disabled(),
+            crate::keyless::KeylessMatcher::disabled(),
+        );
+        let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        // Existing shape intact for current clients.
+        assert_eq!(v["game"]["title"], "Game");
+        assert!(v["files"].is_array());
+        assert_eq!(v["provenance"]["genre"], "sidecar");
+        assert_eq!(v["provenance"]["cover"], "sidecar");
+        assert!(
+            v["provenance"]
+                .as_object()
+                .expect("provenance")
+                .get("year")
+                .is_none(),
+            "unknown field stays absent: {}",
+            v["provenance"]
+        );
+        assert_eq!(v["verification"]["state"], "verified");
+        assert_eq!(v["verification"]["sha256"], "abc123");
+        let media = v["media"].as_array().expect("media array");
+        let kinds: Vec<&str> = media
+            .iter()
+            .map(|m| m["kind"].as_str().expect("kind"))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["cover", "art"],
+            "only media the server really has"
+        );
+        assert_eq!(media[0]["present"], true);
+        assert_eq!(media[0]["path"], format!("/api/games/{gid}/image/cover"));
+        assert_eq!(media[1]["present"], false);
+        assert!(media[1].as_object().expect("art").get("path").is_none());
+        // Unknown game: 404.
+        let (status, _, _) =
+            get(&app, Method::GET, "/api/games/999999999/detail".to_string()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn detail_deferred_is_unverified_and_invents_nothing() {
+        let tmp = Tmp::new("detail-deferred");
+        let root = tmp.path().join("library");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        std::fs::write(root.join("Game.sfc"), b"rom").expect("rom");
+        let p = pool().await;
+        let gid = insert_game(&p, "Game.sfc", 3, 100, None, "deferred").await;
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::empty(),
+            crate::providers::OnlineProvider::disabled(),
+            crate::keyless::KeylessMatcher::disabled(),
+        );
+        let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        let prov = v["provenance"].as_object().expect("provenance");
+        for field in ["genre", "year", "developer", "description", "cover", "art"] {
+            assert!(prov.get(field).is_none(), "{field} must stay absent");
+        }
+        assert_eq!(v["verification"]["state"], "unverified");
+        assert_eq!(v["verification"]["hash_state"], "deferred");
+        assert!(v["verification"]
+            .as_object()
+            .expect("verification")
+            .get("sha256")
+            .is_none());
+        let media = v["media"].as_array().expect("media");
+        assert_eq!(media.len(), 2);
+        assert!(media.iter().all(|m| m["present"] == false));
+    }
+
+    #[tokio::test]
+    async fn detail_provenance_follows_keyless_then_wikidata() {
+        let tmp = Tmp::new("detail-mixed");
+        let root = tmp.path().join("library");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        std::fs::write(root.join("Game.sfc"), b"rom-bytes!").expect("rom");
+        let p = pool().await;
+        let gid = insert_game(&p, "Game.sfc", 10, 4242, None, "deferred").await;
+        // Fresh keyless row for this exact file (size+mtime match,
+        // empty DAT fingerprint, a hit not a miss).
+        sqlx::query(
+            "INSERT INTO metadata_cache (rel_path, canonical_name, source, genre, developer, \
+             size_bytes, modified_unix, fetched_unix, dat_fingerprint, cover_pending) \
+             VALUES ('Game.sfc', 'Canon Game', 'Hasheous', 'Shooter', 'Keyless Dev', 10, 4242, 1700000000, '', 0)",
+        )
+        .execute(&p)
+        .await
+        .expect("keyless row");
+        // Wikidata cache entry with only a year.
+        let wiki_path = tmp.path().join("wikidata.json");
+        std::fs::write(&wiki_path, r#"{"Game.sfc": {"year": 1994}}"#).expect("wiki cache");
+        let dat_dir = tmp.path().join("dats");
+        std::fs::create_dir_all(&dat_dir).expect("dat dir");
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::empty(),
+            crate::providers::OnlineProvider::new(true, wiki_path),
+            crate::keyless::KeylessMatcher::new(true, &dat_dir, tmp.path().join("covers")),
+        );
+        let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(v["provenance"]["genre"], "Hasheous");
+        assert_eq!(v["provenance"]["developer"], "Hasheous");
+        assert_eq!(v["provenance"]["year"], "wikidata");
+        assert!(
+            v["provenance"]
+                .as_object()
+                .expect("prov")
+                .get("description")
+                .is_none(),
+            "description from nowhere stays absent"
+        );
+    }
+
+    #[tokio::test]
+    async fn admin_saves_classifies_files_and_404s_unknown_games() {
+        let tmp = Tmp::new("admin-saves");
+        let root = tmp.path().join("library");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let p = pool().await;
+        let gid = insert_game(&p, "SaveGame.sfc", 3, 100, None, "deferred").await;
+        for (machine, version, played) in [("mach-a", 1_i64, 100_i64), ("mach-b", 2_i64, 200_i64)] {
+            sqlx::query(
+                "INSERT INTO save_versions (game_id, machine_id, version, played_unix, stored_unix) \
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(gid)
+            .bind(machine)
+            .bind(version)
+            .bind(played)
+            .bind(played)
+            .execute(&p)
+            .await
+            .expect("version row");
+        }
+        for (machine, version, name) in [
+            ("mach-a", 1_i64, "game.srm"),
+            ("mach-a", 1_i64, "game.state"),
+            ("mach-a", 1_i64, "game.state.auto"),
+            ("mach-b", 2_i64, "game.srm"),
+            ("mach-b", 2_i64, "notes.bin"),
+        ] {
+            sqlx::query(
+                "INSERT INTO save_files (game_id, machine_id, version, name, sha256, size_bytes) \
+                 VALUES (?, ?, ?, ?, ?, 10)",
+            )
+            .bind(gid)
+            .bind(machine)
+            .bind(version)
+            .bind(name)
+            .bind("a".repeat(64))
+            .execute(&p)
+            .await
+            .expect("file row");
+        }
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::empty(),
+            crate::providers::OnlineProvider::disabled(),
+            crate::keyless::KeylessMatcher::disabled(),
+        );
+        let (status, text, v) =
+            get(&app, Method::GET, format!("/api/admin/games/{gid}/saves")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!text.contains(SECRET), "token must never leak");
+        assert_eq!(v["classification_basis"], "filename_extension");
+        assert_eq!(v["saves"], 2);
+        assert_eq!(v["save_states"], 2);
+        assert_eq!(v["other"], 1);
+        assert_eq!(v["versions"].as_array().expect("versions").len(), 2);
+        let a_files = v["versions"]
+            .as_array()
+            .expect("versions")
+            .iter()
+            .find(|ver| ver["machine_id"] == "mach-a")
+            .expect("mach-a version");
+        let state_entry = a_files["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .find(|f| f["name"] == "game.state.auto")
+            .expect("autosave listed");
+        assert_eq!(state_entry["kind"], "save_state");
+        let (status, _, _) = get(
+            &app,
+            Method::GET,
+            "/api/admin/games/999999999/saves".to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, _) = get(&app, Method::POST, format!("/api/admin/games/{gid}/saves")).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+}

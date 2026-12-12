@@ -144,9 +144,20 @@ impl OnlineProvider {
         OnlineProvider::new(false, PathBuf::new())
     }
 
-    #[cfg(test)]
     pub fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// This game's cached Wikidata entry, when enabled and the
+    /// cache already holds a hit. Read-only provenance support
+    /// (issue #85): mirrors the guard in `apply_cached` without
+    /// touching the network or the game.
+    pub fn cached_entry(&self, rel_path: &str) -> Option<MetadataEntry> {
+        if !self.enabled {
+            return None;
+        }
+        let cache = self.cache.lock().expect("cache lock");
+        cache.get(rel_path).cloned().flatten()
     }
 
     /// Fill only the fields still empty on `game`, from the cache
