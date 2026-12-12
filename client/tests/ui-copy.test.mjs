@@ -86,7 +86,29 @@ test("legends use SVG pad glyphs for controller buttons, text keys stay for the 
   }
   // Y still refreshes in this slice: the legend must not promise
   // Downloads before the Downloads screen exists (#79 slice 3).
-  assert.ok(html.includes("</svg><kbd>R</kbd> Refresh"), "Y glyph pairs with R Refresh");
+  assert.ok(html.includes("<kbd>R</kbd></span> Refresh"), "Y glyph pairs with R Refresh");
+});
+
+test("adaptive hints: PlayStation glyphs, keycaps, mouse glyph and mode wiring (#81)", () => {
+  for (const label of ["Cross", "Circle", "Square", "Triangle", "L1", "R1"]) {
+    assert.ok(html.includes(`aria-label="${label}"`), `PlayStation ${label} glyph`);
+    assert.ok(html.includes("ps-hint"), "PS glyphs sit in ps-hint spans");
+  }
+  assert.ok(html.includes('aria-label="Click"'), "mouse Click glyph on confirm items");
+  assert.ok(html.includes("kbd-hint"), "keyboard hints wrapped as keycaps");
+  assert.ok(css.includes('body[data-input-mode="playstation"] .ps-hint'), "PS mode shows PS glyphs");
+  assert.ok(css.includes('body[data-input-mode="keyboard"] .pad-hint'), "keyboard mode hides pad glyphs");
+  assert.ok(css.includes('body[data-input-mode="mouse"] .mouse-hint'), "mouse mode shows Click glyph");
+  assert.ok(css.includes(".console-legend .kbd-hint kbd"), "keycap styling");
+  assert.ok(js.includes("document.body.dataset.inputMode"), "app.js sets the mode");
+  assert.ok(js.includes('noteInput("keyboard")'), "keyboard input noted");
+  assert.ok(js.includes('noteInput("mouse")'), "mouse input noted");
+  assert.ok(js.includes('noteInput("gamepad")'), "deliberate pad input noted");
+  assert.ok(js.includes('addEventListener("gamepaddisconnected"'), "disconnect refreshes hints");
+  assert.ok(html.includes('aria-label="Menu"') && html.includes('aria-label="Options"'), "picker Settings has adaptive Menu/Options glyphs");
+  assert.ok(!html.includes("<kbd>Menu</kbd><kbd>Tab</kbd>"), "picker Settings no longer uses static Menu/Tab text");
+  assert.ok(js.includes('addEventListener("wheel"'), "wheel browsing wired");
+  assert.ok(css.includes(".box:hover .box-clip"), "mouse hover feedback on cards");
 });
 
 test("Round 10 presentation tokens: glyph size, OSK corners, hidden legend, Pair button, focus ring (#79 slice 1)", () => {

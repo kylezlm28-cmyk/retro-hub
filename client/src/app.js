@@ -2011,6 +2011,7 @@ function playCurrent() {
 }
 
 document.addEventListener("keydown", (event) => {
+  if (!event.repeat) noteInput("keyboard");
   if (chooseControl(event)) return;
   const tag = event.target && event.target.tagName;
   if (osk.open) {
@@ -2067,6 +2068,40 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// Adaptive control hints (issue #81): legends follow the last
+// deliberate input. Keyboard and mouse presses are reported from
+// their own listeners below; the pad reports "gamepad" only on
+// deliberate input (pressed button or stick past the deadzone),
+// so an idle connected controller never overrides them.
+let lastInputKind = null;
+let hintModeNow = null;
+function refreshHintMode() {
+  const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+  const mode = RetroNav.hintMode({ last: lastInputKind, pads });
+  if (mode === hintModeNow) return;
+  hintModeNow = mode;
+  document.body.dataset.inputMode = mode;
+}
+function noteInput(kind) {
+  if (lastInputKind === kind) return;
+  lastInputKind = kind;
+  refreshHintMode();
+}
+window.addEventListener("gamepadconnected", refreshHintMode);
+window.addEventListener("gamepaddisconnected", refreshHintMode);
+document.addEventListener("mousedown", () => noteInput("mouse"));
+// Mouse wheel browses the shelf/picker rows, like the D-pad.
+let wheelAt = 0;
+document.addEventListener("wheel", (event) => {
+  noteInput("mouse");
+  if (osk.open || cacheOpen || !isHome(currentScreen) || busy || playing) return;
+  if (Math.abs(event.deltaY) < 4) return;
+  const now = Date.now();
+  if (now - wheelAt < 250) return;
+  wheelAt = now;
+  handleDirection(event.deltaY > 0 ? "right" : "left");
+}, { passive: true });
+
 // Gamepad API polling: D-pad (buttons 12-15) and left stick move,
 // A (0) activates, B (1) goes back. Everything is edge-triggered.
 let padPrevButtons = [];
@@ -2083,6 +2118,9 @@ function pollGamepad() {
   // First pad input counts as the gesture that unlocks room music.
   if (!musicUnlocked && (pad.buttons.some((b) => RetroNav.buttonPressed(b))
     || Math.abs(pad.axes[0] || 0) > 0.5 || Math.abs(pad.axes[1] || 0) > 0.5)) unlockMusic();
+  // Deliberate pad input switches the legends to this pad's hints.
+  if (pad.buttons.some((b) => RetroNav.buttonPressed(b))
+    || Math.abs(pad.axes[0] || 0) > 0.5 || Math.abs(pad.axes[1] || 0) > 0.5) noteInput("gamepad");
   const dirs = [
     [14, "left"], [15, "right"], [12, "up"], [13, "down"],
   ];
@@ -2247,6 +2285,7 @@ function updateClock() {
 updateClock();
 setInterval(updateClock, 20000);
 applyScreen("systems");
+refreshHintMode();
 if (navigator.getGamepads) pollGamepad();
 loadConfig().then(() => {
   if (paired) refreshGames();
