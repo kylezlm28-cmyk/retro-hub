@@ -1,8 +1,9 @@
 // Empty-library and pairing-only Settings copy (client UI).
 // Run: node --test client/tests/ui-copy.test.mjs
-// These read the shipped page/script as text: the empty state must
-// stay inline on the normal home screen, and no visible UI text may
-// present a manual sign-in secret as a normal field.
+// These read the shipped page/script as text: the empty state is
+// the full-screen notice screen with its folder icon (#94), and
+// no visible UI text may present a manual sign-in secret as a
+// normal field.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -14,20 +15,22 @@ const html = readFileSync(join(here, "..", "src", "index.html"), "utf8");
 const js = readFileSync(join(here, "..", "src", "app.js"), "utf8");
 const css = readFileSync(join(here, "..", "src", "style.css"), "utf8");
 
-test("empty library is an inline hint on the normal home screen, not a full-screen page", () => {
-  // The hint lives inside the systems screen (the normal home
-  // screen with header, stage/shelf area and hint bar).
+test("empty library is the full-screen notice state with its folder icon (#94)", () => {
+  // Slice 7 of #79 puts the empty library on the existing notice
+  // screen (superseding the earlier inline hint): title, plain
+  // help, Refresh button, folder icon. The old inline hint is gone
+  // from the systems screen, and folder-layout paths stay out of
+  // the main view (they live in Settings, pinned below).
   const systems = html.slice(html.indexOf('id="screen-systems"'), html.indexOf('id="screen-library"'));
-  assert.ok(systems.includes('id="empty-hint"'), "hint belongs to the systems screen");
-  assert.ok(systems.includes("No games on the server yet"), "quiet hint wording");
-  assert.ok(systems.includes('id="empty-refresh"'), "hint carries its own Refresh button");
-  assert.ok(systems.includes(">Refresh</button>"), "Refresh label");
-  // app.js shows it inline instead of swapping in the notice page,
-  // and the folder-layout instructions stay out of the main view.
-  assert.ok(js.includes("setEmptyLibrary(true)"), "empty answer turns the hint on");
-  assert.ok(!js.includes('showNotice("No games yet"'), "no full-screen empty page");
-  assert.ok(!js.includes("EMPTY_LIBRARY_TEXT"), "folder layout is not rendered by app.js");
+  assert.ok(!systems.includes('id="empty-hint"'), "inline hint removed");
   assert.ok(!systems.includes("library\\xbox360"), "no folder paths on the home screen");
+  assert.ok(js.includes('showNotice("No games yet"'), "empty answer shows the notice");
+  assert.ok(js.includes('"empty")'), "empty notice selects its folder icon");
+  assert.ok(js.includes("Add games on the server PC, restart the server, then Refresh."), "plain help copy");
+  assert.ok(!js.includes("EMPTY_LIBRARY_TEXT"), "folder layout is not rendered by app.js");
+  const notice = html.slice(html.indexOf('id="notice"'), html.indexOf('id="launch-view"'));
+  assert.ok(notice.includes('data-notice-icon="folder"'), "folder icon exists");
+  assert.ok(notice.includes('id="notice-btn"'), "notice keeps its one button");
 });
 
 test("folder-layout instructions live in Settings, not the main view", () => {
@@ -204,10 +207,11 @@ test("About pane offers a manual update check that never installs by itself (#35
   assert.ok(js.includes("checkForUpdateAtStartup"), "startup check is wired");
 });
 
-test("focus stays sensible on the empty home screen", () => {
-  // Landing focus on Refresh, Down from the shelf reaches it, and
-  // Up/Tab/Menu keep Settings reachable through the header.
-  assert.ok(js.includes("emptyRefreshBtn.focus()"), "empty state focuses a real control");
-  assert.ok(js.includes('emptyLibrary && currentScreen === "systems"'), "Down reaches Refresh only when empty");
-  assert.ok(js.includes("emptyRefreshBtn.blur()"), "B/Esc leaves Refresh focus");
+test("focus stays sensible on the empty notice screen (#94)", () => {
+  // The notice button is the Refresh control: A/Enter/click runs
+  // its action through playCurrent, and Tab/Menu still reach
+  // Settings from the home screens.
+  assert.ok(js.includes('"Refresh", refreshGames, "empty")'), "empty notice Refresh wired to refreshGames");
+  assert.ok(js.includes("if (noticeActive) {\n    if (noticeAction) noticeAction();"), "A/Enter runs the notice action");
+  assert.ok(js.includes('noticeBtn.addEventListener("click", playCurrent)'), "click runs the same action");
 });

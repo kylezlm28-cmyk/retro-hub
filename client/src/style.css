@@ -780,45 +780,201 @@ body {
 
 /* Empty library: a quiet inline hint on the normal home screen.
    The header, shelf area and hint bar stay exactly as they are. */
-#empty-hint {
-  position: absolute;
-  left: calc(var(--u) * 96);
-  right: calc(var(--u) * 96);
-  top: calc(var(--u) * 330);
-  text-align: center;
-}
-
-.empty-title {
-  margin: 0 0 calc(var(--u) * 18);
-  font-size: calc(var(--u) * 46);
-  font-weight: 600;
+#notice-icon {
+  width: calc(var(--u) * 72);
+  height: calc(var(--u) * 72);
+  margin-bottom: calc(var(--u) * 36);
   color: #ffffff;
 }
 
-.empty-help {
-  margin: 0 0 calc(var(--u) * 30);
+#notice-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ---------- Launch status / failure (issue #94) ---------- */
+
+#launch-view {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  gap: calc(var(--u) * 56);
+  padding: calc(var(--u) * 180) calc(var(--u) * 96) 0;
+  background: var(--base);
+}
+
+.launch-cover {
+  position: relative;
+  flex: none;
+  width: calc(var(--u) * 380);
+  height: calc(var(--u) * 520);
+  border-radius: calc(var(--u) * 18);
+  overflow: hidden;
+  background: #2d3340;
+}
+
+.launch-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.launch-cover-system {
+  position: absolute;
+  left: calc(var(--u) * 24);
+  top: calc(var(--u) * 24);
+  z-index: 1;
+  font-size: calc(var(--u) * 24);
+  color: var(--ink-2);
+}
+
+.launch-cover-name {
+  position: absolute;
+  left: calc(var(--u) * 24);
+  bottom: calc(var(--u) * 24);
+  z-index: 1;
+  font-size: calc(var(--u) * 40);
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.launch-main {
+  min-width: 0;
+  padding-top: calc(var(--u) * 8);
+}
+
+#launch-title {
+  margin: 0 0 calc(var(--u) * 14);
+  font-size: calc(var(--u) * 64);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+#launch-system {
+  margin: 0 0 calc(var(--u) * 44);
+  font-size: calc(var(--u) * 30);
+  color: var(--ink-2);
+}
+
+#launch-steps {
+  margin: 0 0 calc(var(--u) * 36);
+  padding: 0;
+  list-style: none;
+}
+
+#launch-steps li {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 18);
+  margin-bottom: calc(var(--u) * 22);
+  font-size: calc(var(--u) * 30);
+  color: var(--ink-2);
+}
+
+#launch-steps li.current {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+#launch-steps li.done {
+  color: #ffffff;
+}
+
+.step-icon {
+  flex: none;
+  width: calc(var(--u) * 32);
+  height: calc(var(--u) * 32);
+}
+
+#launch-steps .step-icon-done,
+#launch-steps li:not(.done) .step-icon-done {
+  display: none;
+}
+
+#launch-steps li.done .step-icon-done {
+  display: block;
+}
+
+#launch-steps li.done .step-icon-todo {
+  display: none;
+}
+
+#launch-steps li.current .step-icon-todo {
+  animation: breathe 900ms ease-in-out infinite alternate;
+}
+
+#launch-detail {
+  margin: 0;
   font-size: calc(var(--u) * 30);
   line-height: 1.4;
-  color: rgb(255 255 255 / .72);
+  color: var(--ink-2);
 }
 
-.empty-refresh {
-  min-height: calc(var(--u) * 64);
-  padding: 0 calc(var(--u) * 36);
-  border: 1px solid rgb(255 255 255 / .45);
-  border-radius: calc(var(--u) * 32);
-  background: rgb(0 0 0 / .35);
+.launch-fail-icon {
+  width: calc(var(--u) * 72);
+  height: calc(var(--u) * 72);
+  margin-bottom: calc(var(--u) * 28);
+  color: #ffffff;
+}
+
+#launch-fail-text {
+  margin: 0 0 calc(var(--u) * 12);
+  max-width: calc(var(--u) * 1100);
+  font-size: calc(var(--u) * 30);
+  line-height: 1.45;
+  color: #ffffff;
+}
+
+#launch-fail-detail {
+  margin: 0 0 calc(var(--u) * 36);
+  max-width: calc(var(--u) * 1100);
+  font-size: calc(var(--u) * 24);
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.launch-actions {
+  display: flex;
+  gap: calc(var(--u) * 20);
+  align-items: center;
+}
+
+.launch-back-btn {
+  height: calc(var(--u) * 76);
+  padding: 0 calc(var(--u) * 44);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--u) * 38);
+  background: #20252f;
   color: #ffffff;
   font-family: inherit;
-  font-size: calc(var(--u) * 28);
+  font-size: calc(var(--u) * 32);
   font-weight: 600;
   cursor: pointer;
 }
 
-.empty-refresh:focus-visible,
-.empty-refresh:focus {
+.launch-back-btn:focus-visible,
+#launch-retry:focus-visible {
   outline: calc(var(--u) * 4) solid #ffffff;
-  outline-offset: calc(var(--u) * 3);
+  outline-offset: calc(var(--u) * 4);
+}
+
+.launch-legend {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--u) * 36);
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #launch-steps li.current .step-icon-todo {
+    animation: none;
+  }
 }
 
 /* ---------- Settings ---------- */

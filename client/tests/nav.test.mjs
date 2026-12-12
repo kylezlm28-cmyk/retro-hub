@@ -364,3 +364,45 @@ test("gamepad edge detection and stick hysteresis", () => {
   assert.equal(RetroNav.axisActive(0.2, true), false);
   assert.equal(RetroNav.axisActive(-0.7, false), true);
 });
+
+test("launch steps follow the existing progress text (#94)", () => {
+  assert.deepEqual(RetroNav.LAUNCH_STEPS, [
+    "Preparing",
+    "Checking the game files",
+    "Opening the emulator",
+  ]);
+  assert.equal(RetroNav.launchStepFor(null), 0);
+  assert.equal(RetroNav.launchStepFor({}), 0);
+  assert.equal(RetroNav.launchStepFor({ text: "Getting ready" }), 0);
+  assert.equal(RetroNav.launchStepFor({ text: "Downloading, 1 MB of 2 MB" }), 0);
+  assert.equal(RetroNav.launchStepFor({ text: "Downloading the Xenia emulator, 1 MB" }), 0);
+  assert.equal(RetroNav.launchStepFor({ text: "Checking the files" }), 1);
+  assert.equal(RetroNav.launchStepFor({ text: "Checking the files", seenChecking: true }), 1);
+  // Any later progress after checking reads as opening.
+  assert.equal(RetroNav.launchStepFor({ text: "Opening the emulator", seenChecking: true }), 2);
+  assert.equal(RetroNav.launchStepFor({ text: "Ready", seenChecking: true }), 2);
+  // A fresh download text after a previous game must not jump steps
+  // unless checking was seen on this job.
+  assert.equal(RetroNav.launchStepFor({ text: "Downloading, 1 MB of 2 MB", seenChecking: false }), 0);
+});
+
+test("notice icons cover every full-screen state, with alert fallback (#94)", () => {
+  assert.equal(RetroNav.noticeIconFor("empty"), "folder");
+  assert.equal(RetroNav.noticeIconFor("unreachable"), "offline");
+  assert.equal(RetroNav.noticeIconFor("token_missing"), "link");
+  assert.equal(RetroNav.noticeIconFor("unauthorized"), "lock");
+  assert.equal(RetroNav.noticeIconFor("unavailable"), "lock");
+  assert.equal(RetroNav.noticeIconFor("loading"), "clock");
+  assert.equal(RetroNav.noticeIconFor("error"), "alert");
+  assert.equal(RetroNav.noticeIconFor("nonsense"), "alert");
+  assert.equal(RetroNav.noticeIconFor(undefined), "alert");
+});
+
+test("launch failure copy reassures first and keeps the backend detail (#94)", () => {
+  const copy = RetroNav.launchFailureCopy("Xenia executable not found at C:\\x\\xenia.exe");
+  assert.equal(copy.message, "The emulator did not open. Your game files and saves are safe.");
+  assert.equal(copy.detail, "Xenia executable not found at C:\\x\\xenia.exe");
+  assert.equal(RetroNav.launchFailureCopy("").detail, "");
+  assert.equal(RetroNav.launchFailureCopy(undefined).detail, "");
+  assert.equal(RetroNav.launchFailureCopy("  ").detail, "");
+});

@@ -217,8 +217,22 @@ const updateBtn = document.getElementById("update-btn");
 // slice 1). The installer is never run by this page.
 let updateCandidate = null;
 let downloadedUpdate = null;
-const emptyHint = document.getElementById("empty-hint");
-const emptyRefreshBtn = document.getElementById("empty-refresh");
+const noticeIconEl = document.getElementById("notice-icon");
+const launchViewEl = document.getElementById("launch-view");
+const launchCoverEl = document.getElementById("launch-cover");
+const launchCoverImgEl = document.getElementById("launch-cover-img");
+const launchCoverSystemEl = document.getElementById("launch-cover-system");
+const launchCoverNameEl = document.getElementById("launch-cover-name");
+const launchTitleEl = document.getElementById("launch-title");
+const launchSystemEl = document.getElementById("launch-system");
+const launchStepsEl = document.getElementById("launch-steps");
+const launchDetailEl = document.getElementById("launch-detail");
+const launchFailEl = document.getElementById("launch-fail");
+const launchFailTextEl = document.getElementById("launch-fail-text");
+const launchFailDetailEl = document.getElementById("launch-fail-detail");
+const launchRetryBtn = document.getElementById("launch-retry");
+const launchBackBtn = document.getElementById("launch-back");
+const launchLegendEl = document.getElementById("launch-legend");
 
 let playing = false;
 // The game being prepared: { id, title, pct, text }. Progress belongs
@@ -432,12 +446,21 @@ function setStatus(text) {
   if (text) motion(statusEl, [{ opacity: 0, translate: "0 -6px" }, { opacity: 1, translate: "0 0" }], 200, EASE_OUT);
 }
 
-// Full-screen state in place of the shelf (issue #5 part 2): not
-// paired, server unreachable, 401, 503, first load. An empty but
-// reachable library is NOT one of these: it keeps the normal home
-// screen with only the inline hint (see setEmptyLibrary).
-// Always says what to do, and its one button does it.
-function showNotice(title, text, label, action) {
+// Full-screen state in place of the shelf (issue #94): empty
+// library, offline, denied, error, unpaired, first load. Each
+// state shows its SVG icon (issue #94) and says what to do; its
+// one button does it.
+function setNoticeIcon(kind) {
+  const wanted = RetroNav.noticeIconFor(kind);
+  noticeIconEl.querySelectorAll("[data-notice-icon]").forEach((svg) => {
+    // Attribute, not the property: an SVG element's hidden
+    // property does not reflect, and the [hidden] CSS rule
+    // matches the attribute only.
+    svg.toggleAttribute("hidden", svg.dataset.noticeIcon !== wanted);
+  });
+}
+function showNotice(title, text, label, action, iconKind) {
+  setNoticeIcon(iconKind);
   noticeTitleEl.textContent = title;
   noticeTextEl.textContent = text;
   noticeBtn.textContent = label || "";
@@ -465,16 +488,14 @@ const openSettings = () => openMenu("settings");
 
 function showNotPaired() {
   const copy = RetroNav.loadErrorCopy("token_missing");
-  showNotice(copy.title, copy.text, "Open Settings", openSettings);
+  showNotice(copy.title, copy.text, "Open Settings", openSettings, "token_missing");
 }
 
-// The inline empty-library hint on the normal home screen. Turning
-// it off also drops focus from its Refresh button when that button
-// had it, so focus never sits on a hidden control.
+// Empty-library flag (issue #94): an empty answer now shows the
+// full-screen empty notice (see refreshGames); the flag still
+// records that state for the A/refresh paths.
 function setEmptyLibrary(empty) {
   emptyLibrary = empty;
-  emptyHint.hidden = !empty;
-  if (!empty && document.activeElement === emptyRefreshBtn) emptyRefreshBtn.blur();
 }
 
 function showLoadError(e) {
@@ -482,11 +503,11 @@ function showLoadError(e) {
   const message = e && typeof e === "object" && e.message ? String(e.message) : String(e);
   const copy = RetroNav.loadErrorCopy(kind);
   if (copy) {
-    showNotice(copy.title, copy.text, "Open Settings", openSettings);
+    showNotice(copy.title, copy.text, "Open Settings", openSettings, kind);
   } else if (kind === "unreachable") {
-    showNotice("Cannot reach the server", message.replace(/^Cannot reach the server at /i, "Tried "), "Try again", refreshGames);
+    showNotice("Cannot reach the server", message.replace(/^Cannot reach the server at /i, "Tried "), "Try again", refreshGames, "unreachable");
   } else {
-    showNotice("Could not load the library", message, "Try again", refreshGames);
+    showNotice("Could not load the library", message, "Try again", refreshGames, "error");
   }
 }
 
@@ -1020,25 +1041,25 @@ async function refreshGames() {
     showNotPaired();
     return false;
   }
-  // Reloading a known-empty library stays on the normal home
-  // screen (status line only); the full-screen loading state is
-  // for the first load and for a shelf that had games.
-  if (currentGames.length || emptyLibrary) setStatus("Loading the library");
-  else showNotice("Loading the library", "");
+  // Reloading a shelf with games only updates the status line;
+  // with nothing on it (first load, or a known-empty library) the
+  // full-screen loading state shows instead.
+  if (currentGames.length) setStatus("Loading the library");
+  else showNotice("Loading the library", "", "", null, "loading");
   try {
     const games = await invoke("list_games", { system: null });
     lastList = JSON.stringify(games);
     lastRefresh = Date.now();
     renderGames(games);
-    clearNotice();
     if (games.length) {
       setEmptyLibrary(false);
+      clearNotice();
     } else {
-      // Empty but reachable: normal home screen, simply empty,
-      // with the quiet inline hint. Focus lands on its Refresh
-      // button; Settings stays reachable (Tab / Menu / Up).
+      // Empty but reachable (issue #94): the full-screen empty
+      // state with its folder icon. The folder-layout details
+      // stay in Settings, not on this screen.
       setEmptyLibrary(true);
-      if (currentScreen === "systems") emptyRefreshBtn.focus();
+      showNotice("No games yet", "Add games on the server PC, restart the server, then Refresh.", "Refresh", refreshGames, "empty");
     }
     // Success needs no status line; the shelf is the proof.
     setStatus("");
@@ -1635,8 +1656,7 @@ function setCategory(category, animate = true) {
 
 function openMenu(mode = "settings") {
   if (busy) return;
-  if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement
-    : (emptyLibrary && document.activeElement === emptyRefreshBtn ? emptyRefreshBtn : null);
+  if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement : null;
   // Music drafts start from the saved values each time the menu opens.
   draftProfile.musicOn = savedProfile.musicOn;
   draftProfile.musicVolume = savedProfile.musicVolume;
@@ -2039,6 +2059,16 @@ function handleDirection(dir) {
     oskMove(dir);
     return;
   }
+  // Launch failure (issue #94): left/right moves between its two
+  // buttons; while the launch steps show, shelf navigation behind
+  // the full-screen view stays put.
+  if (launchFailureOpen) {
+    if (dir === "left" || dir === "right") {
+      (document.activeElement === launchBackBtn ? launchRetryBtn : launchBackBtn).focus();
+    }
+    return;
+  }
+  if (!launchViewEl.hidden) return;
   if (busy) return;
   if (!isHome(currentScreen)) {
     movePanel(dir);
@@ -2051,20 +2081,8 @@ function handleDirection(dir) {
     else if (dir !== "up") items[RetroNav.clampIndex(top + (dir === "left" ? -1 : 1), items.length)].focus();
     return;
   }
-  // The empty-library Refresh button is the one control below the
-  // stage: Down from the shelf reaches it, Up returns to the header
-  // (and from there sideways to Settings).
-  if (document.activeElement === emptyRefreshBtn && !emptyHint.hidden) {
-    if (dir === "up") profileBtn.focus();
-    else if (dir === "down") emptyRefreshBtn.blur();
-    return;
-  }
   if (dir === "up") {
     profileBtn.focus();
-    return;
-  }
-  if (dir === "down" && emptyLibrary && currentScreen === "systems") {
-    emptyRefreshBtn.focus();
     return;
   }
   if (dir === "down" || noticeActive) return;
@@ -2082,6 +2100,11 @@ function activateFocused() {
     oskPressFocused();
     return;
   }
+  if (launchFailureOpen) {
+    (document.activeElement === launchBackBtn ? launchBackBtn : launchRetryBtn).click();
+    return;
+  }
+  if (!launchViewEl.hidden) return;
   if (busy) return;
   if (!isHome(currentScreen)) {
     const el = document.activeElement;
@@ -2099,9 +2122,14 @@ function goBack() {
   if (letterSheetOpen) { closeLetterSheet(); return; }
   if (cacheOpen) { closeCache(); return; }
   if (osk.open) { closeOsk(); return; }
+  // Launch failure: B / Esc dismisses back to the library (the
+  // failed badge stays on the shelf). While the launch steps
+  // show there is no cancel command, so B does nothing.
+  if (launchFailureOpen) { dismissLaunchFailure(); return; }
+  if (!launchViewEl.hidden) return;
   if (busy) return;
   if (!isHome(currentScreen)) goHome();
-  else if (topIndex() >= 0 || document.activeElement === emptyRefreshBtn) document.activeElement.blur();
+  else if (topIndex() >= 0) document.activeElement.blur();
   else if (currentScreen === "library") {
     // applyScreen("systems") clears the opened library (#32 Low1),
     // so every path back to the picker leaves no stale state behind.
@@ -2111,6 +2139,11 @@ function goBack() {
 
 // A / Enter on the focused item: open the system, or start the game.
 function playCurrent() {
+  if (launchFailureOpen) {
+    (document.activeElement === launchBackBtn ? launchBackBtn : launchRetryBtn).click();
+    return;
+  }
+  if (!launchViewEl.hidden) return;
   if (noticeActive) {
     if (noticeAction) noticeAction();
     return;
@@ -2320,20 +2353,109 @@ function pollGamepad() {
   }
 }
 
+// Launch view (issue #94): full-screen Preparing / Checking /
+// Opening steps on the existing play_game progress events, then
+// the failure phase on the existing error text. Built only from
+// those paths: no new backend events, and no cancel control
+// (there is no cancel command to offer).
+let launchGame = null;
+let launchFailureOpen = false;
+
+function fillLaunchGame(game) {
+  launchTitleEl.textContent = game.title;
+  launchSystemEl.textContent = systemName(game.system_id);
+  launchCoverSystemEl.textContent = systemName(game.system_id);
+  launchCoverNameEl.textContent = game.title;
+  launchCoverEl.style.background = tileColor(game);
+  const src = RetroNav.displayImageSrc(game.cover);
+  const showTileText = () => {
+    launchCoverSystemEl.hidden = false;
+    launchCoverNameEl.hidden = false;
+  };
+  if (src) {
+    launchCoverImgEl.hidden = false;
+    launchCoverSystemEl.hidden = true;
+    launchCoverNameEl.hidden = true;
+    launchCoverImgEl.onerror = () => {
+      launchCoverImgEl.hidden = true;
+      showTileText();
+    };
+    launchCoverImgEl.src = src;
+  } else {
+    launchCoverImgEl.hidden = true;
+    launchCoverImgEl.removeAttribute("src");
+    showTileText();
+  }
+}
+
+function renderLaunchSteps() {
+  if (launchViewEl.hidden || launchFailureOpen) return;
+  const step = RetroNav.launchStepFor(job);
+  launchStepsEl.querySelectorAll("li").forEach((li) => {
+    const i = Number(li.dataset.step);
+    li.classList.toggle("done", i < step);
+    li.classList.toggle("current", i === step);
+  });
+  launchDetailEl.textContent = job ? job.text : "";
+  launchDetailEl.hidden = !job || !job.text;
+}
+
+function showLaunchView(game) {
+  launchGame = game;
+  launchFailureOpen = false;
+  fillLaunchGame(game);
+  launchFailEl.hidden = true;
+  launchStepsEl.hidden = false;
+  launchLegendEl.hidden = true;
+  launchViewEl.hidden = false;
+  renderLaunchSteps();
+}
+
+function hideLaunchView() {
+  launchViewEl.hidden = true;
+  launchFailureOpen = false;
+  launchGame = null;
+}
+
+function showLaunchFailure(game, errorText) {
+  launchGame = game;
+  fillLaunchGame(game);
+  launchFailureOpen = true;
+  launchStepsEl.hidden = true;
+  launchDetailEl.hidden = true;
+  const copy = RetroNav.launchFailureCopy(errorText);
+  launchFailTextEl.textContent = copy.message;
+  launchFailDetailEl.textContent = copy.detail;
+  launchFailDetailEl.hidden = !copy.detail;
+  launchFailEl.hidden = false;
+  launchLegendEl.hidden = false;
+  launchViewEl.hidden = false;
+  launchRetryBtn.focus();
+}
+
+function dismissLaunchFailure() {
+  hideLaunchView();
+  launchRetryBtn.blur();
+  launchBackBtn.blur();
+}
+
 function setJob(pct, text) {
   if (!job) return;
   job.pct = Math.max(0, Math.min(100, pct));
   job.text = text;
+  if (/^Checking/.test(text)) job.seenChecking = true;
   renderPlayState(false);
+  renderLaunchSteps();
 }
 
 async function play(gameId, title) {
   if (playing) return;
   playing = true;
   playError = null;
-  job = { id: gameId, title, pct: 0, text: "Getting ready" };
+  job = { id: gameId, title, pct: 0, text: "Getting ready", seenChecking: false };
   setStatus("");
   renderPlayState(true);
+  showLaunchView(currentGames.find((g) => g.id === gameId) || { id: gameId, title, system_id: "" });
   // Launching a game silences the room; it stays silent while the
   // emulator runs and returns when the client window is refocused
   // (or right away when the launch fails, in the catch below).
@@ -2341,6 +2463,7 @@ async function play(gameId, title) {
   syncMusic();
   try {
     const result = await invoke("play_game", { gameId });
+    hideLaunchView();
     startedId = gameId;
     lastPlayed[gameId] = Math.floor(Date.now() / 1000);
     systemsDirty = true;
@@ -2354,6 +2477,10 @@ async function play(gameId, title) {
     musicGameSuspended = false;
     syncMusic();
     playError = { id: gameId, text: "Could not start: " + e };
+    showLaunchFailure(
+      currentGames.find((g) => g.id === gameId) || { id: gameId, title, system_id: "" },
+      String(e)
+    );
     const focused = currentGames[focusedIndex];
     if (currentScreen !== "library" || !focused || focused.id !== gameId) {
       setStatus("Could not start " + title);
@@ -2405,7 +2532,12 @@ if (listen) {
 }
 
 noticeBtn.addEventListener("click", playCurrent);
-emptyRefreshBtn.addEventListener("click", () => { if (!playing) refreshGames(); });
+launchRetryBtn.addEventListener("click", () => {
+  const game = launchGame;
+  hideLaunchView();
+  if (game) play(game.id, game.title);
+});
+launchBackBtn.addEventListener("click", dismissLaunchFailure);
 settingsBtn.addEventListener("click", openSettings);
 updateBtn.addEventListener("click", () => openMenu("about"));
 profileBtn.addEventListener("click", () => openMenu("profile"));

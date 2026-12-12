@@ -67,13 +67,6 @@
           </p>
           <p class="info-text" id="sys-text"></p>
         </div>
-        <!-- Empty library: the normal home screen, simply empty, with
-             only this quiet inline hint (folder layout lives in Settings). -->
-        <div id="empty-hint" hidden>
-          <p class="empty-title">No games on the server yet</p>
-          <p class="empty-help">Add games on the server PC, restart the server, then Refresh.</p>
-          <button id="empty-refresh" class="empty-refresh" type="button" tabindex="-1">Refresh</button>
-        </div>
         <div class="stage-dots" id="sys-dots" aria-hidden="true"></div>
         <footer class="console-legend stage-legend" aria-label="Controls">
           <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Open</span>
@@ -106,14 +99,70 @@
 
       </section>
 
-      <!-- Replaces the shelf when there is nothing to play: not
-           paired, server unreachable, first load. An empty but
-           reachable library keeps the normal home screen instead. -->
+      <!-- Replaces the shelf when there is nothing to play: empty
+           library, offline, denied, error, unpaired, first load
+           (issue #94). Exactly one SVG icon shows per state. -->
       <div id="notice" role="alert" hidden>
+        <div id="notice-icon" aria-hidden="true">
+          <svg data-notice-icon="folder" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a2 2 0 0 1 2-2h5l3 4h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M16 15v7M12.5 18.5h7"/></svg>
+          <svg data-notice-icon="offline" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="22" height="9" rx="2"/><rect x="5" y="18" width="22" height="9" rx="2"/><path d="M9 9.5h.1M9 22.5h.1M12 22.5h8"/><path d="M6 28L26 4"/></svg>
+          <svg data-notice-icon="link" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18.5a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7-7.1l-1.4 1.4"/><path d="M18 13.5a5 5 0 0 0-7.1 0l-2.8 2.8a5 5 0 0 0 7 7.1l1.4-1.4"/></svg>
+          <svg data-notice-icon="lock" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="14" width="18" height="13" rx="2"/><path d="M11 14v-3a5 5 0 0 1 10 0v3"/><circle cx="16" cy="20.5" r="1.8"/></svg>
+          <svg data-notice-icon="alert" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5L29 27H3Z"/><path d="M16 13v6M16 22.4h.1"/></svg>
+          <svg data-notice-icon="clock" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="16" r="11"/><path d="M16 10v6l4.5 2.5"/></svg>
+        </div>
         <h2 id="notice-title"></h2>
         <p id="notice-text"></p>
         <button id="notice-btn" class="notice-btn" type="button"></button>
       </div>
+
+      <!-- Launch status and launch failure (issue #94): built only
+           on the existing play_game progress events and error text.
+           Steps phase shows Preparing / Checking / Opening from
+           those events; the failure phase offers Try again / Back.
+           No cancel control: the backend has no cancel command. -->
+      <section id="launch-view" aria-label="Opening game" hidden>
+        <div class="launch-cover" id="launch-cover">
+          <img id="launch-cover-img" alt="" hidden>
+          <span class="launch-cover-system" id="launch-cover-system"></span>
+          <span class="launch-cover-name" id="launch-cover-name"></span>
+        </div>
+        <div class="launch-main">
+          <h2 id="launch-title"></h2>
+          <p id="launch-system"></p>
+          <ol id="launch-steps">
+            <li data-step="0">
+              <svg class="step-icon step-icon-done" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5l6 6L26 8"/></svg>
+              <svg class="step-icon step-icon-todo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="10"/></svg>
+              <span>Preparing</span>
+            </li>
+            <li data-step="1">
+              <svg class="step-icon step-icon-done" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5l6 6L26 8"/></svg>
+              <svg class="step-icon step-icon-todo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="10"/></svg>
+              <span>Checking the game files</span>
+            </li>
+            <li data-step="2">
+              <svg class="step-icon step-icon-done" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5l6 6L26 8"/></svg>
+              <svg class="step-icon step-icon-todo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="10"/></svg>
+              <span>Opening the emulator</span>
+            </li>
+          </ol>
+          <p id="launch-detail"></p>
+          <div id="launch-fail" hidden>
+            <svg class="launch-fail-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 5L29 27H3Z"/><path d="M16 13v6M16 22.4h.1"/></svg>
+            <p id="launch-fail-text"></p>
+            <p id="launch-fail-detail"></p>
+            <div class="launch-actions">
+              <button id="launch-retry" class="notice-btn" type="button">Try again</button>
+              <button id="launch-back" class="launch-back-btn" type="button">Back to library</button>
+            </div>
+          </div>
+        </div>
+        <footer id="launch-legend" class="console-legend launch-legend" aria-label="Controls" hidden>
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>Try again</span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span>Back</span>
+        </footer>
+      </section>
 
       <section id="screen-settings" class="screen" aria-labelledby="menu-title" hidden>
         <form id="settings" novalidate>
