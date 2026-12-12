@@ -259,3 +259,38 @@ test("letter sheet and launch view sounds ride the central movers (#98 rebase)",
   assert.ok(js.includes('if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }'), "letter back clicks via goBack");
 });
 
+test("standalone Profile dialog fits its grown surface without clipping Save (#102)", () => {
+  // Like About (#91 QA): surface grows to 700u while Profile
+  // shows, the Save row insets inside the card, and standalone
+  // spacing compacts (72u option lines, tighter preview bar).
+  assert.ok(css.includes('.menu-surface:has(.menu-pane[data-pane="profile"]:not([hidden]))'), "profile grows the surface");
+  assert.ok(css.includes('#settings:has(.menu-pane[data-pane="profile"]:not([hidden])) .menu-save'), "Save row insets for profile");
+  assert.ok(css.includes("top: calc(872 * var(--u))"), "Save row top inside grown card");
+  assert.ok(css.includes('min-height: calc(var(--u) * 72)'), "standalone option lines compacted to 72u");
+  assert.ok(css.includes('height: calc(var(--u) * 72)'), "standalone choice buttons compacted to 72u");
+  assert.ok(css.includes('margin-top: calc(var(--u) * 12)'), "preview bar margin compacted");
+  assert.ok(css.includes('padding-top: calc(var(--u) * 14)'), "preview bar padding compacted");
+});
+
+test("notice focus, Esc dismissal and letter-sheet focus return (#102 Lows 1-3)", () => {
+  assert.ok(js.includes("if (!noticeEl.hidden && !noticeBtn.hidden) noticeBtn.focus();"), "showNotice focuses its button");
+  assert.ok(js.includes("trapDialog(event, [noticeBtn])"), "Tab traps on the notice button instead of opening Settings");
+  const goBack = js.slice(js.indexOf("function goBack()"), js.indexOf("function playCurrent()"));
+  assert.ok(goBack.includes("if (noticeActive && isHome(currentScreen))"), "goBack has a notice branch");
+  assert.ok(goBack.includes("clearNotice();"), "Esc on a notice clears it");
+  assert.ok(js.includes("box.tabIndex = -1"), "game boxes can take programmatic focus");
+  assert.ok(js.includes("const box = gamesList.children[RetroNav.clampIndex(focusedIndex, currentGames.length)];"), "letter sheet close refocuses the game");
+  assert.ok(js.includes("if (box) box.focus({ preventScroll: true });"), "letter sheet close focuses the box");
+});
+
+test("Esc at the systems root stays silent (#102 Low 4)", () => {
+  const goBack = js.slice(js.indexOf("function goBack()"), js.indexOf("function playCurrent()"));
+  assert.ok(goBack.length > 0, "goBack found");
+  // The unconditional back click before the branches is gone:
+  // only effective steps (home-close, blur, library->systems,
+  // notice dismissal) play it, so the root falls through silent.
+  assert.ok(!goBack.includes('playUiSound("back");\n  if (!isHome(currentScreen)) goHome();'), "no unconditional back click");
+  assert.ok((goBack.match(/playUiSound\("back"\)/g) || []).length >= 3, "effective branches still click");
+  assert.ok(goBack.includes('else if (currentScreen === "library")'), "library step back kept");
+});
+

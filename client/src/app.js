@@ -468,6 +468,10 @@ function showNotice(title, text, label, action, iconKind) {
   noticeAction = action || null;
   noticeActive = true;
   syncNotice();
+  // Issue #102 Low 1: notice screens used to leave focus on
+  // body, so Tab fell through to the Settings shortcut. Land
+  // focus on the notice button itself when one is showing.
+  if (!noticeEl.hidden && !noticeBtn.hidden) noticeBtn.focus();
 }
 function clearNotice() {
   const was = noticeActive;
@@ -846,6 +850,9 @@ function renderShelf(games) {
     const box = document.createElement("li");
     box.className = "box" + (info.trim ? " trim" : "");
     box.setAttribute("role", "option");
+    // Programmatic focus only (#102 Low 3): closing the letter
+    // sheet returns DOM focus to the focused game instead of body.
+    box.tabIndex = -1;
     box.setAttribute("aria-label", game.title);
     const clip = document.createElement("div");
     clip.className = "box-clip";
@@ -1861,13 +1868,17 @@ function closeLetterSheet() {
   if (!letterSheetOpen) return;
   letterSheetOpen = false;
   letterSheetEl.hidden = true;
+  // Issue #102 Low 3: Esc/B used to strand focus on body once
+  // the focused sheet key hid. Return it to the focused game.
+  const box = gamesList.children[RetroNav.clampIndex(focusedIndex, currentGames.length)];
+  if (box) box.focus({ preventScroll: true });
 }
 
 function jumpToLetter(idx) {
   playUiSound("confirm");
   const gi = RetroNav.firstIndexForLetter(currentGames, RetroNav.LETTER_KEYS[idx]);
-  closeLetterSheet();
   if (gi >= 0) selectGame(gi, true);
+  closeLetterSheet();
 }
 
 function moveLetterFocus(dir) {
@@ -2214,10 +2225,22 @@ function goBack() {
   if (launchFailureOpen) { playUiSound("back"); dismissLaunchFailure(); return; }
   if (!launchViewEl.hidden) return;
   if (busy) return;
-  playUiSound("back");
-  if (!isHome(currentScreen)) goHome();
-  else if (topIndex() >= 0) document.activeElement.blur();
+  // Issue #102 Low 2: Esc on a notice dismisses it (and still
+  // takes the one step back from library to systems) instead
+  // of navigating away with the notice left visible.
+  if (noticeActive && isHome(currentScreen)) {
+    playUiSound("back");
+    clearNotice();
+    if (currentScreen === "library") navigate("systems", "back");
+    return;
+  }
+  // Issue #102 Low 4: the back click only sounds when there
+  // is actually a step back; at the systems root Esc/B does
+  // nothing and stays silent.
+  if (!isHome(currentScreen)) { playUiSound("back"); goHome(); }
+  else if (topIndex() >= 0) { playUiSound("back"); document.activeElement.blur(); }
   else if (currentScreen === "library") {
+    playUiSound("back");
     // applyScreen("systems") clears the opened library (#32 Low1),
     // so every path back to the picker leaves no stale state behind.
     navigate("systems", "back");
@@ -2308,6 +2331,12 @@ document.addEventListener("keydown", (event) => {
     }
     if (launchTab === "ignore") {
       event.preventDefault();
+      return;
+    }
+    // Issue #102 Low 1: while a notice button is showing, Tab
+    // cycles on it instead of opening Settings underneath.
+    if (noticeActive && isHome(currentScreen) && !noticeEl.hidden && !noticeBtn.hidden) {
+      trapDialog(event, [noticeBtn]);
       return;
     }
   }
