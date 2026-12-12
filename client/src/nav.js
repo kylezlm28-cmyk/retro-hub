@@ -248,12 +248,31 @@
 
   // Launch-failure copy (issue #94): the plain reassurance first,
   // the backend's own error text second (only when there is one).
+  // "The game did not start" covers download/verify failures too,
+  // not only the final emulator spawn.
   function launchFailureCopy(errorText) {
     const detail = typeof errorText === "string" ? errorText.trim() : "";
     return {
-      message: "The emulator did not open. Your game files and saves are safe.",
+      message: "The game did not start. Your game files and saves are safe.",
       detail: detail && detail !== "Could not start: " ? detail : "",
     };
+  }
+
+  // Modal launch view (issue #94, QA): while #launch-view is visible
+  // it sits over every screen, so Tab and the pad Menu/Start button
+  // must not open Settings underneath it. While the steps run there
+  // is nothing to focus, so Tab is ignored; on the failure view Tab
+  // traps between its two buttons (Try again / Back). A hidden
+  // launch view intercepts nothing (null: normal Tab/Menu handling).
+  function launchTabAction(state) {
+    if (!state || !state.launchVisible) return null;
+    return state.failureOpen ? "trap" : "ignore";
+  }
+
+  // Whether the visible launch view blocks opening Settings/Profile
+  // (keyboard Tab, pad Menu, or a still-focused top-bar button).
+  function settingsBlockedByLaunch(launchVisible) {
+    return !!launchVisible;
   }
 
   // Game image source the UI may actually render (issue #21): the
@@ -406,6 +425,8 @@
     launchStepFor,
     noticeIconFor,
     launchFailureCopy,
+    launchTabAction,
+    settingsBlockedByLaunch,
     displayImageSrc,
   };
 

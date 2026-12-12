@@ -1656,6 +1656,9 @@ function setCategory(category, animate = true) {
 
 function openMenu(mode = "settings") {
   if (busy) return;
+  // The launch view is modal while it is up (#94 QA): no screen may
+  // open underneath it, whatever input asked (Tab, pad Menu, click).
+  if (RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement : null;
   // Music drafts start from the saved values each time the menu opens.
   draftProfile.musicOn = savedProfile.musicOn;
@@ -2202,6 +2205,25 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  // Modal launch view (#94 QA): Tab must not slip past it into
+  // Settings underneath. Trap it between the failure view's two
+  // buttons; while the steps run there is nothing to focus, so
+  // ignore it. (The plain Tab -> Settings shortcut below only
+  // applies once this view is hidden.)
+  if (event.key === "Tab") {
+    const launchTab = RetroNav.launchTabAction({
+      launchVisible: !launchViewEl.hidden,
+      failureOpen: launchFailureOpen,
+    });
+    if (launchTab === "trap") {
+      trapDialog(event, [launchRetryBtn, launchBackBtn]);
+      return;
+    }
+    if (launchTab === "ignore") {
+      event.preventDefault();
+      return;
+    }
+  }
   if (!isHome(currentScreen)) {
     const sideways = event.key === "ArrowLeft" || event.key === "ArrowRight";
     if (event.key === "Escape") {
@@ -2331,6 +2353,9 @@ function pollGamepad() {
     }
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen) {
       if (cacheOpen) closeCache();
+      // Modal launch view (#94 QA): Menu/Start must not open Settings
+      // underneath it while the steps run or the failure waits.
+      else if (RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) { /* modal launch view: Menu does nothing */ }
       else if (isHome(currentScreen)) openSettings();
       else goHome();
     }

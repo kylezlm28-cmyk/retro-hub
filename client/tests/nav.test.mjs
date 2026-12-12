@@ -400,9 +400,30 @@ test("notice icons cover every full-screen state, with alert fallback (#94)", ()
 
 test("launch failure copy reassures first and keeps the backend detail (#94)", () => {
   const copy = RetroNav.launchFailureCopy("Xenia executable not found at C:\\x\\xenia.exe");
-  assert.equal(copy.message, "The emulator did not open. Your game files and saves are safe.");
+  // Covers download/verify failures too, not only the emulator spawn (#94 QA Low).
+  assert.equal(copy.message, "The game did not start. Your game files and saves are safe.");
   assert.equal(copy.detail, "Xenia executable not found at C:\\x\\xenia.exe");
   assert.equal(RetroNav.launchFailureCopy("").detail, "");
   assert.equal(RetroNav.launchFailureCopy(undefined).detail, "");
   assert.equal(RetroNav.launchFailureCopy("  ").detail, "");
+});
+
+test("Tab during the modal launch view traps or is ignored, never reaches Settings (#94 QA Medium)", () => {
+  // Steps running: nothing focusable, Tab is swallowed.
+  assert.equal(RetroNav.launchTabAction({ launchVisible: true, failureOpen: false }), "ignore");
+  // Failure view: Tab traps between Try again and Back.
+  assert.equal(RetroNav.launchTabAction({ launchVisible: true, failureOpen: true }), "trap");
+  // Launch view hidden: the normal Tab -> Settings shortcut applies.
+  assert.equal(RetroNav.launchTabAction({ launchVisible: false, failureOpen: false }), null);
+  assert.equal(RetroNav.launchTabAction({ launchVisible: false, failureOpen: true }), null);
+  assert.equal(RetroNav.launchTabAction({}), null);
+  assert.equal(RetroNav.launchTabAction(null), null);
+  assert.equal(RetroNav.launchTabAction(undefined), null);
+});
+
+test("the visible launch view blocks Settings from every path (#94 QA Medium)", () => {
+  assert.equal(RetroNav.settingsBlockedByLaunch(true), true);
+  assert.equal(RetroNav.settingsBlockedByLaunch(false), false);
+  assert.equal(RetroNav.settingsBlockedByLaunch(undefined), false);
+  assert.equal(RetroNav.settingsBlockedByLaunch(null), false);
 });

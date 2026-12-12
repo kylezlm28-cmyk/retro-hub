@@ -215,3 +215,25 @@ test("focus stays sensible on the empty notice screen (#94)", () => {
   assert.ok(js.includes("if (noticeActive) {\n    if (noticeAction) noticeAction();"), "A/Enter runs the notice action");
   assert.ok(js.includes('noticeBtn.addEventListener("click", playCurrent)'), "click runs the same action");
 });
+
+test("the launch view is modal: Tab traps or is ignored, pad Menu and openMenu cannot open Settings under it (#94 QA Medium)", () => {
+  // Keyboard: Tab inside the visible launch view never falls
+  // through to the Tab -> Settings shortcut below it.
+  assert.ok(js.includes("RetroNav.launchTabAction({"), "keydown asks the launch Tab action");
+  assert.ok(js.includes('trapDialog(event, [launchRetryBtn, launchBackBtn])'), "failure view traps Tab between Try again and Back");
+  assert.ok(js.includes('if (launchTab === "ignore")'), "steps phase ignores Tab");
+  const tabBranch = js.indexOf('if (event.key === "Tab") {\n    const launchTab');
+  const settingsTab = js.indexOf("if (!busy) openSettings();");
+  assert.ok(tabBranch >= 0 && settingsTab > tabBranch, "launch Tab handling runs before the Settings shortcut");
+  // Pad Menu/Start (button 9) skips Settings while the view is up.
+  assert.ok(js.includes("RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)"), "launch guard consulted by pad and menu paths");
+  const padMenu = js.indexOf("padPrevButtons, pad.buttons, 9) && !busy");
+  const padGuard = js.indexOf("settingsBlockedByLaunch", padMenu);
+  const padOpen = js.indexOf("else if (isHome(currentScreen)) openSettings();", padMenu);
+  assert.ok(padMenu >= 0 && padGuard > padMenu && padGuard < padOpen, "pad Menu guard sits before openSettings");
+  // Defense in depth: openMenu itself refuses while the view is up.
+  const openMenuAt = js.indexOf("function openMenu(");
+  assert.ok(js.indexOf("settingsBlockedByLaunch", openMenuAt) > openMenuAt, "openMenu refuses under the launch view");
+  // The view announces itself as a modal dialog.
+  assert.ok(html.includes('id="launch-view" role="dialog" aria-modal="true"'), "launch view is a modal dialog");
+});
