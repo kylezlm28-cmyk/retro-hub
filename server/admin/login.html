@@ -3,21 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in - Retro Hub Admin</title>
+<title data-i18n-title="auth.title.login">Sign in - Retro Hub Admin</title>
 <link rel="stylesheet" href="/admin/style.css">
 </head>
 <body>
 <main class="auth-page">
-  <h1>Retro Hub Admin</h1>
-  <p class="auth-hint">Sign in with the admin password for this server.</p>
+  <h1 data-i18n="auth.heading">Retro Hub Admin</h1>
+  <p class="auth-hint" data-i18n="auth.loginHint">Sign in with the admin password for this server.</p>
   <form id="login-form" class="auth-form" autocomplete="off">
-    <label for="login-password">Admin password</label>
+    <label for="login-password" data-i18n="auth.password">Admin password</label>
     <input id="login-password" type="password" required>
-    <button type="submit">Sign in</button>
+    <button type="submit" data-i18n="auth.signIn">Sign in</button>
     <p class="auth-error" id="auth-error" role="alert" hidden></p>
   </form>
-  <p class="auth-hint">No password set yet? <a href="/admin/setup">Set one up</a>.</p>
+  <p class="auth-hint"><span data-i18n="auth.noPasswordYet">No password set yet?</span> <a href="/admin/setup" data-i18n="auth.setOneUp">Set one up</a>.</p>
 </main>
+<script src="/admin/i18n.js" defer></script>
 <script src="/admin/auth.js" defer></script>
 </body>
 </html>

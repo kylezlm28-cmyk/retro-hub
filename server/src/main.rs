@@ -227,7 +227,6 @@ fn app(state: AppState) -> Router {
         )
         .route("/admin", get(admin::index))
         .route("/admin/", get(admin::index))
-        .route("/admin/i18n.js", get(admin::i18n_js))
         .route("/admin/logic.js", get(admin::logic_js))
         .route("/admin/app.js", get(admin::app_js))
         .route("/admin/assets/{system}", get(admin::asset))
@@ -261,8 +260,10 @@ fn app(state: AppState) -> Router {
         // two POSTs (Host/Origin checked in the handlers, body
         // capped). The GET pages carry the Host allowlist too
         // (route_layer: these routes only, no fallback effect);
-        // style.css and auth.js are public so the login/setup
-        // pages render before authentication; they carry no data.
+        // style.css, auth.js and i18n.js are public so the
+        // login/setup pages render (in English or pt-BR by
+        // system language) before authentication; they carry
+        // no data, only strings and the sign-in form code.
         .merge(
             Router::new()
                 .route("/admin/login", get(admin::login_page))
@@ -274,6 +275,7 @@ fn app(state: AppState) -> Router {
         )
         .route("/admin/style.css", get(admin::style))
         .route("/admin/auth.js", get(admin::auth_js))
+        .route("/admin/i18n.js", get(admin::i18n_js))
         .route(
             "/admin/api/login",
             post(admin_auth::login).layer(axum::extract::DefaultBodyLimit::max(
