@@ -425,6 +425,49 @@ fn clear_download(game_id: i64) -> Result<(), String> {
     downloads::clear(game_id)
 }
 
+/// "Remove from this device" (#79 slice 6, R2): delete only this
+/// game's downloaded copy in the client cache, so it can be
+/// downloaded again. Saves, states, the server and the library
+/// are never touched (the cache remover only ever sees the one
+/// numbered folder under the cache root). Blocked while the
+/// game's emulator is running or its download is in flight;
+/// the frontend confirms first, with Keep focused by default.
+#[tauri::command]
+async fn remove_game_from_device(app: AppHandle, game_id: i64) -> Result<(), String> {
+    // Check+delete under the same lock Play/resume hold while
+    // downloading (#79 slice 6 review): atomic against a Play
+    // starting between the checks below and the delete.
+    let _guard = downloads::lock_game_changes().await;
+    if launch::running_game_ids().contains(&game_id) {
+        return Err(
+            "This game is running. Close it before removing it from this device.".to_string(),
+        );
+    }
+    match downloads::state_of(game_id) {
+        Some(downloads::JobState::Waiting | downloads::JobState::Downloading) => {
+            return Err(
+                "This game is downloading. Wait for the download to finish, or cancel it first."
+                    .to_string(),
+            );
+        }
+        Some(downloads::JobState::Paused) => {
+            return Err(
+                "This game's download is paused. Cancel the download first, then remove it."
+                    .to_string(),
+            );
+        }
+        _ => {}
+    }
+    let cfg = load_config(&app)?;
+    let root = cache_root(&app, &cfg)?;
+    cache::remove_cached_game(&root, game_id)?;
+    // The copy is gone: drop the stale finished entry so the
+    // Downloads screen cannot offer resume against nothing.
+    // List-only, and active jobs were already refused above.
+    let _ = downloads::clear(game_id);
+    Ok(())
+}
+
 /// Resume a paused/cancelled/failed download in the background:
 /// fetch the manifest again and continue through the same
 /// download-and-verify path as Play, resuming each file from
@@ -447,6 +490,9 @@ async fn resume_download(app: AppHandle, game_id: i64) -> Result<downloads::Down
 }
 
 async fn resume_download_inner(app: &AppHandle, game_id: i64) -> Result<(), String> {
+    // Same lock as Play/remove (#79 slice 6 review): a resume
+    // writing this game's folder cannot race its removal.
+    let _guard = downloads::lock_game_changes().await;
     let cfg = load_config(app)?;
     let manifest = library::fetch_manifest(&cfg, game_id).await?;
     let root = cache_root(app, &cfg)?;
@@ -490,6 +536,10 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
     let paths = cache::manifest_paths(&root, &manifest)?;
     let total_bytes: u64 = manifest.files.iter().map(|f| f.size_bytes).sum();
 
+    // Hold the game-change lock from registration to launch
+    // (#79 slice 6 review): removal waits behind it, so its
+    // check+delete can never race this download.
+    let _guard = downloads::lock_game_changes().await;
     downloads::begin(game_id, &manifest.game.title, total_bytes)?;
     let verified =
         download_and_verify(&app, &cfg, game_id, &manifest, &root, &paths, total_bytes).await?;
@@ -537,7 +587,7 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
             &save_backup_dir(&app)?,
         )
         .await?;
-        let profile = launch::write_retroarch_profile(&profiles)?;
+        let profile = launch::write_retroarch_profile(&profiles, &retroarch_dir)?;
         let child = launch::launch_retroarch(exe.as_path(), &system_id, &target, &profile)?;
         let pid = child.id();
         launch::register_running(game_id, child);
@@ -574,6 +624,7 @@ fn main() {
             resume_download,
             cancel_download,
             clear_download,
+            remove_game_from_device,
             install_xenia,
             pair_server,
             check_for_update,

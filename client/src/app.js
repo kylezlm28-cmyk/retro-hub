@@ -190,6 +190,11 @@ async function mockInvoke(cmd, args) {
     case "clear_download":
       mockDownloads = mockDownloads.filter((j) => j.gameId !== args.gameId);
       return null;
+    case "remove_game_from_device": {
+      const game = MOCK_GAMES.find((g) => g.id === args.gameId);
+      if (game) game.cached = false;
+      return null;
+    }
     case "resolve_save_conflict":
       return null;
     case "play_game": {
@@ -282,6 +287,12 @@ const optPlayLabelEl = document.getElementById("opt-play-label");
 const optSavesBtn = document.getElementById("opt-saves");
 const optSavesCountEl = document.getElementById("opt-saves-count");
 const optInfoBtn = document.getElementById("opt-info");
+const optRemoveBtn = document.getElementById("opt-remove");
+const optRemoveNoteEl = document.getElementById("opt-remove-note");
+const removeConfirmEl = document.getElementById("remove-confirm-dialog");
+const removeConfirmSubEl = document.getElementById("remove-confirm-sub");
+const removeKeepBtn = document.getElementById("remove-keep");
+const removeConfirmBtn = document.getElementById("remove-confirm");
 const savesSubEl = document.getElementById("saves-sub");
 const savesListEl = document.getElementById("saves-list");
 const savesEmptyEl = document.getElementById("saves-empty");
@@ -2430,13 +2441,17 @@ function moveDownloadsFocus(dir) {
   if (row) row.focus();
 }
 
-// Game options sheet (issue #105, #79 slices 5+6 safe part): X on
-// the focused game opens Play/Download, Saves (read-only), and
-// Information. Remove from this device is shown disabled with a
-// plain note. Nothing here deletes or modifies anything: the
-// only backend call is the read-only list_game_saves metadata
-// list, and there is no delete control in any view.
+// Game options sheet (issue #105, #79 slices 5+6): X on the
+// focused game opens Play/Download, Saves (read-only),
+// Information, and Remove from this device. Remove is enabled
+// only for a downloaded copy that is not downloading, asks on
+// a Keep-first confirmation, and deletes only the cached copy
+// (Rust re-checks running/downloading and containment before
+// deleting anything; saves are never touched by it).
 let optionsOpen = false;
+let optionsRemoveEnabled = false;
+let removeConfirmOpen = false;
+let removeConfirmBusy = false;
 let optionsView = "menu";
 let optionsGame = null;
 let optionsReturnEl = null;
@@ -2468,8 +2483,10 @@ function ensureSavesLoaded(game) {
 function optionsFocusable() {
   if (optionsView === "saves") return [savesBackBtn];
   if (optionsView === "info") return [infoBackBtn];
-  // The disabled Remove row is not focusable.
-  return [optPlayBtn, optSavesBtn, optInfoBtn];
+  // The Remove row joins the tab order only when enabled.
+  return optionsRemoveEnabled
+    ? [optPlayBtn, optSavesBtn, optInfoBtn, optRemoveBtn]
+    : [optPlayBtn, optSavesBtn, optInfoBtn];
 }
 
 function moveOptionsFocus(dir) {
@@ -2501,6 +2518,18 @@ function openOptionsForFocused() {
   optionsSubEl.textContent = systemName(game.system_id) + " · " + formatSize(game.size_bytes);
   const here = game.cached === true || game.id === startedId;
   optPlayLabelEl.textContent = here ? "Play" : "Download";
+  // Remove gate (frontend half): a downloaded copy that is not
+  // downloading. A still-running emulator is refused again in
+  // Rust, which owns the running registry.
+  const job = downloadsJobs.find((j) => j.gameId === game.id);
+  const downloading = job && (job.state === "waiting" || job.state === "downloading" || job.state === "paused");
+  optionsRemoveEnabled = here && !downloading;
+  optRemoveBtn.disabled = !optionsRemoveEnabled;
+  optRemoveNoteEl.textContent = !here
+    ? "Download this game first. Only a downloaded copy can be removed from this device."
+    : downloading
+      ? "This game is downloading. Wait for the download to finish, or cancel it first."
+      : "Deletes only the downloaded copy on this PC. Your saves stay, and you can download it again.";
   updateOptionsSavesCount();
   showOptionsView("menu");
   optionsSheetEl.hidden = false;
@@ -2511,6 +2540,7 @@ function openOptionsForFocused() {
 
 function closeOptionsSheet() {
   if (!optionsOpen) return;
+  if (removeConfirmOpen) { removeConfirmOpen = false; removeConfirmEl.hidden = true; removeConfirmBusy = false; }
   optionsOpen = false;
   optionsSheetEl.hidden = true;
   optionsGame = null;
@@ -2599,6 +2629,72 @@ optInfoBtn.addEventListener("click", () => {
 });
 savesBackBtn.addEventListener("click", () => { playUiSound("back"); optionsStepBack(); });
 infoBackBtn.addEventListener("click", () => { playUiSound("back"); optionsStepBack(); });
+
+// Remove confirmation (#79 slice 6, R2): Keep is focused first,
+// so a stray confirm press never deletes. Only the Remove row
+// invokes the deletion, and Rust re-checks running/downloading
+// and cache containment before removing anything.
+function openRemoveConfirm() {
+  if (!optionsOpen || !optionsGame || !optionsRemoveEnabled || removeConfirmOpen) return;
+  // This modal owns Esc/B now: drop any queued transition back.
+  pendingBack = false;
+  playUiSound("confirm");
+  removeConfirmSubEl.textContent = optionsGame.title + " will be deleted from this PC. Your saves stay, and you can download it again.";
+  removeConfirmEl.hidden = false;
+  removeConfirmOpen = true;
+  removeKeepBtn.focus();
+}
+
+function closeRemoveConfirm() {
+  if (!removeConfirmOpen) return;
+  removeConfirmOpen = false;
+  removeConfirmEl.hidden = true;
+  // Closing while the deletion invoke is still pending must not
+  // leave the busy flag set: the next open could never confirm.
+  // (The pending invoke is idempotent in Rust and its finally
+  // clears the flag again when it settles.)
+  removeConfirmBusy = false;
+  optRemoveBtn.focus();
+}
+
+function moveRemoveConfirmFocus(dir) {
+  playUiSound("move");
+  const items = [removeKeepBtn, removeConfirmBtn];
+  const next = RetroNav.menuRowAfter(items.indexOf(document.activeElement), dir, items.length);
+  if (next >= 0) items[next].focus();
+}
+
+async function confirmRemove() {
+  const game = optionsGame;
+  if (!game || !removeConfirmOpen || removeConfirmBusy) return;
+  removeConfirmBusy = true;
+  try {
+    await invoke("remove_game_from_device", { gameId: game.id });
+    game.cached = false;
+    // Rust cleared the finished job entry; mirror it locally so
+    // an open Downloads list cannot offer a stale resume.
+    downloadsJobs = downloadsJobs.filter((j) => j.gameId !== game.id);
+    removeConfirmOpen = false;
+    removeConfirmEl.hidden = true;
+    closeOptionsSheet();
+    renderGames(currentGames);
+    renderFacts(game);
+    setStatus("Removed " + game.title + " from this device. Your saves were not touched.");
+  } catch (e) {
+    // Rust refused (running, downloading, or containment):
+    // nothing was deleted. Back to the shelf with its reason.
+    removeConfirmOpen = false;
+    removeConfirmEl.hidden = true;
+    closeOptionsSheet();
+    setStatus(String(e));
+  } finally {
+    removeConfirmBusy = false;
+  }
+}
+
+optRemoveBtn.addEventListener("click", openRemoveConfirm);
+removeKeepBtn.addEventListener("click", () => { playUiSound("back"); closeRemoveConfirm(); });
+removeConfirmBtn.addEventListener("click", () => { void confirmRemove(); });
 
 function openCache() {
   const current = cacheOptions.find(btn => btn.dataset.limit === field("cache-limit").value) || cacheOptions.at(-1);
@@ -2954,6 +3050,7 @@ saveConflictRows.forEach((btn) => {
 });
 
 function handleDirection(dir) {
+  if (removeConfirmOpen) { moveRemoveConfirmFocus(dir); return; }
   if (saveConflictOpen) { moveSaveConflictFocus(dir); return; }
   if (userPickerOpen) { moveUserPickerFocus(dir); return; }
   if (downloadsOpen) { moveDownloadsFocus(dir); return; }
@@ -3003,6 +3100,11 @@ function handleDirection(dir) {
 }
 
 function activateFocused() {
+  if (removeConfirmOpen) {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    return;
+  }
   if (saveConflictOpen) {
     const el = document.activeElement;
     if (el && el.tagName === "BUTTON") el.click();
@@ -3051,6 +3153,7 @@ function activateFocused() {
 function goBack() {
   // B on the conflict dialog is its Cancel row: nothing is
   // written or uploaded and the game does not launch.
+  if (removeConfirmOpen) { playUiSound("back"); closeRemoveConfirm(); return; }
   if (saveConflictOpen) { void chooseSaveConflict("cancel"); return; }
   if (userPickerOpen) { backUserPicker(); return; }
   if (downloadsOpen) { playUiSound("back"); closeDownloads(); return; }
@@ -3216,6 +3319,28 @@ document.addEventListener("keydown", (event) => {
       backUserPicker();
     } else if (event.key === "Tab") {
       trapDialog(event, userPickerFocusable());
+    }
+    return;
+  }
+  if (removeConfirmOpen) {
+    // Modal remove confirmation (#79 slice 6): arrows move
+    // between Keep and Remove, Enter clicks the focused row,
+    // Esc/B keeps the game (back to the options sheet), Tab
+    // traps. Deleting is never the default focus.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveRemoveConfirmFocus(dirs[event.key]);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const el = document.activeElement;
+      if (el && el.tagName === "BUTTON") el.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      playUiSound("back");
+      closeRemoveConfirm();
+    } else if (event.key === "Tab") {
+      trapDialog(event, [removeKeepBtn, removeConfirmBtn]);
     }
     return;
   }

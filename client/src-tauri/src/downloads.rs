@@ -4,20 +4,43 @@
 //! through `begin`/`update_progress` while it downloads; the
 //! Downloads screen commands (`list_downloads`, `pause_download`,
 //! `resume_download`, `cancel_download`, `clear_download` in
-//! main.rs) read and steer the same registry.
+//! main.rs) read and steer the same registry. The one
+//! destructive path is "Remove from this device"
+//! (`remove_game_from_device`): it runs under
+//! `lock_game_changes`, the same lock Play/resume downloads
+//! hold from job registration to verified bytes, so its
+//! running/downloading check and delete are atomic against a
+//! Play starting in between (and cache eviction on Play can
+//! never half-delete a folder being removed).
 //!
 //! Pause and cancel stop the running download task by aborting
 //! it. Nothing is ever deleted from disk here: aborting leaves
 //! the partially downloaded file exactly as it is on disk, so a
 //! later resume (or Play) continues from it through the existing
 //! resume-by-size logic in `library::download_file` (untouched).
-//! "Clear" only removes the list entry. The one destructive path
-//! remains the pre-existing hash-mismatch cache throwaway in
-//! main.rs, unchanged.
+//! "Clear" only removes the list entry. Destructive paths stay
+//! the save-guarded hash-mismatch cache throwaway in main.rs
+//! and the guarded remove-from-device command above.
 
 use serde::Serialize;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use tokio::task::AbortHandle;
+
+/// Serializes "remove from this device" against Play/resume
+/// downloads (#79 slice 6 review): the remover holds it across
+/// its running/downloading check and the delete, and
+/// Play/resume hold it from job registration until the bytes
+/// are verified, so a copy can never be half-deleted by a Play
+/// starting between the check and the delete. An async mutex
+/// because Play holds it across awaits.
+static GAME_CHANGE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+pub async fn lock_game_changes() -> tokio::sync::MutexGuard<'static, ()> {
+    GAME_CHANGE_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobState {

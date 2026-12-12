@@ -36,6 +36,14 @@ fullscreen = true
 /// fullscreen, never save back over their config, autoconfigure
 /// pads, no menu toggle from the pad, and Start+Select quits
 /// RetroArch cleanly (`input_quit_gamepad_combo` 4).
+/// `write_retroarch_profile` may append the save directories (see
+/// there): only when the user's own retroarch.cfg sets neither
+/// the directory nor save-in-content for that kind do saves/states
+/// pin to `<retroarch dir>/saves|states`, the folders the sync
+/// code reads. A user-chosen folder (or saves beside the ROM) is
+/// never overridden, so existing progress stays where the game
+/// already finds it; removal/eviction still refuse any cache
+/// folder holding save files.
 const RETROARCH_PROFILE: &str = "\
 # Written by Retro Hub (issue #27) and rewritten on every launch; do not edit.
 video_fullscreen = \"true\"
@@ -111,8 +119,89 @@ pub fn write_xenia_profile(dir: &Path) -> Result<PathBuf, String> {
     write_profile(dir, XENIA_PROFILE_FILE, XENIA_PROFILE)
 }
 
-pub fn write_retroarch_profile(dir: &Path) -> Result<PathBuf, String> {
-    write_profile(dir, RETROARCH_PROFILE_FILE, RETROARCH_PROFILE)
+/// What the user's own retroarch.cfg says about save locations:
+/// a set directory or a save-in-content flag, per kind. Read only
+/// for these four keys; the file itself is never modified.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct UserSaveSettings {
+    savefile_directory_set: bool,
+    savestate_directory_set: bool,
+    save_in_content: bool,
+    savestate_in_content: bool,
+}
+
+fn cfg_truthy(value: &str) -> bool {
+    matches!(
+        value.trim().trim_matches('"').to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes"
+    )
+}
+
+/// Parse just the save-location keys out of a retroarch.cfg text.
+/// Keys are case-insensitive, values may be quoted or bare, `#`
+/// lines are comments, and a later line wins over an earlier one
+/// (as RetroArch's own parser does). An empty directory value
+/// counts as unset: RetroArch then uses its default folder, which
+/// is exactly where we would pin anyway.
+fn parse_user_save_settings(text: &str) -> UserSaveSettings {
+    let mut out = UserSaveSettings::default();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim().trim_matches('"').trim();
+        match key.as_str() {
+            "savefile_directory" | "save_file_directory" => {
+                out.savefile_directory_set = !value.is_empty();
+            }
+            "savestate_directory" | "savestate_file_directory" => {
+                out.savestate_directory_set = !value.is_empty();
+            }
+            "save_in_content_directory" => out.save_in_content = cfg_truthy(value),
+            "savestate_in_content_directory" => out.savestate_in_content = cfg_truthy(value),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Write the RetroArch appended profile. The save directories pin
+/// to `<retroarch_dir>/saves|states` (the folders save sync reads
+/// and writes, `saves::candidate_files`) only for a kind the
+/// user's own retroarch.cfg does not already place: no directory
+/// key and no save-in-content flag. Pinning over a custom folder
+/// or content-directory saves would start the game with none of
+/// the player's existing progress, so those users keep their own
+/// setting untouched. Nothing existing is moved or deleted, and
+/// saves a per-core/per-game override writes into the content
+/// (cache) folder stay protected by the removal/eviction refusal
+/// (`cache::folder_has_save_files`).
+pub fn write_retroarch_profile(dir: &Path, retroarch_dir: &Path) -> Result<PathBuf, String> {
+    let user_cfg = std::fs::read_to_string(retroarch_dir.join(RETROARCH_PROFILE_FILE)).ok();
+    let user = user_cfg
+        .as_deref()
+        .map(parse_user_save_settings)
+        .unwrap_or_default();
+    let cfg_path = |p: &Path| p.display().to_string().replace('\\', "/").replace('"', "");
+    let mut text = RETROARCH_PROFILE.to_string();
+    if !user.savefile_directory_set && !user.save_in_content {
+        text.push_str(&format!(
+            "savefile_directory = \"{}\"\n",
+            cfg_path(&retroarch_dir.join("saves"))
+        ));
+    }
+    if !user.savestate_directory_set && !user.savestate_in_content {
+        text.push_str(&format!(
+            "savestate_directory = \"{}\"\n",
+            cfg_path(&retroarch_dir.join("states"))
+        ));
+    }
+    write_profile(dir, RETROARCH_PROFILE_FILE, &text)
 }
 
 /// Xenia arguments: game first, then our profile and fullscreen
@@ -695,9 +784,27 @@ mod tests {
             .expect("read")
             .contains("fullscreen = true"));
 
-        let retroarch = write_retroarch_profile(&profile_dir).expect("retroarch profile");
+        let ra_dir = dir.join("RetroArch");
+        let retroarch = write_retroarch_profile(&profile_dir, &ra_dir).expect("retroarch profile");
         let text = std::fs::read_to_string(&retroarch).expect("read");
         assert!(text.contains("video_fullscreen = \"true\""), "{text}");
+        // Saves/states pin to the folders save sync reads, with
+        // forward slashes for the config parser (#79 slice 6).
+        let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+        assert!(
+            text.contains(&format!(
+                "savefile_directory = \"{}\"",
+                slashes(&ra_dir.join("saves"))
+            )),
+            "savefile_directory pinned: {text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "savestate_directory = \"{}\"",
+                slashes(&ra_dir.join("states"))
+            )),
+            "savestate_directory pinned: {text}"
+        );
         assert!(
             text.contains("config_save_on_exit = \"false\""),
             "user config must never be overwritten: {text}"
@@ -706,6 +813,122 @@ mod tests {
         assert!(
             text.contains("input_menu_toggle_gamepad_combo = \"0\""),
             "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #79 slice 6 review (MEDIUM): pinning must never hide a
+    /// user's existing progress. Default (no user cfg): both
+    /// kinds pin. Custom directories: only the kinds the user did
+    /// not set pin. Save-in-content flags: that kind never pins.
+    #[test]
+    fn retroarch_profile_pins_save_dirs_only_when_user_did_not_choose() {
+        let dir = tmpdir("ra-save-pins");
+        let profile_dir = dir.join("profiles");
+        let ra_dir = dir.join("RetroArch");
+        std::fs::create_dir_all(&ra_dir).expect("ra dir");
+        let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+        let read_profile = |ra: &Path| {
+            std::fs::read_to_string(write_retroarch_profile(&profile_dir, ra).expect("profile"))
+                .expect("read")
+        };
+
+        // Default: no retroarch.cfg at all -> both pin.
+        let text = read_profile(&ra_dir);
+        assert!(
+            text.contains(&format!(
+                "savefile_directory = \"{}\"",
+                slashes(&ra_dir.join("saves"))
+            )),
+            "default saves pin: {text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "savestate_directory = \"{}\"",
+                slashes(&ra_dir.join("states"))
+            )),
+            "default states pin: {text}"
+        );
+
+        // Custom savefile dir only: saves keep the user's folder,
+        // states still pin to the sync folder.
+        std::fs::write(
+            ra_dir.join(RETROARCH_PROFILE_FILE),
+            "savefile_directory = \"D:/My Saves\"\n",
+        )
+        .expect("user cfg");
+        let text = read_profile(&ra_dir);
+        assert!(
+            !text.contains("savefile_directory"),
+            "custom savefile dir not overridden: {text}"
+        );
+        assert!(
+            text.contains("savestate_directory"),
+            "unset states still pin: {text}"
+        );
+
+        // Custom directories for both kinds: neither pins.
+        std::fs::write(
+            ra_dir.join(RETROARCH_PROFILE_FILE),
+            "savefile_directory = \"D:/My Saves\"\nsavestate_directory = \"D:/My States\"\n",
+        )
+        .expect("user cfg");
+        let text = read_profile(&ra_dir);
+        assert!(
+            !text.contains("savefile_directory") && !text.contains("savestate_directory"),
+            "both custom dirs respected: {text}"
+        );
+        // The user's own file is read-only for us.
+        assert_eq!(
+            std::fs::read_to_string(ra_dir.join(RETROARCH_PROFILE_FILE)).expect("user cfg"),
+            "savefile_directory = \"D:/My Saves\"\nsavestate_directory = \"D:/My States\"\n"
+        );
+
+        // Save-in-content for both kinds: neither pins, so the
+        // beside-the-ROM saves the game already finds stay found.
+        std::fs::write(
+            ra_dir.join(RETROARCH_PROFILE_FILE),
+            "save_in_content_directory = \"true\"\nsavestate_in_content_directory = \"true\"\n",
+        )
+        .expect("user cfg");
+        let text = read_profile(&ra_dir);
+        assert!(
+            !text.contains("savefile_directory") && !text.contains("savestate_directory"),
+            "save-in-content never pinned over: {text}"
+        );
+
+        // Save-in-content for saves only: states still pin.
+        std::fs::write(
+            ra_dir.join(RETROARCH_PROFILE_FILE),
+            "save_in_content_directory = true\nsavestate_in_content_directory = \"false\"\n",
+        )
+        .expect("user cfg");
+        let text = read_profile(&ra_dir);
+        assert!(
+            !text.contains("savefile_directory"),
+            "saves in content: {text}"
+        );
+        assert!(
+            text.contains("savestate_directory"),
+            "states not in content pin: {text}"
+        );
+
+        // Parser edges: comments, bare values, later line wins,
+        // empty directory counts as unset.
+        let parsed = parse_user_save_settings(
+            "# savefile_directory = \"D:/Ignored\"\nSAVEFILE_DIRECTORY = \"\"\nsavefile_directory = D:/Saves\nsavestate_in_content_directory = \"1\"\n",
+        );
+        assert!(
+            parsed.savefile_directory_set,
+            "later bare value wins: {parsed:?}"
+        );
+        assert!(parsed.savestate_in_content, "1 is truthy: {parsed:?}");
+        assert_eq!(
+            parse_user_save_settings(
+                "savefile_directory = \"D:/Saves\"\nsavefile_directory = \"\"\n"
+            ),
+            UserSaveSettings::default(),
+            "a later empty value unsets the directory"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

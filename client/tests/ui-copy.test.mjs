@@ -325,14 +325,15 @@ test("Downloads screen is wired: Y opens, R only refreshes, actions ride the mov
   assert.ok(js.includes("RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)") && js.includes("void openDownloads();"), "openDownloads guards on the launch view");
 });
 
-test("game options sheet (X): rows, disabled remove, read-only saves, no delete anywhere (#105)", () => {
+test("game options sheet (X): rows, gated remove, read-only saves (#105, #79 slice 6)", () => {
   const sheet = html.slice(html.indexOf('id="options-sheet"'), html.indexOf('<script src="nav.js">'));
   assert.ok(sheet.includes('role="dialog" aria-modal="true"'), "sheet is a modal dialog");
   assert.ok(sheet.includes('id="opt-play"') && sheet.includes('id="opt-saves"') && sheet.includes('id="opt-info"'), "Play/Saves/Information rows exist");
   assert.ok(sheet.includes('id="opt-saves-count"'), "Saves row carries the count slot");
-  // Remove from this device is present but disabled, with its note.
-  assert.ok(/<button id="opt-remove"[^>]*disabled/.test(sheet), "remove row is disabled");
-  assert.ok(sheet.includes("Not available yet"), "plain not-available note on remove");
+  // Remove from this device starts disabled in markup; app.js
+  // enables it only for a downloaded, non-downloading copy.
+  assert.ok(/<button id="opt-remove"[^>]*disabled/.test(sheet), "remove row starts disabled until JS gates it");
+  assert.ok(sheet.includes("Only a downloaded copy can be removed from this device."), "plain gate note on remove");
   // Nothing in the sheet deletes: no Delete/Delete-save control at all.
   assert.ok(!sheet.includes("Delete"), "no delete wording or button in the sheet");
   assert.ok(sheet.includes("read-only"), "saves view says read-only");
@@ -353,8 +354,39 @@ test("game options sheet (X): rows, disabled remove, read-only saves, no delete 
   assert.ok(js.includes('here && saveCounts[game.id] > 0 ? ["Saves", RetroNav.saveCountText(saveCounts[game.id])] : null'), "facts line shows the count only when known and local");
   assert.ok(js.includes("RetroNav.gameInformationRows(game, {"), "information rows go through the tested helper");
   assert.ok(css.includes(".options-panel"), "sheet panel styling");
-  assert.ok(css.includes(".option-row:disabled"), "disabled remove styling");
+  assert.ok(css.includes(".option-row:disabled"), "gated remove row styling");
   assert.ok(css.includes("body:has(#options-sheet:not([hidden])) .library-legend"), "library legend hides under the sheet");
+});
+
+test("remove from this device: Keep-first confirm, cache-only delete, gated (#79 slice 6, R2)", () => {
+  assert.ok(html.includes('id="remove-confirm-dialog"'), "confirm dialog exists");
+  assert.ok(
+    html.indexOf('id="remove-keep"') < html.indexOf('id="remove-confirm"'),
+    "Keep row comes before Remove in the dialog",
+  );
+  assert.ok(html.includes("Only the downloaded copy on this PC is deleted."), "confirm says cache-only scope");
+  assert.ok(html.includes("your saves are not touched"), "confirm promises saves stay");
+  // Only the confirm invokes the deletion, and only through the
+  // one Rust command; the sheet itself never deletes saves.
+  assert.ok(js.includes('invoke("remove_game_from_device", { gameId: game.id })'), "delete goes through the Rust command");
+  assert.ok(js.includes('case "remove_game_from_device"'), "preview mock serves the same command");
+  const open = js.slice(js.indexOf("function openRemoveConfirm"), js.indexOf("function closeRemoveConfirm"));
+  assert.ok(open.includes("removeKeepBtn.focus()"), "Keep is focused by default, never Remove");
+  assert.ok(open.includes("pendingBack = false;"), "opening the confirm drops a queued transition back step");
+  const openSheet = js.slice(js.indexOf("function openOptionsForFocused()"), js.indexOf("function closeOptionsSheet()"));
+  assert.ok(openSheet.includes('job.state === "downloading"'), "downloading copies cannot be removed");
+  assert.ok(openSheet.includes("optRemoveBtn.disabled = !optionsRemoveEnabled"), "remove row gated at open time");
+  assert.ok(js.includes("if (removeConfirmOpen) { playUiSound(\"back\"); closeRemoveConfirm(); return; }"), "Esc/B keeps the game");
+  assert.ok(js.includes("trapDialog(event, [removeKeepBtn, removeConfirmBtn])"), "Tab traps in the confirm");
+  assert.ok(js.includes("game.cached = false;"), "success marks the copy gone locally");
+  assert.ok(js.includes("Your saves were not touched."), "success status line is plain");
+  assert.ok(js.includes("downloadsJobs = downloadsJobs.filter((j) => j.gameId !== game.id);"), "stale finished job cleared locally after removal");
+  // Closing the confirm while the invoke is pending resets the
+  // busy flag, so a reopened confirm is never stuck unconfirmable.
+  const closeConfirm = js.slice(js.indexOf("function closeRemoveConfirm"), js.indexOf("function moveRemoveConfirmFocus"));
+  assert.ok(closeConfirm.includes("removeConfirmBusy = false;"), "closing the confirm resets its busy flag");
+  const closeSheet = js.slice(js.indexOf("function closeOptionsSheet"), js.indexOf("function optionsStepBack"));
+  assert.ok(closeSheet.includes("removeConfirmBusy = false;"), "closing the sheet over the confirm resets its busy flag");
 });
 
 test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", () => {
