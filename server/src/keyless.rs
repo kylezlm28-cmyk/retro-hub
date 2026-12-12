@@ -1171,6 +1171,15 @@ impl KeylessMatcher {
             .is_some_and(|file| self.cover_ok(file))
     }
 
+    /// Whether this row's background-art file really exists
+    /// within the #21 size cap (the same check `apply_cached`
+    /// advertises for art, #138).
+    pub fn art_file_ok(&self, row: &CacheRow) -> bool {
+        row.art_file
+            .as_deref()
+            .is_some_and(|file| self.cover_ok(file))
+    }
+
     /// Fill still-empty fields on `game` from its cache row (the
     /// sidecar and the Wikidata provider run before/around this;
     /// see `list_games`). A cover is only advertised when the
