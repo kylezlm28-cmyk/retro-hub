@@ -1453,6 +1453,28 @@ button.menu-row .row-value { margin-left: auto; }
    own spacing so the extra row fits the fixed surface. */
 .menu-pane[data-pane="profile"] .pane-head { min-height: calc(64 * var(--u)); margin-bottom: calc(12 * var(--u)); }
 .menu-pane[data-pane="profile"] .menu-row { min-height: calc(68 * var(--u)); }
+/* Profile pane budget (issue #102): the pane (name row, three
+   sound rows, avatar/color lines and, standalone, the preview
+   bar) is taller than the fixed surface, so the Color row and
+   the Saved/Save row spilled outside the card. Like About
+   (#91 QA), the surface grows while Profile is showing and
+   the Save row insets inside the grown card; the pane's own
+   spacing compacts a little so content ends well above the
+   bottom edge and the Save row is never clipped. */
+.menu-surface:has(.menu-pane[data-pane="profile"]:not([hidden])) {
+  height: calc(700 * var(--u));
+}
+.menu-surface:has(.menu-pane[data-pane="profile"]:not([hidden])) .menu-pane[data-pane="profile"] {
+  min-height: 0;
+}
+#settings:has(.menu-pane[data-pane="profile"]:not([hidden])) .menu-save {
+  top: calc(872 * var(--u));
+  right: calc(134 * var(--u));
+}
+.menu-pane[data-pane="profile"] .pane-head { min-height: calc(56 * var(--u)); margin-bottom: calc(8 * var(--u)); }
+.menu-pane[data-pane="profile"] .menu-rows { gap: calc(8 * var(--u)); }
+#settings .menu-pane[data-pane="profile"] .sound-rows,
+#settings .menu-pane[data-pane="profile"] .avatar-choices { margin-top: calc(10 * var(--u)); }
 .menu-pane[data-pane="server"] .panel-bottom { margin-top: calc(18 * var(--u)); }
 .advanced-signin { margin-top: calc(12 * var(--u)); }
 .advanced-toggle {
@@ -1902,7 +1924,7 @@ button.menu-row:focus .row-value { color: #344940; }
 #settings .menu-pane[data-pane="profile"] .avatar-choices { margin-top: calc(var(--u) * 14); }
 #settings[data-menu-mode="profile"] .option-line {
   grid-template-columns: calc(var(--u) * 150) auto;
-  min-height: calc(var(--u) * 88);
+  min-height: calc(var(--u) * 72);
   font-size: calc(var(--u) * 34);
 }
 #settings[data-menu-mode="profile"] #profile-avatars,
@@ -1910,7 +1932,7 @@ button.menu-row:focus .row-value { color: #344940; }
 #settings[data-menu-mode="profile"] .avatar-choice,
 #settings[data-menu-mode="profile"] .color-choice {
   width: calc(var(--u) * 104);
-  height: calc(var(--u) * 88);
+  height: calc(var(--u) * 72);
   border-radius: calc(var(--u) * 8);
 }
 #settings[data-menu-mode="profile"] .avatar-choice svg { width: calc(var(--u) * 50); height: calc(var(--u) * 50); }
@@ -1920,8 +1942,8 @@ button.menu-row:focus .row-value { color: #344940; }
   display: flex;
   align-items: center;
   gap: calc(var(--u) * 28);
-  margin-top: calc(var(--u) * 22);
-  padding-top: calc(var(--u) * 26);
+  margin-top: calc(var(--u) * 12);
+  padding-top: calc(var(--u) * 14);
   /* Keep the preview chip clear of the Saved/Save row (.menu-save
      sits at top 885u on the right) at the same height. */
   padding-right: calc(var(--u) * 450);
@@ -1934,7 +1956,7 @@ button.menu-row:focus .row-value { color: #344940; }
   display: inline-flex;
   align-items: center;
   gap: calc(var(--u) * 20);
-  height: calc(var(--u) * 72);
+  height: calc(var(--u) * 64);
   padding: 0 calc(var(--u) * 30) 0 calc(var(--u) * 8);
   border-radius: calc(var(--u) * 36);
   background: rgb(0 0 0 / .35);
