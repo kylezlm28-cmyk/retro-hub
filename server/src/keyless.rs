@@ -41,8 +41,13 @@
 //! `COVER_RETRY_SECS`: the retry fetches only the cover (no
 //! re-hash, no second Hasheous POST) and stops after
 //! `MAX_COVER_ATTEMPTS` failed tries. A cover 404 is final for
-//! that row, and a cover evicted by the store cap is re-queued
+//! that run, and a cover evicted by the store cap is re-queued
 //! (`cover_pending` set again) so it can return the same way.
+//! Covers are tried by the local file name first (libretro-
+//! thumbnails uses No-Intro-style names), then by the Hasheous
+//! name (issue #111), and a one-line `<name>.png` pointer reply
+//! is followed once. At startup, rows with a name but no cover
+//! are re-queued so earlier final 404s get another try.
 //! Cache rows also carry the DAT fingerprint: adding or updating a
 //! DAT invalidates rows matched under the old fingerprint.
 
@@ -707,7 +712,61 @@ async fn fetch_thumbnail(system_id: &str, canonical_name: &str) -> ThumbOutcome 
     fetch_thumbnail_url(&url).await
 }
 
-async fn fetch_thumbnail_url(url: &str) -> ThumbOutcome {
+/// What a 200 reply body is, cover-pointer-wise (issue #111):
+/// some libretro-thumbnails entries are not images but a single
+/// `<name>.png` line pointing at another entry in the same
+/// folder (e.g. a revision redirect).
+enum CoverPointer {
+    /// Follow this same-folder file name once.
+    Target(String),
+    /// A `<name>.png`-shaped line we refuse to follow (slashes,
+    /// `..`, control characters, empty stem): never fetched, so
+    /// a hostile or corrupt reply cannot traverse anywhere.
+    Rejected,
+    /// Ordinary bytes (a real image, or anything else): handed
+    /// to the caller, which sniffs before storing.
+    NotPointer,
+}
+
+fn cover_pointer(bytes: &[u8]) -> CoverPointer {
+    if sniff_image(bytes).is_some() {
+        return CoverPointer::NotPointer;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return CoverPointer::NotPointer;
+    };
+    let line = text.trim();
+    if line.is_empty() || line.contains(['\n', '\r', '\0']) {
+        return CoverPointer::NotPointer;
+    }
+    let Some(stem) = line
+        .strip_suffix(".png")
+        .or_else(|| line.strip_suffix(".PNG"))
+    else {
+        return CoverPointer::NotPointer;
+    };
+    if stem.is_empty()
+        || stem.contains(['/', '\\'])
+        || stem.contains("..")
+        || stem.chars().any(|c| c.is_control())
+    {
+        return CoverPointer::Rejected;
+    }
+    CoverPointer::Target(line.to_string())
+}
+
+/// The URL of `target` next to `original`: same origin and
+/// folder by construction, last segment replaced with the
+/// percent-encoded pointer name.
+fn pointer_url(original: &str, target: &str) -> Option<String> {
+    let (dir, _) = original.rsplit_once('/')?;
+    Some(format!("{dir}/{}", encode_segment(target)))
+}
+
+/// One fetch of `url` (issue #111: a cover 404 is logged, so a
+/// name that never lands is visible in the server log instead
+/// of silently final).
+async fn fetch_thumbnail_bytes(url: &str) -> ThumbOutcome {
     let client = match thumbnail_client(url) {
         Ok(c) => c,
         Err(()) => return ThumbOutcome::Transient,
@@ -718,9 +777,41 @@ async fn fetch_thumbnail_url(url: &str) -> ThumbOutcome {
         Err(()) => return ThumbOutcome::Transient,
     };
     match status {
-        404 => ThumbOutcome::NoHit,
+        404 => {
+            eprintln!("keyless metadata: thumbnail 404 for {url}");
+            ThumbOutcome::NoHit
+        }
         s if (200..300).contains(&s) => ThumbOutcome::Found(bytes),
         _ => ThumbOutcome::Transient,
+    }
+}
+
+async fn fetch_thumbnail_url(url: &str) -> ThumbOutcome {
+    match fetch_thumbnail_bytes(url).await {
+        ThumbOutcome::Found(bytes) => match cover_pointer(&bytes) {
+            CoverPointer::Target(target) => {
+                let Some(next) = pointer_url(url, &target) else {
+                    return ThumbOutcome::NoHit;
+                };
+                // Followed once only: a second pointer reply is
+                // a miss, never a chain.
+                match fetch_thumbnail_bytes(&next).await {
+                    ThumbOutcome::Found(next_bytes)
+                        if matches!(cover_pointer(&next_bytes), CoverPointer::NotPointer) =>
+                    {
+                        ThumbOutcome::Found(next_bytes)
+                    }
+                    ThumbOutcome::Found(_) => ThumbOutcome::NoHit,
+                    other => other,
+                }
+            }
+            CoverPointer::Rejected => {
+                eprintln!("keyless metadata: rejected bad thumbnail pointer for {url}");
+                ThumbOutcome::NoHit
+            }
+            CoverPointer::NotPointer => ThumbOutcome::Found(bytes),
+        },
+        other => other,
     }
 }
 
@@ -1055,8 +1146,12 @@ impl KeylessMatcher {
                 .is_none_or(|r| !r.fresh_for(game, self.dats.fingerprint()) || r.cover_retry_due())
     }
 
-    /// Startup housekeeping: drop leftover `*.tmp` cover writes
-    /// and enforce the cover-store cap once.
+    /// Startup housekeeping: drop leftover `*.tmp` cover writes,
+    /// enforce the cover-store cap once, and re-queue rows that
+    /// have a name but no cover (issue #111) so covers that were
+    /// a final 404 under the old name lookup are retried once
+    /// after a restart. `fetched_unix` 0 makes the retry due
+    /// immediately (`cover_retry_due`); cache rows only.
     pub async fn init_store(&self, pool: &SqlitePool) {
         if !self.enabled {
             return;
@@ -1070,6 +1165,13 @@ impl KeylessMatcher {
             }
         }
         let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
+        let _ = sqlx::query(
+            "UPDATE metadata_cache SET cover_pending = 1, cover_attempts = 0, \
+             fetched_unix = 0 \
+             WHERE canonical_name IS NOT NULL AND cover_file IS NULL",
+        )
+        .execute(pool)
+        .await;
     }
 
     /// Resolve the serveable cover file for `rel_path` (admin and
@@ -1143,6 +1245,38 @@ impl KeylessMatcher {
         // store over the cap (per-cover passes run during warm).
         let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
         *self.warming.lock().expect("warming lock") = false;
+    }
+
+    /// Fetch a cover trying the local file name first, then the
+    /// canonical (Hasheous/DAT) name (issue #111: libretro-
+    /// thumbnails uses No-Intro-style names, while Hasheous
+    /// returns TOSEC-style ones). A second name is tried only
+    /// after a 404; a transient failure stops the sequence so
+    /// the pending-cover retry re-runs it later. Identical
+    /// names are tried once.
+    async fn fetch_cover<TF, TFut>(
+        &self,
+        thumbnail: &TF,
+        system_id: &str,
+        local_name: &str,
+        canonical_name: &str,
+    ) -> ThumbOutcome
+    where
+        TF: Fn(String, String) -> TFut,
+        TFut: Future<Output = ThumbOutcome>,
+    {
+        let mut candidates = vec![local_name.to_string()];
+        if canonical_name != local_name {
+            candidates.push(canonical_name.to_string());
+        }
+        for name in candidates {
+            match thumbnail(system_id.to_string(), name).await {
+                ThumbOutcome::Found(bytes) => return ThumbOutcome::Found(bytes),
+                ThumbOutcome::Transient => return ThumbOutcome::Transient,
+                ThumbOutcome::NoHit => {}
+            }
+        }
+        ThumbOutcome::NoHit
     }
 
     async fn match_one<HF, TF, HFut, TFut>(
@@ -1291,7 +1425,9 @@ impl KeylessMatcher {
         if thumbnail_repo(&item.system_id).is_some() {
             row.cover_attempts = 1;
             row.cover_pending = 1;
-            let outcome = thumbnail(item.system_id.clone(), canonical_name.clone()).await;
+            let outcome = self
+                .fetch_cover(thumbnail, &item.system_id, &base, &canonical_name)
+                .await;
             self.apply_thumb_outcome(&mut row, outcome);
         }
         if upsert_row(pool, &row).await.is_ok() && row.cover_file.is_some() {
@@ -1324,7 +1460,15 @@ impl KeylessMatcher {
         }
         row.cover_attempts += 1;
         row.fetched_unix = now_unix();
-        let outcome = thumbnail(item.system_id.clone(), canonical).await;
+        let base = item
+            .rel_path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&item.rel_path)
+            .to_string();
+        let outcome = self
+            .fetch_cover(thumbnail, &item.system_id, &base, &canonical)
+            .await;
         let stored = self.apply_thumb_outcome(&mut row, outcome);
         if upsert_row(pool, &row).await.is_ok() && stored {
             let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
@@ -2748,6 +2892,451 @@ mod tests {
             matcher2.needs_warm(&game, Some(row)),
             "changed DAT set: cached miss re-matches"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ---- Issue #111: cover name fallback, pointer, requeue ----
+
+    fn http_200(body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// Serve scripted full HTTP responses in order (a 404 once
+    /// the script runs out, so an unexpected extra request still
+    /// completes and counts), recording hits and request paths.
+    async fn serve_scripted(
+        responses: Vec<Vec<u8>>,
+    ) -> (
+        String,
+        std::sync::Arc<AtomicUsize>,
+        std::sync::Arc<Mutex<Vec<String>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind scripted");
+        let addr = listener.local_addr().expect("addr");
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let paths = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let handle = {
+            let hits = hits.clone();
+            let paths = paths.clone();
+            tokio::spawn(async move {
+                for idx in 0..responses.len() + 1 {
+                    let Ok((mut sock, _)) = listener.accept().await else {
+                        return;
+                    };
+                    let mut buf = [0u8; 1024];
+                    let mut req: Vec<u8> = Vec::new();
+                    loop {
+                        match sock.read(&mut buf).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                req.extend_from_slice(&buf[..n]);
+                                if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let text = String::from_utf8_lossy(&req);
+                    paths
+                        .lock()
+                        .expect("paths")
+                        .push(text.split_whitespace().nth(1).unwrap_or("").to_string());
+                    let response = responses.get(idx).cloned().unwrap_or_else(|| {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
+                    });
+                    let _ = sock.write_all(&response).await;
+                    let _ = sock.shutdown().await;
+                }
+            })
+        };
+        (format!("http://{addr}/start.png"), hits, paths, handle)
+    }
+
+    #[test]
+    fn cover_pointer_parsing_accepts_single_name_and_rejects_traversal() {
+        match cover_pointer(b"Donkey Kong Country (USA).png\n") {
+            CoverPointer::Target(t) => assert_eq!(t, "Donkey Kong Country (USA).png"),
+            _ => panic!("single .png line must be a followable pointer"),
+        }
+        for bad in [
+            &b"../evil.png"[..],
+            &b"../../etc.png"[..],
+            &b"folder/name.png"[..],
+            &br"..\evil.png"[..],
+            &b".png"[..],
+        ] {
+            assert!(
+                matches!(cover_pointer(bad), CoverPointer::Rejected),
+                "bad pointer line must be rejected: {:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        // Real image bytes and unrelated text are not pointers.
+        assert!(matches!(
+            cover_pointer(b"\x89PNG\r\n\x1a\nrest"),
+            CoverPointer::NotPointer
+        ));
+        assert!(matches!(
+            cover_pointer(b"just some text"),
+            CoverPointer::NotPointer
+        ));
+        assert!(matches!(
+            cover_pointer(b"a.png\nb.png\n"),
+            CoverPointer::NotPointer
+        ));
+        assert_eq!(
+            pointer_url(
+                "https://raw.githubusercontent.com/libretro-thumbnails/R/master/Named_Boxarts/Donkey%20Kong%20Country%20Rev%202.png",
+                "Donkey Kong Country (USA).png"
+            )
+            .as_deref(),
+            Some("https://raw.githubusercontent.com/libretro-thumbnails/R/master/Named_Boxarts/Donkey%20Kong%20Country%20(USA).png")
+        );
+    }
+
+    #[tokio::test]
+    async fn thumbnail_pointer_reply_is_followed_once() {
+        let png = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let (url, hits, paths, server) = serve_scripted(vec![
+            http_200(b"Donkey Kong Country (USA).png\n"),
+            http_200(&png),
+        ])
+        .await;
+        match fetch_thumbnail_url(&url).await {
+            ThumbOutcome::Found(bytes) => assert_eq!(bytes, png),
+            _ => panic!("pointer reply must land the pointed-at cover"),
+        }
+        server.abort();
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "start request then follow");
+        assert_eq!(
+            paths.lock().expect("paths")[1],
+            "/Donkey%20Kong%20Country%20(USA).png",
+            "follow stays in the same folder with the encoded name"
+        );
+    }
+
+    #[tokio::test]
+    async fn thumbnail_bad_pointer_is_rejected_without_follow() {
+        let (url, hits, _paths, server) = serve_scripted(vec![http_200(b"../evil.png\n")]).await;
+        assert!(
+            matches!(fetch_thumbnail_url(&url).await, ThumbOutcome::NoHit),
+            "a bad pointer line is a miss, never followed"
+        );
+        server.abort();
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "rejected pointer must not be fetched"
+        );
+    }
+
+    #[tokio::test]
+    async fn thumbnail_second_pointer_is_not_followed_again() {
+        let png = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let (url, hits, _paths, server) = serve_scripted(vec![
+            http_200(b"Second (USA).png\n"),
+            http_200(b"Third (USA).png\n"),
+            http_200(&png),
+        ])
+        .await;
+        assert!(
+            matches!(fetch_thumbnail_url(&url).await, ThumbOutcome::NoHit),
+            "followed once only: a second pointer is a miss"
+        );
+        server.abort();
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "no third request");
+    }
+
+    #[tokio::test]
+    async fn thumbnail_404_is_nohit_and_logged() {
+        // The 404 log line itself goes to stderr (not assertable
+        // in-process); this pins the outcome the log accompanies.
+        let url = serve_once(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()).await;
+        assert!(matches!(
+            fetch_thumbnail_url(&url).await,
+            ThumbOutcome::NoHit
+        ));
+    }
+
+    const LOCAL_NAME: &str = "Super Mario World (USA).sfc";
+    const TOSEC_NAME: &str = "Super Mario World (1991)(Nintendo)(US)";
+
+    /// Issue #111 item 1 (match path): the local No-Intro file
+    /// name is tried first; only its 404 falls through to the
+    /// Hasheous (TOSEC) name, which lands the cover.
+    #[tokio::test]
+    async fn warm_tries_local_name_before_hasheous_name() {
+        let root = tmpdir("fallback-match");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes").join(LOCAL_NAME), b"abc").expect("rom");
+        let covers = root.join("covers");
+        let matcher = KeylessMatcher::with_dats(covers.clone(), DatIndex::default());
+        let pool = memory_pool().await;
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let seen = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_ref = &seen;
+        let png_ref = &png;
+        matcher
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, &format!("snes/{LOCAL_NAME}"))],
+                &|_h: FileHashes| async {
+                    HasheousOutcome::Hit(Box::new(HasheousHit {
+                        canonical_name: TOSEC_NAME.to_string(),
+                        rom_name: None,
+                        description: None,
+                        year: None,
+                    }))
+                },
+                &|_s: String, name: String| {
+                    let seen = seen_ref;
+                    let png = png_ref.clone();
+                    async move {
+                        seen.lock().expect("seen").push(name.clone());
+                        if name == LOCAL_NAME {
+                            ThumbOutcome::NoHit
+                        } else {
+                            assert_eq!(name, TOSEC_NAME, "fallback name is the Hasheous one");
+                            ThumbOutcome::Found(png)
+                        }
+                    }
+                },
+            )
+            .await;
+        assert_eq!(
+            seen.lock().expect("seen").as_slice(),
+            [LOCAL_NAME.to_string(), TOSEC_NAME.to_string()],
+            "local name first, Hasheous name second"
+        );
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get(&format!("snes/{LOCAL_NAME}")).expect("row");
+        assert_eq!(row.canonical_name.as_deref(), Some(TOSEC_NAME));
+        let cover_file = row.cover_file.clone().expect("cover stored via fallback");
+        assert!(covers.join(&cover_file).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #111 item 1 (retry path): a pending cover retries
+    /// cover-only, again local name first then the stored
+    /// Hasheous name, with no second Hasheous lookup.
+    #[tokio::test]
+    async fn pending_cover_retry_tries_local_then_stored_name() {
+        let root = tmpdir("fallback-retry");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes").join(LOCAL_NAME), b"abc").expect("rom");
+        let covers = root.join("covers");
+        let matcher = KeylessMatcher::with_dats(covers.clone(), DatIndex::default());
+        let pool = memory_pool().await;
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let hasheous_calls = AtomicUsize::new(0);
+        let seen = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        // Phase 1: local 404, Hasheous name transient -> pending.
+        {
+            let seen_ref = &seen;
+            matcher
+                .warm_with(
+                    &pool,
+                    &root,
+                    vec![item(&root, &format!("snes/{LOCAL_NAME}"))],
+                    &|_h: FileHashes| {
+                        let calls = &hasheous_calls;
+                        async move {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            HasheousOutcome::Hit(Box::new(HasheousHit {
+                                canonical_name: TOSEC_NAME.to_string(),
+                                rom_name: None,
+                                description: None,
+                                year: None,
+                            }))
+                        }
+                    },
+                    &|_s: String, name: String| {
+                        let seen = seen_ref;
+                        async move {
+                            seen.lock().expect("seen").push(name.clone());
+                            if name == LOCAL_NAME {
+                                ThumbOutcome::NoHit
+                            } else {
+                                ThumbOutcome::Transient
+                            }
+                        }
+                    },
+                )
+                .await;
+        }
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get(&format!("snes/{LOCAL_NAME}")).expect("row");
+        assert_eq!(row.cover_pending, 1, "transient fallback stays pending");
+        assert_eq!(row.cover_attempts, 1);
+        assert_eq!(hasheous_calls.load(Ordering::SeqCst), 1);
+        sqlx::query("UPDATE metadata_cache SET fetched_unix = 0")
+            .execute(&pool)
+            .await
+            .expect("age row");
+        seen.lock().expect("seen").clear();
+        // Phase 2: the cover-only retry tries local, then stored.
+        let seen_ref = &seen;
+        let png_ref = &png;
+        matcher
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, &format!("snes/{LOCAL_NAME}"))],
+                &|_h: FileHashes| {
+                    let calls = &hasheous_calls;
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        HasheousOutcome::NoHit
+                    }
+                },
+                &|_s: String, name: String| {
+                    let seen = seen_ref;
+                    let png = png_ref.clone();
+                    async move {
+                        seen.lock().expect("seen").push(name.clone());
+                        if name == LOCAL_NAME {
+                            ThumbOutcome::NoHit
+                        } else {
+                            assert_eq!(name, TOSEC_NAME);
+                            ThumbOutcome::Found(png)
+                        }
+                    }
+                },
+            )
+            .await;
+        assert_eq!(
+            seen.lock().expect("seen").as_slice(),
+            [LOCAL_NAME.to_string(), TOSEC_NAME.to_string()],
+            "retry tries local name first, then the stored name"
+        );
+        assert_eq!(
+            hasheous_calls.load(Ordering::SeqCst),
+            1,
+            "cover-only retry must not re-run Hasheous"
+        );
+        let rows = load_rows(&pool).await.expect("rows after retry");
+        let row = rows.get(&format!("snes/{LOCAL_NAME}")).expect("row after");
+        assert_eq!(row.cover_pending, 0);
+        assert!(row.cover_file.is_some(), "cover landed on retry");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #111 item 3: startup re-queues rows that have a
+    /// name but no cover (earlier final 404s) so they retry
+    /// immediately; miss rows and rows with a cover are left
+    /// alone, and the re-queued cover then lands cover-only.
+    #[tokio::test]
+    async fn init_store_requeues_named_rows_without_covers() {
+        let root = tmpdir("requeue");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes").join(LOCAL_NAME), b"abc").expect("rom");
+        let covers = root.join("covers");
+        std::fs::create_dir_all(&covers).expect("covers");
+        std::fs::write(covers.join("done.png"), b"png").expect("done cover");
+        let matcher = KeylessMatcher::with_dats(covers.clone(), DatIndex::default());
+        let pool = memory_pool().await;
+        let row = |rel: &str,
+                   canonical: Option<&str>,
+                   cover: Option<&str>,
+                   pending: i64,
+                   attempts: i64|
+         -> CacheRow {
+            CacheRow {
+                rel_path: rel.to_string(),
+                canonical_name: canonical.map(str::to_string),
+                source: "Hasheous".to_string(),
+                genre: None,
+                year: None,
+                developer: None,
+                description: None,
+                cover_file: cover.map(str::to_string),
+                crc: None,
+                md5: None,
+                sha1: None,
+                size_bytes: 3,
+                modified_unix: 1700000000,
+                fetched_unix: now_unix(),
+                dat_fingerprint: String::new(),
+                cover_pending: pending,
+                cover_attempts: attempts,
+            }
+        };
+        let named_rel = format!("snes/{LOCAL_NAME}");
+        upsert_row(&pool, &row(&named_rel, Some(TOSEC_NAME), None, 0, 1))
+            .await
+            .expect("final-404 row");
+        upsert_row(&pool, &row("snes/Mystery.sfc", None, None, 0, 0))
+            .await
+            .expect("miss row");
+        upsert_row(
+            &pool,
+            &row("snes/Done.sfc", Some("Done"), Some("done.png"), 0, 0),
+        )
+        .await
+        .expect("covered row");
+        matcher.init_store(&pool).await;
+        let rows = load_rows(&pool).await.expect("rows");
+        let named = rows.get(&named_rel).expect("named row");
+        assert_eq!(named.cover_pending, 1, "final 404 re-queued at startup");
+        assert_eq!(named.cover_attempts, 0, "fresh attempt budget");
+        assert_eq!(
+            rows["snes/Mystery.sfc"].cover_pending, 0,
+            "miss rows untouched"
+        );
+        assert_eq!(
+            rows["snes/Done.sfc"].cover_file.as_deref(),
+            Some("done.png"),
+            "rows with a cover untouched"
+        );
+        assert_eq!(rows["snes/Done.sfc"].cover_pending, 0);
+        // Due immediately (fetched_unix reset), and a warm then
+        // lands the cover cover-only from the local name.
+        let game = bare_game(&named_rel, 3, 1700000000);
+        assert!(
+            matcher.needs_warm(&game, rows.get(&named_rel)),
+            "re-queued row retries without waiting out the backoff"
+        );
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let hasheous_calls = AtomicUsize::new(0);
+        let png_ref = &png;
+        matcher
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, &named_rel)],
+                &|_h: FileHashes| {
+                    let calls = &hasheous_calls;
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        HasheousOutcome::NoHit
+                    }
+                },
+                &|_s: String, name: String| {
+                    let png = png_ref.clone();
+                    async move {
+                        assert_eq!(name, LOCAL_NAME, "local name first on the retry");
+                        ThumbOutcome::Found(png)
+                    }
+                },
+            )
+            .await;
+        assert_eq!(hasheous_calls.load(Ordering::SeqCst), 0, "cover-only retry");
+        let rows = load_rows(&pool).await.expect("rows after warm");
+        let named = rows.get(&named_rel).expect("named row after");
+        assert_eq!(named.cover_pending, 0);
+        assert!(named.cover_file.is_some(), "re-queued cover landed");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
