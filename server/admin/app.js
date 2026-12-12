@@ -528,6 +528,7 @@ function parse() {
 }
 
 let first = true;
+let appliedSearchQ = null;
 let pendingPanelFocus = false;
 function render() {
   const { p } = parse();
@@ -537,7 +538,14 @@ function render() {
   if (LOAD_FAILED) { html = pLoadError(); document.title = t("platforms.title") + " - Retro Hub"; }
   else if (!LOADED) { html = pLoading(); document.title = t("title.admin"); }
   else if (r === "home") { html = topbar("home") + pHome(); document.title = t("title.home"); }
-  else if (r === "search") { html = topbar("search") + pSearch(); document.title = t("title.search"); }
+  else if (r === "search") {
+    // Direct URL "#/search?q=mario" seeds the box once per
+    // navigation (issue #110); typing afterwards patches only
+    // the results, so re-renders must not re-apply it.
+    const qv = Logic.searchQueryFromHash(location.hash);
+    if (qv !== null && appliedSearchQ !== qv) { S.sq = qv; appliedSearchQ = qv; }
+    html = topbar("search") + pSearch(); document.title = t("title.search");
+  }
   else if (r === "sources") { html = topbar("sources") + pSources(); document.title = t("title.sources"); }
   else if (r === "platforms") { html = topbar("platforms") + pPlatforms(); document.title = t("title.platforms"); }
   else if (r === "platform") {
@@ -563,6 +571,7 @@ function render() {
     }
     window.scrollTo(0, 0);
   }
+  if (r !== "search") appliedSearchQ = null;
   pendingPanelFocus = false;
   first = false;
 }

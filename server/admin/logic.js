@@ -102,6 +102,15 @@
     return "none";
   }
 
+  // Direct search URLs (issue #110 smoke): "#/search?q=mario"
+  // seeds the search box. Returns the q value ("" allowed), or
+  // null when the hash is not a search route / carries no q.
+  function searchQueryFromHash(hash) {
+    const m = String(hash || "").match(/^#\/search(?:\?(.*))?$/);
+    if (!m) return null;
+    return new URLSearchParams(m[1] || "").get("q");
+  }
+
   // Provider status display (issue #92, from /api/admin/providers):
   // an unwired or disabled provider is always "off", never shown
   // as working. Only enabled+keyed distinguishes keyed-on.
@@ -219,6 +228,7 @@
     mediaPresent,
     searchGames,
     recentGames,
+    searchQueryFromHash,
     nextTabIndex,
   };
 

@@ -151,7 +151,7 @@ svg { width: 20px; height: 20px; flex: none; }
 .ov { max-width: 1080px; }
 .ov .desc { color: var(--ink); font-size: 16px; line-height: 1.6; max-width: 880px; }
 .ov .desc small { display: block; margin-top: 8px; color: var(--ink3); font-size: 13px; }
-.kv { display: grid; grid-template-columns: 160px 1fr; row-gap: 22px; margin-top: 30px; align-items: start; }
+.kv { display: grid; grid-template-columns: 160px 1fr; column-gap: 16px; row-gap: 22px; margin-top: 30px; align-items: start; }
 .kv .val { min-width: 0; overflow-wrap: anywhere; }
 .lbl { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); font-weight: 700; padding-top: 5px; }
 .chipbtn { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; color: var(--ink); margin: 0 8px 8px 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }

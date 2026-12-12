@@ -273,6 +273,10 @@ pub struct AdminSaveVersion {
     pub machine_id: String,
     pub version: i64,
     pub played_unix: i64,
+    /// Upload/store time (issue #110, additive): the listing is
+    /// ordered newest-first by this field, so consumers can see
+    /// the order the cap kept.
+    pub stored_unix: i64,
     pub files: Vec<AdminSaveFile>,
 }
 
@@ -298,9 +302,13 @@ pub struct AdminSavesResponse {
     pub limit: i64,
     /// Total stored versions for the game (before the cap).
     pub total_versions: i64,
-    /// True when `versions` holds only the first `limit` rows.
+    /// True when the cap dropped older rows (`versions` holds
+    /// the newest `limit`).
     /// The counts above cover the listed versions only.
     pub truncated: bool,
+    /// Issue #110 (additive): how `versions` is ordered, and
+    /// therefore which rows the cap kept: newest upload first.
+    pub order: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -308,6 +316,7 @@ struct SaveVersionRow {
     machine_id: String,
     version: i64,
     played_unix: i64,
+    stored_unix: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -318,9 +327,11 @@ struct SaveFileRow {
 }
 
 /// `GET /api/admin/games/{id}/saves` — stored save versions
-/// for the game (capped at `ADMIN_SAVES_VERSION_LIMIT`, see the
-/// response `limit`/`truncated` fields) with each file
-/// classified as save / save_state / other. Unknown games are 404.
+/// for the game, newest upload first (`stored_unix` DESC),
+/// capped at `ADMIN_SAVES_VERSION_LIMIT` kept-newest rows (see
+/// the response `limit`/`total_versions`/`truncated`/`order`
+/// fields; issue #110), with each file classified as save /
+/// save_state / other. Unknown games are 404.
 pub async fn admin_saves(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<i64>,
@@ -349,10 +360,13 @@ pub async fn admin_saves(
             .await
             .map_err(|e| internal(&e))?;
     // Fetch one row past the cap so truncation is detected
-    // without a second count pass over the page itself.
+    // without a second count pass over the page itself. The cap
+    // keeps the newest uploads (issue #110): stored_unix DESC,
+    // with version/machine as deterministic tie-breakers for
+    // rows stored in the same second.
     let mut rows = sqlx::query_as::<_, SaveVersionRow>(
-        "SELECT machine_id, version, played_unix FROM save_versions \
-         WHERE game_id = ? ORDER BY machine_id, version LIMIT ?",
+        "SELECT machine_id, version, played_unix, stored_unix FROM save_versions \
+         WHERE game_id = ? ORDER BY stored_unix DESC, version DESC, machine_id DESC LIMIT ?",
     )
     .bind(id)
     .bind(ADMIN_SAVES_VERSION_LIMIT + 1)
@@ -395,6 +409,7 @@ pub async fn admin_saves(
             machine_id: row.machine_id.clone(),
             version: row.version,
             played_unix: row.played_unix,
+            stored_unix: row.stored_unix,
             files: listed,
         });
     }
@@ -408,6 +423,7 @@ pub async fn admin_saves(
         limit: ADMIN_SAVES_VERSION_LIMIT,
         total_versions,
         truncated,
+        order: "stored_unix_desc".to_string(),
     }))
 }
 
@@ -915,6 +931,101 @@ mod tests {
             v["versions"].as_array().expect("versions").len() as i64,
             super::ADMIN_SAVES_VERSION_LIMIT
         );
+        assert_eq!(v["saves"], super::ADMIN_SAVES_VERSION_LIMIT as usize);
+    }
+    #[tokio::test]
+    async fn admin_saves_cap_keeps_newest_across_machines() {
+        // Issue #110: 60 versions across two machines. mach-a
+        // holds the oldest uploads, mach-b the newest, so the
+        // old machine_id-first ordering would keep mach-a whole
+        // and cut mach-b. Newest-first must keep all of mach-b
+        // plus mach-a's newest 20, dropping mach-a 1..=10.
+        let tmp = Tmp::new("admin-saves-newest");
+        let root = tmp.path().join("library");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let p = pool().await;
+        let gid = insert_game(&p, "SaveGame.sfc", 3, 100, None, "deferred").await;
+        for version in 1..=30_i64 {
+            for (machine, stored) in [("mach-a", 1000 + version), ("mach-b", 5000 + version)] {
+                sqlx::query(
+                    "INSERT INTO save_versions (game_id, machine_id, version, played_unix, stored_unix) \
+                     VALUES (?, ?, ?, ?, ?)",
+                )
+                .bind(gid)
+                .bind(machine)
+                .bind(version)
+                .bind(stored)
+                .bind(stored)
+                .execute(&p)
+                .await
+                .expect("version row");
+                sqlx::query(
+                    "INSERT INTO save_files (game_id, machine_id, version, name, sha256, size_bytes) \
+                     VALUES (?, ?, ?, 'game.srm', ?, 10)",
+                )
+                .bind(gid)
+                .bind(machine)
+                .bind(version)
+                .bind("a".repeat(64))
+                .execute(&p)
+                .await
+                .expect("file row");
+            }
+        }
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::empty(),
+            crate::providers::OnlineProvider::disabled(),
+            crate::keyless::KeylessMatcher::disabled(),
+        );
+        let (status, _, v) = get(&app, Method::GET, format!("/api/admin/games/{gid}/saves")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(v["order"], "stored_unix_desc");
+        assert_eq!(v["limit"], super::ADMIN_SAVES_VERSION_LIMIT);
+        assert_eq!(v["total_versions"], 60);
+        assert_eq!(v["truncated"], true);
+        let versions = v["versions"].as_array().expect("versions");
+        assert_eq!(versions.len() as i64, super::ADMIN_SAVES_VERSION_LIMIT);
+        // Newest first: mach-b v30 (stored 5030) leads, and the
+        // stored_unix sequence is non-increasing.
+        assert_eq!(versions[0]["machine_id"], "mach-b");
+        assert_eq!(versions[0]["version"], 30);
+        assert_eq!(versions[0]["stored_unix"], 5030);
+        for w in versions.windows(2) {
+            assert!(
+                w[0]["stored_unix"].as_i64().unwrap() >= w[1]["stored_unix"].as_i64().unwrap(),
+                "newest-first order"
+            );
+        }
+        let kept: Vec<(String, i64)> = versions
+            .iter()
+            .map(|ver| {
+                (
+                    ver["machine_id"].as_str().unwrap().to_string(),
+                    ver["version"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        // All of mach-b survives; only mach-a's newest survive.
+        for version in 1..=30_i64 {
+            assert!(
+                kept.contains(&("mach-b".to_string(), version)),
+                "mach-b {version} kept"
+            );
+        }
+        for version in 1..=10_i64 {
+            assert!(
+                !kept.contains(&("mach-a".to_string(), version)),
+                "oldest mach-a {version} truncated"
+            );
+        }
+        for version in 11..=30_i64 {
+            assert!(
+                kept.contains(&("mach-a".to_string(), version)),
+                "mach-a {version} kept"
+            );
+        }
         assert_eq!(v["saves"], super::ADMIN_SAVES_VERSION_LIMIT as usize);
     }
 }
