@@ -325,6 +325,12 @@ fn read_password_prompt(prompt: &str) -> Result<String, Box<dyn std::error::Erro
 async fn run_admin_password_reset() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "sqlite://retro-hub.db?mode=rwc".to_string());
+    // Never create a database here: a lost DATABASE_URL under
+    // sudo must stop loudly, not reset a brand-new empty file.
+    if let Err(e) = admin_auth::require_existing_db_file(&database_url) {
+        eprintln!("{e}");
+        std::process::exit(2);
+    }
     let pool = SqlitePool::connect(&database_url).await?;
     db::init_schema(&pool).await?;
     admin_auth::harden_db_permissions(&database_url);

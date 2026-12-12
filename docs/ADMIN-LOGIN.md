@@ -59,11 +59,20 @@ your browser. Localhost (`127.0.0.1`, `localhost`) always works.
 ## Forgotten password
 
 On the server PC, run the command as the server's own account
-(`retro-hub`), or stop the server service first and then run it:
+(`retro-hub`), or stop the server service first and then run it.
+Both the database location and the full program path are spelled
+out, because `sudo` drops your `DATABASE_URL` setting: without it
+the command would quietly create a brand-new empty database and
+your real password would stay unchanged.
 
 ```text
-sudo -u retro-hub retro-hub-server set-admin-password
+sudo -u retro-hub env DATABASE_URL='sqlite:///srv/app-data/retro-hub/data/retro-hub.db?mode=rwc' /opt/retro-hub/current/retro-hub-server set-admin-password
 ```
+
+(If your install lives elsewhere, use your service's own binary
+path and its `DATABASE_URL`.) The command refuses to run when the
+database file does not exist, instead of creating a new one, and
+tells you what it expected to find.
 
 Running it as root while the service is up can leave database
 sidecar files (`-wal`/`-shm`) owned by root, after which the service

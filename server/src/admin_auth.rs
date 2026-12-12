@@ -237,6 +237,28 @@ pub fn data_dir_from_database_url(database_url: &str) -> PathBuf {
     }
 }
 
+/// The database file a password reset may touch: it must
+/// already exist. Refusing a missing file stops a reset run
+/// with a lost `DATABASE_URL` (e.g. under `sudo`) from silently
+/// creating a new empty database while the real password
+/// stays unchanged.
+pub fn require_existing_db_file(database_url: &str) -> Result<PathBuf, String> {
+    match sqlite_file_path(database_url) {
+        Some(file) if file.is_file() => Ok(file),
+        Some(file) => Err(format!(
+            "database file {} does not exist; refusing to create a new one. \
+             Check DATABASE_URL points at the running server's database \
+             (see docs/ADMIN-LOGIN.md). Nothing was changed.",
+            file.display()
+        )),
+        None => Err(
+            "DATABASE_URL does not name a database file; refusing to reset \
+             a password in-memory. Nothing was changed."
+                .to_string(),
+        ),
+    }
+}
+
 pub fn setup_code_path(data_dir: &Path) -> PathBuf {
     data_dir.join("admin-setup-code")
 }
@@ -1229,6 +1251,20 @@ mod tests {
         assert!(hosts.iter().any(|h| h == "localhost."));
         assert_eq!(host_name("localhost.:3000"), "localhost.");
         assert_eq!(host_name("localhost."), "localhost.");
+    }
+
+    #[test]
+    fn reset_refuses_a_missing_database_file() {
+        let missing =
+            std::env::temp_dir().join(format!("retro-hub-no-such-db-{}.db", random_hex(6)));
+        let url = format!("sqlite://{}?mode=rwc", missing.display());
+        let err = require_existing_db_file(&url).expect_err("missing db refused");
+        assert!(err.contains(&missing.display().to_string()), "{err}");
+        assert!(!missing.exists(), "refusal must not create the file");
+        std::fs::write(&missing, b"").expect("create db file");
+        assert_eq!(require_existing_db_file(&url).expect("existing"), missing);
+        let _ = std::fs::remove_file(&missing);
+        assert!(require_existing_db_file("sqlite::memory:").is_err());
     }
 
     #[test]
