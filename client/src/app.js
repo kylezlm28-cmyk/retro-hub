@@ -2098,6 +2098,13 @@ if (listen) {
       ? "Downloading, " + formatSize(p.downloadedBytes) + " of " + formatSize(p.totalBytes)
       : "Checking the files");
   }).catch(() => {});
+
+  // Save sync notices (issue #6): plain text from the backend,
+  // shown in the status line like other one-line messages.
+  listen("save-notice", (event) => {
+    const text = event.payload && event.payload.message;
+    if (typeof text === "string" && text) setStatus(text);
+  }).catch(() => {});
 }
 
 noticeBtn.addEventListener("click", playCurrent);

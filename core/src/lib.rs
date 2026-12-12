@@ -135,6 +135,46 @@ pub struct ManifestFile {
     pub size_bytes: u64,
 }
 
+/// One file inside a save version (issue #6): a plain file name such
+/// as `game.srm` or `game.state`, never a path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveFileInfo {
+    pub name: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+/// The latest save version for a game (issue #6). `played_unix` is
+/// when the save was played on the uploading PC (its newest save
+/// file time); the newest by this timestamp is the one to use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveManifest {
+    pub game_id: i64,
+    pub machine_id: String,
+    pub version: i64,
+    pub played_unix: i64,
+    pub files: Vec<SaveFileInfo>,
+}
+
+/// Commit request (issue #6): finish an upload session started with
+/// per file uploads under `upload_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveCommitRequest {
+    pub machine_id: String,
+    pub upload_id: String,
+    pub played_unix: i64,
+    pub files: Vec<SaveFileInfo>,
+}
+
+/// Commit answer (issue #6): the version just stored, and whether it
+/// is now the latest by timestamp. When it is not, both copies are
+/// kept and the other (newer) one stays in use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveCommitResponse {
+    pub committed: SaveManifest,
+    pub is_latest: bool,
+}
+
 impl HashState {
     pub fn as_str(&self) -> &'static str {
         match self {

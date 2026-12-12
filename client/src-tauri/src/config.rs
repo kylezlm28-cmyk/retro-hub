@@ -17,6 +17,12 @@ pub struct ClientConfig {
     pub server_url: String,
     /// Bearer token for the download endpoints; empty = not set.
     pub token: String,
+    /// This install's machine id for save sync (issue #6): random,
+    /// minted once, never shown in the UI. Empty on old configs
+    /// until first save sync mints one. The shared token above
+    /// identifies the household, this identifies the PC.
+    #[serde(default)]
+    pub machine_id: String,
     /// Path to the Xenia Canary executable. Empty (or a path whose
     /// file is gone) means "auto-install": the managed copy under
     /// the app-data `emulators` folder is downloaded on first Play
@@ -34,6 +40,7 @@ impl Default for ClientConfig {
         Self {
             server_url: "http://127.0.0.1:3000".to_string(),
             token: String::new(),
+            machine_id: String::new(),
             xenia_path: String::new(),
             cache_dir: String::new(),
             // ~20 GiB: a few Xbox 360 games, oldest evicted first.

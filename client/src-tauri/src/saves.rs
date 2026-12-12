@@ -1,0 +1,927 @@
+//! RetroArch save sync (issue #6, slice 1).
+//!
+//! Before a RetroArch launch the client compares the local save
+//! files with the server's latest version: unchanged local saves
+//! are replaced by the server copy, and when both sides changed,
+//! both copies are kept and the newest by timestamp is used (the
+//! other copy stays on the server and, locally, in a backup
+//! folder). After the emulator exits, changed saves are uploaded
+//! as a new version. Play is never blocked by the network: when
+//! the server cannot be reached the local save is used and the
+//! upload is retried on a later close.
+//!
+//! Save files are found where RetroArch writes them by default,
+//! beside the executable (`saves/<game>.srm`, `states/<game>.state`
+//! and `.state.auto`). Launch arguments are not touched in this
+//! slice; Xenia saves wait for a real Windows run.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use sha2::Digest;
+use tauri::{AppHandle, Emitter};
+
+use retro_hub_core::{SaveCommitRequest, SaveCommitResponse, SaveFileInfo, SaveManifest};
+
+use crate::config::ClientConfig;
+use crate::launch;
+
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveNotice {
+    pub message: String,
+}
+
+/// One save file at snapshot time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveFileState {
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub mtime_unix: i64,
+}
+
+/// Save files by name (`game.srm`, `game.state`, ...).
+pub type Snapshot = BTreeMap<String, SaveFileState>;
+
+/// What the multiplayer of local and server saves says to do
+/// before launching (issue #6, slice 1: no dialog yet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// Play with the local files as they are.
+    PlayLocal,
+    /// Local is unchanged since the last sync: take the server copy.
+    DownloadRemote,
+    /// Both sides changed and the local save is newest.
+    ConflictLocal,
+    /// Both sides changed and the server save is newest.
+    ConflictRemote,
+}
+
+/// The last server version this install synced with, persisted
+/// next to the other client state so the next launch can tell
+/// what changed where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncState {
+    pub machine_id: String,
+    pub version: i64,
+    pub played_unix: i64,
+    pub hashes: BTreeMap<String, String>,
+}
+
+impl SyncState {
+    pub fn from_manifest(manifest: &SaveManifest) -> Self {
+        SyncState {
+            machine_id: manifest.machine_id.clone(),
+            version: manifest.version,
+            played_unix: manifest.played_unix,
+            hashes: manifest
+                .files
+                .iter()
+                .map(|f| (f.name.clone(), f.sha256.clone()))
+                .collect(),
+        }
+    }
+
+    pub fn is_same_as(&self, manifest: &SaveManifest) -> bool {
+        self.machine_id == manifest.machine_id && self.version == manifest.version
+    }
+
+    pub fn load(path: &Path) -> Option<SyncState> {
+        let text = fs::read_to_string(path).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    pub fn store(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create save state folder: {e}"))?;
+        }
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("cannot encode save state: {e}"))?;
+        fs::write(path, text).map_err(|e| format!("cannot write save state: {e}"))
+    }
+}
+
+/// What to upload (or not) when the emulator exits.
+#[derive(Debug, Clone)]
+pub struct PendingUpload {
+    pub game_id: i64,
+    pub title: String,
+    pub machine_id: String,
+    pub retroarch_dir: PathBuf,
+    pub target: PathBuf,
+    /// Snapshot taken just before launch, after any pre-launch
+    /// download was applied.
+    pub before: Snapshot,
+    /// Upload even when the files did not change during the
+    /// session (we deliberately kept a local save over the
+    /// server's, or the server lost its copies).
+    pub force_upload: bool,
+    pub sync_enabled: bool,
+    pub state_dir: PathBuf,
+}
+
+/// Random hex id from time, pid, hostname and a counter: good
+/// enough for a per install machine id (issue #6). The shared
+/// pairing token identifies the household, not this PC.
+pub fn random_hex_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_default();
+    let seed = format!(
+        "{}-{}-{}-{}-{}",
+        nanos,
+        std::process::id(),
+        n,
+        host,
+        n.wrapping_mul(0x9e37)
+    );
+    let digest = sha2::Sha256::digest(seed.as_bytes());
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Mint and persist this install's machine id on first use.
+pub fn ensure_machine_id(app: &AppHandle, cfg: &mut ClientConfig) -> String {
+    if cfg.machine_id.trim().is_empty() {
+        cfg.machine_id = random_hex_id();
+        if let Ok(path) = crate::config_path(app) {
+            if let Err(e) = cfg.save(&path) {
+                eprintln!("saves: cannot persist machine id: {e}");
+            }
+        }
+    }
+    cfg.machine_id.clone()
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn sha256_of_file(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("cannot read save: {e}"))?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("cannot read save: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// The files RetroArch writes for this game, by save name:
+/// `saves/<stem>.srm` and `states/<stem>.state[.auto]`, where the
+/// stem is the launched file's name without its extension.
+pub fn candidate_files(retroarch_dir: &Path, target: &Path) -> Vec<(String, PathBuf)> {
+    let Some(stem) = target.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    if stem.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        (
+            format!("{stem}.srm"),
+            retroarch_dir.join("saves").join(format!("{stem}.srm")),
+        ),
+        (
+            format!("{stem}.state"),
+            retroarch_dir.join("states").join(format!("{stem}.state")),
+        ),
+        (
+            format!("{stem}.state.auto"),
+            retroarch_dir
+                .join("states")
+                .join(format!("{stem}.state.auto")),
+        ),
+    ]
+}
+
+pub fn snapshot(retroarch_dir: &Path, target: &Path) -> Snapshot {
+    let mut out = Snapshot::new();
+    for (name, path) in candidate_files(retroarch_dir, target) {
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(sha256) = sha256_of_file(&path) else {
+            continue;
+        };
+        let mtime_unix = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        out.insert(
+            name,
+            SaveFileState {
+                sha256,
+                size_bytes: meta.len(),
+                mtime_unix,
+            },
+        );
+    }
+    out
+}
+
+fn hashes(snapshot: &Snapshot) -> BTreeMap<String, String> {
+    snapshot
+        .iter()
+        .map(|(name, f)| (name.clone(), f.sha256.clone()))
+        .collect()
+}
+
+fn newest_unix(snapshot: &Snapshot) -> i64 {
+    snapshot.values().map(|f| f.mtime_unix).max().unwrap_or(0)
+}
+
+/// The pre-launch decision (issue #6, slice 1). Pure so every
+/// case is tested without a server or an emulator.
+pub fn decide(
+    local: &Snapshot,
+    remote: Option<&SaveManifest>,
+    base: Option<&SyncState>,
+) -> Decision {
+    let Some(remote) = remote else {
+        return Decision::PlayLocal;
+    };
+    if let Some(base) = base {
+        if base.is_same_as(remote) {
+            return Decision::PlayLocal;
+        }
+    }
+    let local_hashes = hashes(local);
+    let remote_hashes: BTreeMap<String, String> = remote
+        .files
+        .iter()
+        .map(|f| (f.name.clone(), f.sha256.clone()))
+        .collect();
+    if local_hashes == remote_hashes {
+        return Decision::PlayLocal;
+    }
+    let base_hashes: BTreeMap<String, String> = base.map(|b| b.hashes.clone()).unwrap_or_default();
+    let local_changed = local_hashes != base_hashes;
+    if !local_changed {
+        return Decision::DownloadRemote;
+    }
+    if newest_unix(local) >= remote.played_unix {
+        Decision::ConflictLocal
+    } else {
+        Decision::ConflictRemote
+    }
+}
+
+pub fn needs_upload(before: &Snapshot, after: &Snapshot, force: bool) -> bool {
+    force || hashes(before) != hashes(after)
+}
+
+fn dest_dir(retroarch_dir: &Path, name: &str) -> PathBuf {
+    if name.ends_with(".srm") {
+        retroarch_dir.join("saves")
+    } else {
+        retroarch_dir.join("states")
+    }
+}
+
+/// Write downloaded files into RetroArch's folders. Every hash is
+/// verified before anything is written, and each file lands via a
+/// `.part` rename, so a bad download never replaces a good save.
+pub fn apply_remote_files(
+    retroarch_dir: &Path,
+    files: &[(SaveFileInfo, Vec<u8>)],
+) -> Result<(), String> {
+    for (info, bytes) in files {
+        let digest = sha2::Sha256::digest(bytes);
+        let actual: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        if actual != info.sha256.to_ascii_lowercase() || bytes.len() as u64 != info.size_bytes {
+            return Err(format!(
+                "downloaded save {} did not match the server copy",
+                info.name
+            ));
+        }
+        if name_is_unsafe(&info.name) {
+            return Err(format!("unsafe save name from server: {}", info.name));
+        }
+    }
+    for (info, bytes) in files {
+        let dir = dest_dir(retroarch_dir, &info.name);
+        fs::create_dir_all(&dir).map_err(|e| format!("cannot create saves folder: {e}"))?;
+        let part = dir.join(format!("{}.part", info.name));
+        let dest = dir.join(&info.name);
+        fs::write(&part, bytes).map_err(|e| format!("cannot write save: {e}"))?;
+        fs::rename(&part, &dest).map_err(|e| format!("cannot store save: {e}"))?;
+    }
+    Ok(())
+}
+
+fn name_is_unsafe(name: &str) -> bool {
+    name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".."
+}
+
+fn backup_local(
+    backup_root: &Path,
+    game_id: i64,
+    machine_id: &str,
+    retroarch_dir: &Path,
+    target: &Path,
+) -> usize {
+    let stamp = format!("{}-{}", now_unix(), machine_id);
+    let dir = backup_root.join(game_id.to_string()).join(stamp);
+    let mut copied = 0;
+    for (name, path) in candidate_files(retroarch_dir, target) {
+        if path.is_file()
+            && fs::create_dir_all(&dir).is_ok()
+            && fs::copy(&path, dir.join(&name)).is_ok()
+        {
+            copied += 1;
+        }
+    }
+    copied
+}
+
+fn emit_notice(app: &AppHandle, message: &str) {
+    let _ = app.emit(
+        "save-notice",
+        SaveNotice {
+            message: message.to_string(),
+        },
+    );
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("cannot create HTTP client: {e}"))
+}
+
+fn saves_url(cfg: &ClientConfig, game_id: i64) -> String {
+    format!(
+        "{}/api/games/{game_id}/saves",
+        cfg.server_url.trim_end_matches('/')
+    )
+}
+
+/// Latest server save: `Ok(None)` when the server has none (404).
+async fn fetch_head(cfg: &ClientConfig, game_id: i64) -> Result<Option<SaveManifest>, String> {
+    let response = http_client()?
+        .get(saves_url(cfg, game_id))
+        .bearer_auth(&cfg.token)
+        .send()
+        .await
+        .map_err(|e| format!("server unreachable ({e})"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(format!("server answered {}", response.status()));
+    }
+    response
+        .json::<SaveManifest>()
+        .await
+        .map(Some)
+        .map_err(|e| format!("bad save list from server ({e})"))
+}
+
+async fn download_all(
+    cfg: &ClientConfig,
+    manifest: &SaveManifest,
+) -> Result<Vec<(SaveFileInfo, Vec<u8>)>, String> {
+    let client = http_client()?;
+    let mut out = Vec::new();
+    for (index, info) in manifest.files.iter().enumerate() {
+        let url = format!("{}/latest/{index}", saves_url(cfg, manifest.game_id));
+        let response = client
+            .get(&url)
+            .bearer_auth(&cfg.token)
+            .send()
+            .await
+            .map_err(|e| format!("cannot download save ({e})"))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "server refused save download ({})",
+                response.status()
+            ));
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| format!("cannot read save download ({e})"))?
+            .to_vec();
+        out.push((info.clone(), bytes));
+    }
+    Ok(out)
+}
+
+async fn upload_version(
+    cfg: &ClientConfig,
+    machine_id: &str,
+    game_id: i64,
+    files: &[(String, PathBuf)],
+    played_unix: i64,
+) -> Result<SaveCommitResponse, String> {
+    let client = http_client()?;
+    let upload_id = random_hex_id();
+    let mut infos = Vec::new();
+    for (name, path) in files {
+        let bytes = fs::read(path).map_err(|e| format!("cannot read save {name}: {e}"))?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(format!("save {name} is too large to upload"));
+        }
+        let digest = sha2::Sha256::digest(&bytes);
+        let sha256: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let response = client
+            .post(format!("{}/file", saves_url(cfg, game_id)))
+            .bearer_auth(&cfg.token)
+            .header("x-machine-id", machine_id)
+            .header("x-upload-id", &upload_id)
+            .header("x-save-name", name)
+            .header("x-save-sha256", &sha256)
+            .body(bytes.clone())
+            .send()
+            .await
+            .map_err(|e| format!("cannot upload save ({e})"))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "server refused save {name} ({})",
+                response.status()
+            ));
+        }
+        infos.push(SaveFileInfo {
+            name: name.clone(),
+            size_bytes: bytes.len() as u64,
+            sha256,
+        });
+    }
+    let request = SaveCommitRequest {
+        machine_id: machine_id.to_string(),
+        upload_id,
+        played_unix,
+        files: infos,
+    };
+    let response = client
+        .post(format!("{}/commit", saves_url(cfg, game_id)))
+        .bearer_auth(&cfg.token)
+        .json(&request)
+        .send()
+        .await
+        .map_err(|e| format!("cannot finish save upload ({e})"))?;
+    if !response.status().is_success() {
+        return Err(format!("server refused the save ({})", response.status()));
+    }
+    response
+        .json::<SaveCommitResponse>()
+        .await
+        .map_err(|e| format!("bad answer from server ({e})"))
+}
+
+fn state_path(state_dir: &Path, game_id: i64) -> PathBuf {
+    state_dir.join(format!("{game_id}.json"))
+}
+
+/// Run before a RetroArch launch: download the latest server save
+/// when the local one is unchanged, or resolve a both sides
+/// changed conflict by keeping both copies and using the newest.
+/// Any network failure falls back to playing the local save.
+#[allow(clippy::too_many_arguments)]
+pub async fn prepare(
+    app: &AppHandle,
+    cfg: &mut ClientConfig,
+    game_id: i64,
+    title: &str,
+    retroarch_dir: &Path,
+    target: &Path,
+    state_dir: &Path,
+    backup_root: &Path,
+) -> PendingUpload {
+    let machine_id = ensure_machine_id(app, cfg);
+    let sync_enabled = cfg.has_token();
+    let path = state_path(state_dir, game_id);
+    let base = SyncState::load(&path);
+    let local = snapshot(retroarch_dir, target);
+    let mut pending = PendingUpload {
+        game_id,
+        title: title.to_string(),
+        machine_id: machine_id.clone(),
+        retroarch_dir: retroarch_dir.to_path_buf(),
+        target: target.to_path_buf(),
+        before: local.clone(),
+        force_upload: false,
+        sync_enabled,
+        state_dir: state_dir.to_path_buf(),
+    };
+    if !sync_enabled {
+        return pending;
+    }
+    let remote = match fetch_head(cfg, game_id).await {
+        Ok(remote) => remote,
+        Err(e) => {
+            emit_notice(
+                app,
+                &format!("Save sync is offline ({e}). Playing with this PC's save for {title}."),
+            );
+            return pending;
+        }
+    };
+    match decide(&local, remote.as_ref(), base.as_ref()) {
+        Decision::PlayLocal => {
+            if let Some(remote) = &remote {
+                let same_base = base.as_ref().is_some_and(|b| b.is_same_as(remote));
+                if !same_base {
+                    let remote_hashes: BTreeMap<String, String> = remote
+                        .files
+                        .iter()
+                        .map(|f| (f.name.clone(), f.sha256.clone()))
+                        .collect();
+                    if hashes(&local) == remote_hashes {
+                        let state = SyncState::from_manifest(remote);
+                        if let Err(e) = state.store(&path) {
+                            eprintln!("saves: {e}");
+                        }
+                    }
+                }
+            } else if base.is_some() {
+                // The server has no copy but we synced before: put
+                // ours back on the next close.
+                pending.force_upload = !local.is_empty();
+            }
+            pending
+        }
+        Decision::DownloadRemote => {
+            let remote = remote.expect("decision needs a remote");
+            match download_all(cfg, &remote).await {
+                Ok(files) => match apply_remote_files(retroarch_dir, &files) {
+                    Ok(()) => {
+                        let state = SyncState::from_manifest(&remote);
+                        if let Err(e) = state.store(&path) {
+                            eprintln!("saves: {e}");
+                        }
+                        pending.before = snapshot(retroarch_dir, target);
+                    }
+                    Err(e) => {
+                        emit_notice(app, &format!("Could not store the latest save for {title} ({e}). Playing with this PC's save."));
+                    }
+                },
+                Err(e) => {
+                    emit_notice(app, &format!("Could not download the latest save for {title} ({e}). Playing with this PC's save."));
+                }
+            }
+            pending
+        }
+        Decision::ConflictRemote => {
+            let remote = remote.expect("decision needs a remote");
+            backup_local(backup_root, game_id, &machine_id, retroarch_dir, target);
+            emit_notice(
+                app,
+                &format!("{title} was played on two PCs. Both saves are kept; using the newest one from the other PC."),
+            );
+            match download_all(cfg, &remote).await {
+                Ok(files) => match apply_remote_files(retroarch_dir, &files) {
+                    Ok(()) => {
+                        let state = SyncState::from_manifest(&remote);
+                        if let Err(e) = state.store(&path) {
+                            eprintln!("saves: {e}");
+                        }
+                        pending.before = snapshot(retroarch_dir, target);
+                    }
+                    Err(e) => {
+                        emit_notice(app, &format!("Could not store the newest save for {title} ({e}). Playing with this PC's save."));
+                        pending.force_upload = true;
+                    }
+                },
+                Err(e) => {
+                    emit_notice(app, &format!("Could not download the newest save for {title} ({e}). Playing with this PC's save."));
+                    pending.force_upload = true;
+                }
+            }
+            pending
+        }
+        Decision::ConflictLocal => {
+            emit_notice(
+                app,
+                &format!("{title} was played on two PCs. Both saves are kept; using this PC's newest save."),
+            );
+            pending.force_upload = true;
+            pending
+        }
+    }
+}
+
+/// Upload the post-exit snapshot when it changed (or was forced).
+/// A successful commit becomes the new sync base even when it is
+/// not the latest version: the next launch then sees the other
+/// PC's newer copy and resolves it by timestamp again.
+pub async fn finish_upload(app: &AppHandle, pending: &PendingUpload, after: &Snapshot) {
+    if !pending.sync_enabled || !needs_upload(&pending.before, after, pending.force_upload) {
+        return;
+    }
+    if after.is_empty() {
+        return;
+    }
+    let cfg = match crate::load_config(app) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("saves: cannot load config to upload: {e}");
+            return;
+        }
+    };
+    if !cfg.has_token() {
+        return;
+    }
+    let by_name: BTreeMap<String, PathBuf> =
+        candidate_files(&pending.retroarch_dir, &pending.target)
+            .into_iter()
+            .collect();
+    let files: Vec<(String, PathBuf)> = after
+        .keys()
+        .filter_map(|name| by_name.get(name).map(|p| (name.clone(), p.clone())))
+        .collect();
+    let played = {
+        let newest = newest_unix(after);
+        if newest > 0 {
+            newest
+        } else {
+            now_unix()
+        }
+    };
+    match upload_version(&cfg, &pending.machine_id, pending.game_id, &files, played).await {
+        Ok(response) => {
+            let state = SyncState::from_manifest(&response.committed);
+            if let Err(e) = state.store(&state_path(&pending.state_dir, pending.game_id)) {
+                eprintln!("saves: {e}");
+            }
+            if !response.is_latest {
+                emit_notice(
+                    app,
+                    &format!(
+                        "{}: your save is kept, but the other PC's save is newer and stays in use.",
+                        pending.title
+                    ),
+                );
+            }
+        }
+        Err(e) => {
+            emit_notice(
+                app,
+                &format!(
+                    "Save for {} could not be uploaded ({e}). It is kept on this PC.",
+                    pending.title
+                ),
+            );
+        }
+    }
+}
+
+/// Watch the emulator pid until it exits, let the save files
+/// settle, then upload what changed. Tracked by pid like the
+/// pad watcher (#27): the `Child` itself stays in the running
+/// games registry (#13).
+pub fn spawn_close_watcher(app: AppHandle, pid: u32, pending: PendingUpload) {
+    std::thread::spawn(move || {
+        while launch::is_process_running(pid) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let mut last = snapshot(&pending.retroarch_dir, &pending.target);
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(400));
+            let current = snapshot(&pending.retroarch_dir, &pending.target);
+            if current == last {
+                break;
+            }
+            last = current;
+        }
+        tauri::async_runtime::block_on(finish_upload(&app, &pending, &last));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new(name: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, Ordering::SeqCst);
+            let p = std::env::temp_dir().join(format!(
+                "retro-hub-saves-client-{name}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).expect("tmp dir");
+            Tmp(p)
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn file(sha: &str, mtime: i64) -> SaveFileState {
+        SaveFileState {
+            sha256: sha.to_string(),
+            size_bytes: 3,
+            mtime_unix: mtime,
+        }
+    }
+
+    fn manifest(machine: &str, version: i64, played: i64, files: &[(&str, &str)]) -> SaveManifest {
+        SaveManifest {
+            game_id: 7,
+            machine_id: machine.to_string(),
+            version,
+            played_unix: played,
+            files: files
+                .iter()
+                .map(|(name, sha)| SaveFileInfo {
+                    name: name.to_string(),
+                    size_bytes: 3,
+                    sha256: sha.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    fn snap(entries: &[(&str, &str, i64)]) -> Snapshot {
+        entries
+            .iter()
+            .map(|(name, sha, mtime)| (name.to_string(), file(sha, *mtime)))
+            .collect()
+    }
+
+    fn base(hashes: &[(&str, &str)]) -> SyncState {
+        SyncState {
+            machine_id: "mach-a".to_string(),
+            version: 1,
+            played_unix: 100,
+            hashes: hashes
+                .iter()
+                .map(|(n, s)| (n.to_string(), s.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn snapshot_finds_only_this_games_retroarch_files() {
+        let tmp = Tmp::new("snap");
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::create_dir_all(ra.join("states")).expect("states dir");
+        fs::write(ra.join("saves/game.srm"), b"srm").expect("srm");
+        fs::write(ra.join("states/game.state"), b"st").expect("state");
+        fs::write(ra.join("states/game.state.auto"), b"auto").expect("auto");
+        fs::write(ra.join("states/game.state.png"), b"png").expect("png");
+        fs::write(ra.join("saves/other.srm"), b"other").expect("other");
+        let found = snapshot(&ra, Path::new("game.sfc"));
+        let names: Vec<&String> = found.keys().collect();
+        assert_eq!(names, vec!["game.srm", "game.state", "game.state.auto"]);
+        assert_eq!(found["game.srm"].size_bytes, 3);
+        // A target without a usable stem finds nothing.
+        assert!(snapshot(&ra, Path::new("..")).is_empty());
+    }
+
+    #[test]
+    fn decide_covers_no_remote_equal_and_unchanged_local() {
+        let local = snap(&[("game.srm", "aaa", 100)]);
+        let remote = manifest("mach-b", 2, 200, &[("game.srm", "bbb")]);
+        assert_eq!(decide(&local, None, None), Decision::PlayLocal);
+        // Server is still at the synced base: play local.
+        assert_eq!(
+            decide(
+                &local,
+                Some(&manifest("mach-a", 1, 100, &[("game.srm", "aaa")])),
+                Some(&base(&[("game.srm", "aaa")]))
+            ),
+            Decision::PlayLocal
+        );
+        // Identical files: nothing to resolve.
+        assert_eq!(
+            decide(&snap(&[("game.srm", "bbb", 300)]), Some(&remote), None),
+            Decision::PlayLocal
+        );
+        // Local unchanged since base, server moved: download.
+        assert_eq!(
+            decide(&local, Some(&remote), Some(&base(&[("game.srm", "aaa")]))),
+            Decision::DownloadRemote
+        );
+        // No base and no local files: download.
+        assert_eq!(
+            decide(&Snapshot::new(), Some(&remote), None),
+            Decision::DownloadRemote
+        );
+    }
+
+    #[test]
+    fn decide_conflict_uses_newest_timestamp() {
+        let b = base(&[("game.srm", "aaa")]);
+        let remote = manifest("mach-b", 2, 200, &[("game.srm", "bbb")]);
+        // Local changed at 300 (newer than the server's 200).
+        assert_eq!(
+            decide(&snap(&[("game.srm", "ccc", 300)]), Some(&remote), Some(&b)),
+            Decision::ConflictLocal
+        );
+        // Local changed at 150 (older than the server's 200).
+        assert_eq!(
+            decide(&snap(&[("game.srm", "ccc", 150)]), Some(&remote), Some(&b)),
+            Decision::ConflictRemote
+        );
+        // Equal timestamps keep local (no silent overwrite).
+        assert_eq!(
+            decide(&snap(&[("game.srm", "ccc", 200)]), Some(&remote), Some(&b)),
+            Decision::ConflictLocal
+        );
+    }
+
+    #[test]
+    fn needs_upload_only_on_change_or_force() {
+        let before = snap(&[("game.srm", "aaa", 100)]);
+        let same = snap(&[("game.srm", "aaa", 999)]); // newer mtime, same bytes
+        let changed = snap(&[("game.srm", "bbb", 200)]);
+        assert!(!needs_upload(&before, &same, false));
+        assert!(needs_upload(&before, &changed, false));
+        assert!(needs_upload(&before, &same, true));
+    }
+
+    #[test]
+    fn apply_remote_places_files_and_verifies_before_writing() {
+        let tmp = Tmp::new("apply");
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::write(ra.join("saves/game.srm"), b"old").expect("old srm");
+        let good = vec![
+            (
+                SaveFileInfo {
+                    name: "game.srm".to_string(),
+                    size_bytes: 3,
+                    sha256: "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"
+                        .to_string(),
+                },
+                b"new".to_vec(),
+            ),
+            (
+                SaveFileInfo {
+                    name: "game.state".to_string(),
+                    size_bytes: 2,
+                    sha256: "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"
+                        .to_string(),
+                },
+                b"hi".to_vec(),
+            ),
+        ];
+        apply_remote_files(&ra, &good).expect("apply");
+        assert_eq!(fs::read(ra.join("saves/game.srm")).expect("srm"), b"new");
+        assert_eq!(
+            fs::read(ra.join("states/game.state")).expect("state"),
+            b"hi"
+        );
+
+        // One bad hash refuses the whole batch, old save intact.
+        let mut bad = good.clone();
+        bad[1].1 = b"no".to_vec();
+        assert!(apply_remote_files(&ra, &bad).is_err());
+        assert_eq!(fs::read(ra.join("saves/game.srm")).expect("srm"), b"new");
+    }
+
+    #[test]
+    fn sync_state_round_trips_and_machine_ids_are_unique() {
+        let tmp = Tmp::new("state");
+        let state = base(&[("game.srm", "aaa")]);
+        let path = tmp.0.join("7.json");
+        state.store(&path).expect("store");
+        assert_eq!(SyncState::load(&path), Some(state));
+        let a = random_hex_id();
+        let b = random_hex_id();
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 32);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+}

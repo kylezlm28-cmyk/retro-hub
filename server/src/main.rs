@@ -5,6 +5,7 @@ mod keyless;
 mod metadata;
 mod pairing;
 mod providers;
+mod saves;
 mod scan;
 mod systems;
 
@@ -192,6 +193,14 @@ fn app(state: AppState) -> Router {
         .route("/api/games/{id}/manifest", get(download::manifest))
         .route("/api/games/{id}/download", get(download::download))
         .route("/api/games/{id}/image/{kind}", get(metadata::game_image))
+        // Save sync (issue #6, slice 1): token gated like downloads.
+        .route("/api/games/{id}/saves", get(saves::head))
+        .route(
+            "/api/games/{id}/saves/latest/{index}",
+            get(saves::latest_file),
+        )
+        .route("/api/games/{id}/saves/file", post(saves::upload_file))
+        .route("/api/games/{id}/saves/commit", post(saves::commit))
         .route(
             "/admin/games/{id}/image/{kind}",
             get(metadata::admin_game_image),
@@ -315,6 +324,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Startup housekeeping: clear leftover temp cover writes and
     // enforce the cover-store cap once.
     keyless.init_store(&pool).await;
+    // Save sync housekeeping (issue #6): sweep staged uploads
+    // abandoned for over a day; only successful commits clean up
+    // after themselves, so failures would otherwise pile up.
+    saves::sweep_staging_at_startup(root);
     if keyless_enabled {
         println!(
             "keyless metadata: DAT identity + Hasheous + libretro-thumbnails enabled (DAT dir {})",

@@ -31,7 +31,7 @@ use crate::AppState;
 
 pub type ApiResult<T> = Result<T, Response>;
 
-fn err(status: StatusCode, message: &str) -> Response {
+pub(crate) fn err(status: StatusCode, message: &str) -> Response {
     (status, message.to_string()).into_response()
 }
 
