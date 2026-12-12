@@ -1763,6 +1763,36 @@ body:has(#osk:not([hidden])) .library-legend { visibility: hidden; }
 .letter-key:disabled { color: rgb(255 255 255 / .46); background: rgb(22 26 34 / .65); border-color: transparent; cursor: default; }
 #legend-letters { cursor: pointer; }
 body:has(#letter-sheet:not([hidden])) .library-legend { visibility: hidden; }
+/* Downloads screen (issue #104): one row per job, state icon,
+   title + progress subline, state label on the right. */
+.downloads-panel { width: calc(1380 * var(--u)); display: flex; flex-direction: column; max-height: calc(100vh - 120 * var(--u)); }
+.downloads-list { display: grid; gap: calc(12 * var(--u)); overflow-y: auto; min-height: 0; }
+.download-row {
+  box-sizing: border-box; display: flex; align-items: center; gap: calc(20 * var(--u));
+  width: 100%; padding: calc(18 * var(--u)) calc(22 * var(--u)); text-align: left;
+  border: 1px solid var(--menu-edge); border-radius: calc(8 * var(--u));
+  background: var(--menu-row); color: var(--menu-ink); font: inherit; cursor: pointer;
+}
+.download-row:focus { background: var(--menu-focus); color: var(--menu-focus-ink); outline: calc(2 * var(--u)) solid #ffffff; outline-offset: calc(2 * var(--u)); }
+.dl-icon {
+  flex: none; display: grid; place-items: center;
+  width: calc(56 * var(--u)); height: calc(56 * var(--u)); border-radius: 50%;
+  background: var(--menu-room); font-size: calc(28 * var(--u)); font-weight: 700;
+}
+.download-row:focus .dl-icon { background: rgb(0 0 0 / .25); }
+.dl-main { flex: 1; min-width: 0; }
+.dl-title { display: block; font-size: calc(32 * var(--u)); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-sub { display: block; margin-top: calc(4 * var(--u)); color: var(--menu-muted); font-size: calc(26 * var(--u)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.download-row:focus .dl-sub { color: inherit; opacity: .85; }
+.dl-bar { margin-top: calc(10 * var(--u)); height: calc(8 * var(--u)); border-radius: calc(4 * var(--u)); background: rgb(255 255 255 / .18); }
+.dl-bar span { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+.dl-state { flex: none; font-size: calc(28 * var(--u)); font-weight: 650; }
+.downloads-empty { text-align: center; padding: calc(36 * var(--u)) calc(80 * var(--u)); color: var(--menu-muted); }
+.downloads-empty h3 { margin: 0 0 calc(12 * var(--u)); color: var(--menu-ink); font-size: calc(34 * var(--u)); }
+.downloads-empty p { margin: 0; font-size: calc(28 * var(--u)); line-height: 1.4; }
+.downloads-error { margin: calc(14 * var(--u)) 0 0; color: #ffb9a8; font-size: calc(26 * var(--u)); }
+body:has(#downloads-dialog:not([hidden])) .stage-legend,
+body:has(#downloads-dialog:not([hidden])) .library-legend { visibility: hidden; }
 .cache-options [aria-current="true"]:not(:focus) { box-shadow: inset 0 0 0 calc(2 * var(--u)) var(--menu-muted); }
 
 #topbar .top-btn:focus,
@@ -1782,7 +1812,7 @@ button.menu-row:focus,
 button.menu-row:focus .row-value { color: #344940; }
 @media (forced-colors: active) {
   #topbar .top-btn:focus, .category:focus, button.menu-row:focus, .menu-action:focus,
-  .avatar-choice:focus, .color-choice:focus, #osk .osk-key:focus, .letter-key:focus { outline: 2px solid Highlight; }
+  .avatar-choice:focus, .color-choice:focus, #osk .osk-key:focus, .letter-key:focus, .download-row:focus { outline: 2px solid Highlight; }
 }
 /* R7b selection lighting and information. The R5 menu is outside this scope. */
 .bg-layer.stage {

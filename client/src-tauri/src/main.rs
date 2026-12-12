@@ -11,6 +11,7 @@
 
 mod cache;
 mod config;
+mod downloads;
 mod launch;
 mod library;
 mod saves;
@@ -261,6 +262,163 @@ async fn install_xenia(app: AppHandle) -> Result<ConfigView, String> {
     Ok(view(&cfg, &root))
 }
 
+/// Download every manifest file into the cache and verify the
+/// SHA-256 when the manifest carries one (issue #104): the loop
+/// play_game always ran, now tracked as a Downloads job so the
+/// Downloads screen can pause/resume/cancel it.
+/// `library::download_file` (resume-by-size over the partial
+/// file) and `library::hash_files` are reused untouched.
+/// Pause/cancel abort the per-file task, which keeps the
+/// partial file on disk for a later resume; a hash mismatch
+/// still throws this game's cache folder away, as before.
+/// Returns whether a manifest hash was present and verified.
+async fn download_and_verify(
+    app: &AppHandle,
+    cfg: &ClientConfig,
+    game_id: i64,
+    manifest: &retro_hub_core::GameManifest,
+    root: &Path,
+    paths: &[PathBuf],
+    total_bytes: u64,
+) -> Result<bool, String> {
+    downloads::start_downloading(game_id);
+    for (index, file) in manifest.files.iter().enumerate() {
+        if downloads::state_of(game_id) != Some(downloads::JobState::Downloading) {
+            return Err(downloads::stopped_message(game_id));
+        }
+        let completed_before: u64 = manifest.files[..index].iter().map(|f| f.size_bytes).sum();
+        let app2 = app.clone();
+        let cfg2 = cfg.clone();
+        let dest = paths[index].clone();
+        let file_name = file.name.clone();
+        let file_count = manifest.files.len();
+        let expected_size = file.size_bytes;
+        let task = tokio::spawn(async move {
+            library::download_file(
+                &cfg2,
+                game_id,
+                index,
+                &dest,
+                expected_size,
+                &move |current, _size| {
+                    downloads::update_progress(game_id, completed_before + current, total_bytes);
+                    let _ = app2.emit(
+                        "download-progress",
+                        ProgressEvent {
+                            game_id,
+                            file_name: file_name.clone(),
+                            file_index: index,
+                            file_count,
+                            downloaded_bytes: completed_before + current,
+                            total_bytes,
+                        },
+                    );
+                },
+            )
+            .await
+        });
+        downloads::set_abort_handle(game_id, task.abort_handle());
+        match task.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                downloads::mark_failed(game_id, &e);
+                return Err(e);
+            }
+            Err(_aborted) => {
+                // Aborted by pause/cancel: the registry state
+                // already says which, and the partial file stays.
+                if matches!(
+                    downloads::state_of(game_id),
+                    Some(downloads::JobState::Paused) | Some(downloads::JobState::Cancelled)
+                ) {
+                    return Err(downloads::stopped_message(game_id));
+                }
+                downloads::mark_failed(game_id, "download stopped");
+                return Err("download stopped".to_string());
+            }
+        }
+    }
+
+    let mut verified = false;
+    if let Some(expected) = &manifest.game.sha256 {
+        let expected = expected.to_lowercase();
+        let hash_paths = paths.to_vec();
+        let actual = tauri::async_runtime::spawn_blocking(move || library::hash_files(&hash_paths))
+            .await
+            .map_err(|e| format!("hash worker failed: {e}"))??;
+        if actual != expected {
+            // Self-heal: drop this game's cached files so the next
+            // Play downloads clean instead of skipping the download
+            // (sizes match) and failing the hash forever.
+            cache::remove_game(root, game_id);
+            let message = format!(
+                "downloaded files did not match the server hash for \"{}\"; cache cleared, press Play to download again",
+                manifest.game.title
+            );
+            downloads::mark_failed(game_id, &message);
+            return Err(message);
+        }
+        verified = true;
+    }
+    downloads::mark_done(game_id);
+    Ok(verified)
+}
+
+/// The Downloads screen (issue #104): list every tracked job.
+#[tauri::command]
+fn list_downloads() -> Vec<downloads::DownloadJob> {
+    downloads::list()
+}
+
+/// Pause a running download. The partial file stays on disk.
+#[tauri::command]
+fn pause_download(game_id: i64) -> Result<downloads::DownloadJob, String> {
+    downloads::pause(game_id)
+}
+
+/// Cancel a download: stop it, keep the partial file.
+#[tauri::command]
+fn cancel_download(game_id: i64) -> Result<downloads::DownloadJob, String> {
+    downloads::cancel(game_id)
+}
+
+/// Clear a finished entry from the list. Deletes nothing.
+#[tauri::command]
+fn clear_download(game_id: i64) -> Result<(), String> {
+    downloads::clear(game_id)
+}
+
+/// Resume a paused/cancelled/failed download in the background:
+/// fetch the manifest again and continue through the same
+/// download-and-verify path as Play, resuming each file from
+/// the partial data already on disk. Launching stays Play's
+/// job; the job ends Done (or Failed) in the list.
+#[tauri::command]
+async fn resume_download(app: AppHandle, game_id: i64) -> Result<downloads::DownloadJob, String> {
+    downloads::try_resume(game_id)?;
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = resume_download_inner(&app2, game_id).await {
+            // download_and_verify already marks failures; this
+            // covers the manifest/config fetches before it runs.
+            // A pause/cancel that landed meanwhile is no longer
+            // Downloading, so mark_failed leaves it alone.
+            downloads::mark_failed(game_id, &e);
+        }
+    });
+    downloads::get(game_id).ok_or_else(|| "download not found".to_string())
+}
+
+async fn resume_download_inner(app: &AppHandle, game_id: i64) -> Result<(), String> {
+    let cfg = load_config(app)?;
+    let manifest = library::fetch_manifest(&cfg, game_id).await?;
+    let root = cache_root(app, &cfg)?;
+    let paths = cache::manifest_paths(&root, &manifest)?;
+    let total_bytes: u64 = manifest.files.iter().map(|f| f.size_bytes).sum();
+    download_and_verify(app, &cfg, game_id, &manifest, &root, &paths, total_bytes).await?;
+    Ok(())
+}
+
 /// Play: fetch the manifest, resolve the system's emulator, then
 /// download every file with resume into the cache, verify the
 /// SHA-256, evict old games past the cache limit, and launch the
@@ -295,53 +453,9 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
     let paths = cache::manifest_paths(&root, &manifest)?;
     let total_bytes: u64 = manifest.files.iter().map(|f| f.size_bytes).sum();
 
-    for (index, file) in manifest.files.iter().enumerate() {
-        let completed_before: u64 = manifest.files[..index].iter().map(|f| f.size_bytes).sum();
-        let app2 = app.clone();
-        let file_name = file.name.clone();
-        let file_count = manifest.files.len();
-        library::download_file(
-            &cfg,
-            game_id,
-            index,
-            &paths[index],
-            file.size_bytes,
-            &move |current, _size| {
-                let _ = app2.emit(
-                    "download-progress",
-                    ProgressEvent {
-                        game_id,
-                        file_name: file_name.clone(),
-                        file_index: index,
-                        file_count,
-                        downloaded_bytes: completed_before + current,
-                        total_bytes,
-                    },
-                );
-            },
-        )
-        .await?;
-    }
-
-    let mut verified = false;
-    if let Some(expected) = &manifest.game.sha256 {
-        let expected = expected.to_lowercase();
-        let hash_paths = paths.clone();
-        let actual = tauri::async_runtime::spawn_blocking(move || library::hash_files(&hash_paths))
-            .await
-            .map_err(|e| format!("hash worker failed: {e}"))??;
-        if actual != expected {
-            // Self-heal: drop this game's cached files so the next
-            // Play downloads clean instead of skipping the download
-            // (sizes match) and failing the hash forever.
-            cache::remove_game(&root, game_id);
-            return Err(format!(
-                "downloaded files did not match the server hash for \"{}\"; cache cleared, press Play to download again",
-                manifest.game.title
-            ));
-        }
-        verified = true;
-    }
+    downloads::begin(game_id, &manifest.game.title, total_bytes)?;
+    let verified =
+        download_and_verify(&app, &cfg, game_id, &manifest, &root, &paths, total_bytes).await?;
 
     cache::touch_last_used(&root, game_id);
     // Protect the game being played now plus every game whose
@@ -413,6 +527,11 @@ fn main() {
             save_config,
             list_games,
             play_game,
+            list_downloads,
+            pause_download,
+            resume_download,
+            cancel_download,
+            clear_download,
             install_xenia,
             pair_server,
             check_for_update,
