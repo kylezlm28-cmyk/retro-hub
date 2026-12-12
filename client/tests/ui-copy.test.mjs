@@ -192,7 +192,7 @@ test("updates never take over the home screen; only the top-bar icon speaks (#88
   assert.ok(html.includes('id="update-btn" class="top-btn icon update-btn"'), "update button styling hook");
   assert.ok(js.includes("updateBtn.hidden = false"), "icon shown only for an available candidate");
   assert.ok(js.includes("updateBtn.hidden = true"), "icon hidden when current/unavailable");
-  assert.ok(js.includes("topItems = () => [systemBtn, profileBtn, updateBtn, settingsBtn]"), "icon reachable in the top-bar focus order");
+  assert.ok(js.includes("topItems = () => [systemBtn, updateBtn, profileBtn]"), "icon reachable in the top-bar focus order (v3: no Settings button, avatar instead, #138)");
   assert.ok(js.includes('openMenu("about")'), "icon opens Settings About");
   assert.ok(js.includes('setCategory(mode === "profile" || mode === "about" ? mode : "server", false)'), "openMenu passes about through instead of falling back to server (#91 QA high)");
   assert.ok(css.includes('#topbar .update-btn[data-state="busy"]'), "busy icon state");
@@ -351,7 +351,7 @@ test("game options sheet (X): rows, gated remove, read-only saves (#105, #79 sli
   assert.ok(js.includes('case "list_game_saves"'), "preview mock serves the same command");
   assert.ok(js.includes("if (optionsOpen) { moveOptionsFocus(dir); return; }"), "direction enters the sheet");
   assert.ok(js.includes("trapDialog(event, optionsFocusable())"), "Tab traps in the sheet");
-  assert.ok(js.includes('here && saveCounts[game.id] > 0 ? ["Saves", RetroNav.saveCountText(saveCounts[game.id])] : null'), "facts line shows the count only when known and local");
+  assert.ok(js.includes('here && saveCounts[game.id] > 0 ? RetroNav.saveCountText(saveCounts[game.id]) : null'), "where-line shows the count only when known and local (#138 v3)");
   assert.ok(js.includes("RetroNav.gameInformationRows(game, {"), "information rows go through the tested helper");
   assert.ok(css.includes(".options-panel"), "sheet panel styling");
   assert.ok(css.includes(".option-row:disabled"), "gated remove row styling");
@@ -591,4 +591,43 @@ test("RetroArch auto-install progress rides the launch view (#127)", () => {
   assert.ok(js.includes('p.stage === "cores"'), "stage picks the cores wording");
   assert.ok(js.includes('mockEmit("retroarch-progress"'), "preview mock serves the same event");
   assert.ok(js.includes('["snes", "gba", "gb", "gbc"].includes(game.system_id)'), "mock installs only for RetroArch systems");
+});
+
+test("v3 home/library port: top bar, stage footer, where-line, neutral covers (#138)", () => {
+  // Top bar: no Settings button (avatar menu instead), round
+  // avatar on the right, server indicator with real states.
+  assert.ok(!html.includes('id="settings-btn"'), "no Settings button in the top bar");
+  assert.ok(html.includes('id="server-status"'), "server indicator present");
+  assert.ok(html.includes('id="server-status-label">Connecting…'), "indicator starts checking");
+  const topRight = html.slice(html.indexOf('id="top-right"'), html.indexOf("</header>"));
+  assert.ok(topRight.indexOf('id="server-status"') < topRight.indexOf('id="profile-btn"'), "indicator sits before the avatar");
+  assert.ok(topRight.indexOf('id="profile-btn"') < topRight.indexOf('id="clock"'), "avatar sits before the clock");
+  assert.ok(js.includes('serverStatusEl.dataset.state = state'), "indicator state is driven by JS");
+  assert.ok(js.includes('setServerState("online")'), "online only after a real successful list");
+  assert.ok(js.includes('setServerState("offline")'), "offline after a failed list");
+  assert.ok(css.includes('#topbar #profile-btn { width: calc(56 * var(--u)); padding: 0; border-radius: 50%;'), "round 56u avatar");
+  assert.ok(css.includes('#topbar #profile-btn #profile-name { display: none; }'), "avatar shows no boxed name");
+  assert.ok(css.includes('.server-indicator[data-state="online"]::after'), "online dot");
+  assert.ok(css.includes('#app[data-in-menu] #server-status { display: none; }'), "indicator hides in menus");
+  // Settings + Refresh reachable through the avatar menu.
+  assert.ok(html.includes('id="menu-refresh"'), "Refresh row lives in the avatar menu");
+  assert.ok(js.includes('document.getElementById("menu-refresh")'), "Refresh row wired to refreshGames");
+  // Stage: chevrons, centred dots + legend in one footer.
+  assert.ok(html.includes('id="sys-arrows"') && html.includes('class="stage-arrow"'), "stage chevrons exist");
+  assert.ok(js.includes('btn.dataset.direction === "right"'), "chevrons step the picker");
+  assert.ok(html.includes('class="stage-footer"'), "dots and legend share the stage footer");
+  assert.ok(css.includes('.stage-footer { position: absolute; left: 0; right: 0; bottom: calc(var(--u) * 54); }'), "stage footer placement");
+  assert.ok(css.includes('.stage-arrow[data-direction="left"] { left: calc(var(--u) * 68); }'), "left chevron placement");
+  assert.ok(html.includes('aria-label="Up"') && html.includes("> Profile</span>"), "stage legend ends with Profile (Up), not Settings");
+  // Library: where-line with icon, divided facts, neutral
+  // typeset covers, 18px corners, rounded focus ring, raised shelf.
+  assert.ok(html.includes('id="detail-where"'), "where-line element exists");
+  assert.ok(js.includes('"On this device"') && js.includes('"On the server"'), "where-line names device vs server from real cache state");
+  assert.ok(!js.includes('["Saves", RetroNav.saveCountText'), "save count left the facts columns");
+  assert.ok(css.includes('#screen-library .facts > div { padding: 0 calc(var(--u) * 44); border-left: 2px solid var(--line); }'), "divided facts row");
+  assert.ok(css.includes('.box-face { background: var(--s3); }'), "neutral grey typeset covers");
+  assert.ok(!js.includes("face.style.backgroundColor = tileColor(game)"), "no per-game typeset colour");
+  assert.ok(css.includes('.box-clip { border-radius: calc(var(--u) * 18); background: var(--s2); }'), "18u cover corners");
+  assert.ok(css.includes('#screen-library .box.focused .box-clip { outline: calc(var(--u) * 4) solid var(--ink);'), "rounded focus ring follows the corner");
+  assert.ok(css.includes('#screen-library .box { top: calc(var(--u) * (967 - var(--bh))); }'), "raised shelf (round 4)");
 });
