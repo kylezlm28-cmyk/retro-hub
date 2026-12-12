@@ -42,6 +42,28 @@ pub struct SessionInfo {
     pub csrf_hash: String,
 }
 
+/// Write gate shared by the admin write endpoints (issue #7):
+/// same-origin browser POST (origin/host + fetch-site rules)
+/// plus the double-submit CSRF header must match the session's
+/// CSRF hash. Header-only on purpose — the cookie fallback in
+/// `logout` stays logout's own, older behaviour.
+pub(crate) fn require_write_csrf(
+    headers: &HeaderMap,
+    sess: &SessionInfo,
+) -> Result<(), Response<Body>> {
+    if !browser_post_ok(headers) {
+        return Err(json_error(StatusCode::FORBIDDEN, "bad origin"));
+    }
+    let presented = headers
+        .get("x-admin-csrf")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if presented.is_empty() || !ct_eq(&sha256_hex(presented), &sess.csrf_hash) {
+        return Err(json_error(StatusCode::FORBIDDEN, "bad csrf token"));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Backoff {
     failures: u32,

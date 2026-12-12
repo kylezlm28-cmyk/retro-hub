@@ -125,11 +125,21 @@ async fn list_games(
     } else {
         Default::default()
     };
+    // Manual metadata overrides (issue #7) win over every
+    // provider merge above; db::list_games already applied them
+    // to the title, this re-applies after the merges overwrote
+    // genre/year/developer/description.
+    let overrides = db::load_all_overrides(&state.pool)
+        .await
+        .unwrap_or_default();
     let mut warm_items: Vec<(String, String)> = Vec::new();
     for game in &mut games {
         state.metadata.apply_to(game);
         state.keyless.apply_cached(&keyless_rows, game);
         state.online.apply_cached(game);
+        if let Some(o) = overrides.get(&game.id) {
+            db::apply_override(game, o);
+        }
         if state.online.needs_warm(game) {
             warm_items.push((game.rel_path.clone(), game.title.clone()));
         }
@@ -185,6 +195,18 @@ async fn game_detail(
         state.keyless.apply_cached(rows, game);
     }
     state.online.apply_cached(game);
+    // Manual override (issue #7) wins over the merges and is
+    // reported as its own provenance source below.
+    let manual_override = db::load_override(&state.pool, game.id).await.map_err(|e| {
+        eprintln!("game detail override query failed: {e}");
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error".to_string(),
+        )
+    })?;
+    if let Some(o) = &manual_override {
+        db::apply_override(game, o);
+    }
     // Additive read-only extras (issue #85): provenance mirrors
     // the merge order above; verification and media report only
     // what the server really holds.
@@ -192,8 +214,13 @@ async fn game_detail(
         .as_ref()
         .and_then(|rows| state.keyless.fresh_row(rows, game));
     let online_entry = state.online.cached_entry(&game.rel_path);
-    let (provenance, verification, media) =
-        admin_data::detail_extras(&state, game, keyless_row, online_entry.as_ref());
+    let (provenance, verification, media) = admin_data::detail_extras(
+        &state,
+        game,
+        keyless_row,
+        online_entry.as_ref(),
+        manual_override.as_ref(),
+    );
     let files = download::detail_files(&state, game);
     Ok(Json(admin_data::GameDetailResponse {
         manifest: retro_hub_core::GameManifest {
@@ -256,6 +283,16 @@ fn app_with_surface(state: AppState, surface: AdminSurface) -> Router {
     let protected_admin = Router::new()
         .route("/admin/api/providers", get(admin_data::providers))
         .route("/admin/api/games/{id}/saves", get(admin_data::admin_saves))
+        // Manual metadata overrides (issue #7 first write slice):
+        // session-guarded by this router's layer, CSRF-checked in
+        // the handlers, body capped small (five short fields).
+        .route(
+            "/admin/api/games/{id}/metadata-override",
+            get(admin_data::get_metadata_override)
+                .put(admin_data::put_metadata_override)
+                .delete(admin_data::delete_metadata_override)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
         .route("/admin/api/logout", post(admin_auth::logout))
         .route(
             "/admin/games/{id}/image/{kind}",
@@ -1285,6 +1322,196 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = pool;
+    }
+
+    /// Issue #7 first write slice: manual metadata overrides live
+    /// only in their table, writes need session + CSRF, invalid
+    /// bodies change nothing, and restore-original brings the
+    /// scanned values back. ROM files are never involved.
+    #[tokio::test]
+    async fn metadata_override_write_flow_auth_csrf_and_validation() {
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        seed_admin_session(&pool).await;
+        let game_id: i64 = sqlx::query_scalar(
+            "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state)
+             VALUES ('snes', 'Wrong Name', 'metadata-write-test.sfc', 'file', 10, 0, NULL, 'deferred') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert game");
+        let app = app(AppState {
+            pool: pool.clone(),
+            root: PathBuf::from("."),
+            token: None,
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
+            admin: Default::default(),
+        });
+        let uri = format!("/admin/api/games/{game_id}/metadata-override");
+        let cookie = "rh_admin=test-session-token";
+        async fn call(
+            app: Router,
+            method: &str,
+            uri: String,
+            headers: Vec<(&str, String)>,
+            body: &str,
+        ) -> (StatusCode, Vec<u8>) {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("host", "127.0.0.1");
+            if !body.is_empty() {
+                req = req.header("content-type", "application/json");
+            }
+            for (k, v) in &headers {
+                req = req.header(*k, v.as_str());
+            }
+            let response = app
+                .oneshot(req.body(Body::from(body.to_string())).expect("request"))
+                .await
+                .expect("response");
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body")
+                .to_vec();
+            (status, bytes)
+        }
+        let authed = || {
+            vec![
+                ("cookie", cookie.to_string()),
+                ("x-admin-csrf", "test-csrf".to_string()),
+            ]
+        };
+
+        // No session: the guard refuses before anything else.
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            vec![],
+            r#"{"title":"Fixed Name"}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        // Session but no CSRF header: 403, and nothing is stored.
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            vec![("cookie", cookie.to_string())],
+            r#"{"title":"Fixed Name"}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(db::load_override(&pool, game_id)
+            .await
+            .expect("load")
+            .is_none());
+
+        // Valid write: effective shows the correction, original
+        // keeps the scanned title.
+        let (status, bytes) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed(),
+            r#"{"title":"Fixed Name","genre":"RPG","year":1999}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_slice(&bytes).expect("override json");
+        assert_eq!(v["original"]["title"], "Wrong Name");
+        assert_eq!(v["override"]["title"], "Fixed Name");
+        assert_eq!(v["effective"]["title"], "Fixed Name");
+        assert_eq!(v["effective"]["year"], 1999);
+
+        // The client-facing list and detail show the correction,
+        // and provenance reports the manual source for genre/year.
+        let (status, _, bytes) = get(app.clone(), "/api/games").await;
+        assert_eq!(status, StatusCode::OK);
+        let games: serde_json::Value = serde_json::from_slice(&bytes).expect("list json");
+        let listed = games
+            .as_array()
+            .expect("list")
+            .iter()
+            .find(|g| g["id"] == game_id)
+            .expect("listed game");
+        assert_eq!(listed["title"], "Fixed Name");
+        let (status, _, bytes) = get(app.clone(), &format!("/api/games/{game_id}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        let detail: serde_json::Value = serde_json::from_slice(&bytes).expect("detail json");
+        assert_eq!(detail["game"]["title"], "Fixed Name");
+        assert_eq!(detail["provenance"]["genre"], "manual");
+        assert_eq!(detail["provenance"]["year"], "manual");
+        // Hash state untouched by the override: still honestly deferred.
+        assert_eq!(detail["verification"]["state"], "unverified");
+
+        // Validation: bad year and unknown fields are refused and
+        // change nothing.
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed(),
+            r#"{"year":1200}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = call(app.clone(), "PUT", uri.clone(), authed(), r#"{"bogus":1}"#).await;
+        assert!(status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, bytes) = call(app.clone(), "GET", uri.clone(), authed(), "").await;
+        assert_eq!(status, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_slice(&bytes).expect("override json");
+        assert_eq!(
+            v["effective"]["title"], "Fixed Name",
+            "refusals changed nothing"
+        );
+
+        // Unknown game: 404 behind the same auth.
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            "/admin/api/games/999999/metadata-override".to_string(),
+            authed(),
+            r#"{"title":"Ghost"}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // DELETE without CSRF refuses; with CSRF it restores the
+        // original values.
+        let (status, _) = call(
+            app.clone(),
+            "DELETE",
+            uri.clone(),
+            vec![("cookie", cookie.to_string())],
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, bytes) = call(app.clone(), "DELETE", uri.clone(), authed(), "").await;
+        assert_eq!(status, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_slice(&bytes).expect("override json");
+        assert!(v["override"].is_null(), "override cleared: {v}");
+        assert_eq!(v["effective"]["title"], "Wrong Name");
+        assert!(db::load_override(&pool, game_id)
+            .await
+            .expect("load")
+            .is_none());
+        // And the games row itself was never rewritten.
+        let title: String = sqlx::query_scalar("SELECT title FROM games WHERE id = ?")
+            .bind(game_id)
+            .fetch_one(&pool)
+            .await
+            .expect("title row");
+        assert_eq!(title, "Wrong Name");
     }
 
     /// S4 (issue #38): a keyless cache row fills listing fields

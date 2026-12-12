@@ -284,6 +284,81 @@ function ensureDetail(id) {
     });
 }
 
+// Manual metadata overrides (issue #7): per-game original /
+// override / effective fields, loaded with the Metadata tab and
+// written behind session + CSRF (see overrideWrite below).
+const OVERRIDE = new Map();
+const OVERRIDE_INFLIGHT = new Set();
+function ensureOverride(id) {
+  if (OVERRIDE.has(id) || OVERRIDE_INFLIGHT.has(id)) return;
+  OVERRIDE_INFLIGHT.add(id);
+  fetch("/admin/api/games/" + id + "/metadata-override")
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error("override " + r.status))))
+    .then((d) => { OVERRIDE.set(id, d); })
+    .catch(() => { OVERRIDE.set(id, null); })
+    .finally(() => {
+      OVERRIDE_INFLIGHT.delete(id);
+      const { p } = parse();
+      if (p[0] === "game" && Number(p[1]) === id) render();
+    });
+}
+function csrfToken() {
+  const hit = document.cookie.split(";").map((v) => v.trim())
+    .find((v) => v.startsWith("rh_admin_csrf="));
+  return hit ? hit.slice("rh_admin_csrf=".length) : "";
+}
+function overrideWrite(id, method, body) {
+  return fetch("/admin/api/games/" + id + "/metadata-override", {
+    method,
+    headers: Object.assign(
+      { "x-admin-csrf": csrfToken() },
+      body ? { "content-type": "application/json" } : {},
+    ),
+    body: body ? JSON.stringify(body) : undefined,
+  }).then((r) => (r.ok ? r.json() : Promise.reject(new Error("override write " + r.status))));
+}
+function applyOverrideData(id, data) {
+  OVERRIDE.set(id, data);
+  DETAIL.delete(id);
+  DETAIL_FAILED.delete(id);
+  const g = GAMES.find((x) => x.id === id);
+  if (g && data && data.effective) {
+    g.title = data.effective.title;
+    g.genre = data.effective.genre;
+    g.year = data.effective.year;
+    g.developer = data.effective.developer;
+    g.description = data.effective.description;
+  }
+}
+function overrideEditHTML(game) {
+  const ov = OVERRIDE.get(game.id);
+  if (ov === undefined) {
+    ensureOverride(game.id);
+    return '<p class="hint">' + esc(t("meta.editLoading")) + "</p>";
+  }
+  if (!ov) return '<p class="hint">' + esc(t("meta.saveFailed")) + "</p>";
+  const eff = ov.effective || {};
+  const field = (labelKey, id, value, inputmode) =>
+    '<label class="meta-edit-field"><span>' + esc(t(labelKey)) + "</span>" +
+    '<span class="field"><input id="' + id + '" type="text"' +
+    (inputmode ? ' inputmode="' + inputmode + '"' : "") +
+    ' value="' + esc(value == null ? "" : String(value)) + '"></span></label>';
+  const edited = !!ov.override;
+  return '<div class="meta-edit">' +
+    (edited ? '<p class="hint">' + chipText(t("meta.editedManual")) + "</p>" : "") +
+    field("meta.fTitle", "meta-edit-title", eff.title) +
+    field("meta.fGenre", "meta-edit-genre", eff.genre) +
+    field("meta.fYear", "meta-edit-year", eff.year, "numeric") +
+    field("meta.fDeveloper", "meta-edit-developer", eff.developer) +
+    '<label class="meta-edit-field"><span>' + esc(t("meta.fDescription")) + "</span>" +
+    '<textarea id="meta-edit-description">' + esc(eff.description || "") + "</textarea></label>" +
+    '<p class="hint">' + esc(t("meta.editHint")) + "</p>" +
+    '<div class="meta-edit-actions">' +
+    '<button type="button" class="btn pri" id="meta-edit-save" data-game-id="' + game.id + '">' + esc(t("meta.saveDetails")) + "</button>" +
+    '<button type="button" class="btn" id="meta-edit-restore" data-game-id="' + game.id + '"' + (edited ? "" : " disabled") + ">" + esc(t("meta.restoreOriginal")) + "</button>" +
+    "</div></div>";
+}
+
 function kvRow(labelKey, valueHTML) {
   return '<div class="lbl">' + esc(t(labelKey)) + '</div><div class="val">' + valueHTML + "</div>";
 }
@@ -417,6 +492,7 @@ function metadataBody(game, detail) {
     srcCard("No-Intro / Redump DAT", isDat) +
     srcCard("libretro-thumbnails", thumbs) +
     '</div><p class="hint">' + esc(t("meta.sourcesHint")) + "</p></section>" +
+    "<section><h2>" + esc(t("meta.editTitle")) + "</h2>" + overrideEditHTML(game) + "</section>" +
     "</div>";
 }
 
@@ -649,6 +725,40 @@ document.addEventListener("click", (e) => {
       method: "POST",
       headers: { "x-admin-csrf": csrf ? csrf.slice("rh_admin_csrf=".length) : "" },
     }).finally(() => { location.href = "/admin/login"; });
+    return;
+  }
+  if (e.target.closest && e.target.closest("#meta-edit-save")) {
+    const id = Number(e.target.closest("#meta-edit-save").dataset.gameId);
+    const val = (elId) => {
+      const el = document.getElementById(elId);
+      return el ? el.value.trim() : "";
+    };
+    const yearText = val("meta-edit-year");
+    const year = yearText === "" ? null : Number(yearText);
+    if (year !== null && (!Number.isInteger(year) || year < 1900 || year > 2100)) {
+      toast(t("meta.saveFailed"));
+      return;
+    }
+    overrideWrite(id, "PUT", {
+      title: val("meta-edit-title") || null,
+      genre: val("meta-edit-genre") || null,
+      year,
+      developer: val("meta-edit-developer") || null,
+      description: val("meta-edit-description") || null,
+    }).then((data) => {
+      applyOverrideData(id, data);
+      render();
+      toast(t("meta.saved"));
+    }).catch(() => toast(t("meta.saveFailed")));
+    return;
+  }
+  if (e.target.closest && e.target.closest("#meta-edit-restore")) {
+    const id = Number(e.target.closest("#meta-edit-restore").dataset.gameId);
+    overrideWrite(id, "DELETE", null).then((data) => {
+      applyOverrideData(id, data);
+      render();
+      toast(t("meta.restored"));
+    }).catch(() => toast(t("meta.restoreFailed")));
     return;
   }
   if (e.target.closest && e.target.closest("[data-tablink]")) pendingPanelFocus = true;

@@ -46,6 +46,12 @@ svg { width: 20px; height: 20px; flex: none; }
 .field .ic { width: 38px; display: grid; place-items: center; border-right: 1px solid var(--line); color: var(--ink3); }
 .field input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; padding: 0 12px; }
 .field input::placeholder { color: var(--ink3); }
+.meta-edit-field { display: block; margin: 0 0 12px; }
+.meta-edit-field > span { display: block; margin-bottom: 6px; color: var(--ink3); font-size: 13px; font-weight: 600; }
+.meta-edit-field .field { width: 100%; height: 44px; }
+.meta-edit-field input { line-height: 44px; }
+.meta-edit textarea { width: 100%; min-height: 96px; padding: 12px; background: var(--panel); border: 1px solid var(--ctl); border-radius: var(--r-in); color: var(--ink); resize: vertical; font: inherit; }
+.meta-edit-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
 .field .clr { width: 36px; display: grid; place-items: center; color: var(--ink3); border-radius: 6px; }
 .seg { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--ctl); border-radius: 999px; background: var(--panel); }
 .seg button { height: 32px; min-width: 38px; padding: 0 14px; border-radius: 999px; color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; transition: background-color .12s, color .12s; }
