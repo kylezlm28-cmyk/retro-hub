@@ -333,6 +333,41 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Library legend (issue #79 slice 2): centered under the shelf,
+   44u gaps (Round 10). Shows only bindings that exist today. */
+.library-legend {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--u) * 20);
+  justify-content: center;
+  gap: calc(var(--u) * 44);
+  color: #ffffff;
+  font-size: calc(var(--u) * 28);
+  font-weight: 600;
+}
+.library-legend .legend-item.dim { opacity: .6; }
+/* Cover chips (issue #79 slice 2): server-only download arrow,
+   failure alert. Toggled by renderPlayState box classes. */
+.box-chip {
+  position: absolute;
+  top: calc(var(--u) * 14);
+  right: calc(var(--u) * 14);
+  width: calc(var(--u) * 44);
+  height: calc(var(--u) * 44);
+  border-radius: 50%;
+  background: rgb(0 0 0 / .55);
+  color: #ffffff;
+  display: none;
+  place-items: center;
+  pointer-events: none;
+}
+.box-chip svg { width: calc(var(--u) * 24); height: calc(var(--u) * 24); }
+.box-chip.fail { color: #f18b85; }
+.box.server-only .box-chip.download { display: grid; }
+.box.failed .box-chip.fail { display: grid; }
+.box.failed .box-chip.download { display: none; }
+
 .box-progress {
   position: absolute;
   left: 0;
@@ -1446,7 +1481,8 @@ body[data-input-mode="mouse"] .legend-item.has-mouse .kbd-hint { display: none; 
 #osk .dialog-panel { border-radius: calc(var(--u) * 18); }
 #osk-value { margin-bottom: calc(18 * var(--u)); background: var(--menu-room); border: 1px solid var(--menu-edge); border-radius: calc(var(--u) * 12); }
 body:has(#osk:not([hidden])) .stage-legend,
-body:has(#osk:not([hidden])) .menu-legend { visibility: hidden; }
+body:has(#osk:not([hidden])) .menu-legend,
+body:has(#osk:not([hidden])) .library-legend { visibility: hidden; }
 #osk .osk-key {
   border: 1px solid var(--menu-edge);
   border-radius: calc(var(--u) * 12);

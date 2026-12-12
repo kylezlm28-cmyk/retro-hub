@@ -195,6 +195,7 @@ const profileBtn = document.getElementById("profile-btn");
 const settingsBtn = document.getElementById("settings-btn");
 const backBtn = document.getElementById("back-btn");
 const detailTitle = document.getElementById("detail-title");
+const libraryActionEl = document.getElementById("library-action");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
@@ -856,6 +857,19 @@ function renderShelf(games) {
     progress.appendChild(document.createElement("span"));
     clip.appendChild(progress);
 
+    // Cover chips (#79 slice 2): static SVG constants, visibility
+    // follows the box classes renderPlayState maintains.
+    for (const [kind, art] of [
+      ["download", '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'],
+      ["fail", '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5L20 19H4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'],
+    ]) {
+      const chip = document.createElement("div");
+      chip.className = "box-chip " + kind;
+      chip.setAttribute("aria-hidden", "true");
+      chip.innerHTML = art;
+      clip.appendChild(chip);
+    }
+
     box.addEventListener("click", () => {
       if (busy) return;
       if (idx === focusedIndex) playCurrent();
@@ -936,6 +950,14 @@ function renderPlayState(animate) {
   const failed = !job && !!playError && !!game && playError.id === game.id;
   detailText.textContent = failed ? playError.text : (game && game.description) || "";
   detailText.classList.toggle("error", failed);
+  // Library legend A label follows the focused game (#79 slice 2):
+  // Play on this device, Download from the server, Downloading
+  // while its job runs, Try again after a failed start.
+  if (libraryActionEl && game) {
+    const here = game.cached === true || game.id === startedId;
+    libraryActionEl.textContent = mine ? "Downloading" : failed ? "Try again" : here ? "Play" : "Download";
+    libraryActionEl.parentElement.classList.toggle("dim", mine);
+  }
   jobEl.hidden = !mine;
   factsEl.hidden = mine;
   if (mine) {
@@ -954,6 +976,12 @@ function renderPlayState(animate) {
     Array.from(list.children).forEach((box, i) => {
       const loading = !!job && !!items[i] && test(items[i]);
       box.classList.toggle("loading", loading);
+      // Cover chips (#79 slice 2): server-only until downloaded,
+      // alert after a failed start. Games only (systems have none).
+      if (items[i] && items[i].cached !== undefined) {
+        box.classList.toggle("server-only", items[i].cached === false && !(job && job.id === items[i].id));
+        box.classList.toggle("failed", !job && !!playError && playError.id === items[i].id);
+      }
       if (loading) box.querySelector(".box-progress span, .stage-progress span").style.transform = "scaleX(" + job.pct / 100 + ")";
     });
   };
