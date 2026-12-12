@@ -336,8 +336,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Keyless matching (issue #38, S4): opt-in like the Wikidata
     // provider, because enabling it sends file hashes to
-    // hasheous.org and canonical names to the libretro-thumbnails
-    // CDN. DATs are operator-supplied (RETRO_HUB_DAT_DIR or
+    // hasheous.org and ROM file names (the local file name first,
+    // then the canonical name) to the libretro-thumbnails CDN.
+    // DATs are operator-supplied (RETRO_HUB_DAT_DIR or
     // <metadata dir>/dats); covers are stored under the metadata
     // dir's online-cache/covers. See keyless.rs module docs.
     let keyless_enabled = std::env::var("RETRO_HUB_METADATA_KEYLESS")
