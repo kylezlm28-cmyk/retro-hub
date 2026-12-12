@@ -145,6 +145,22 @@ async function mockInvoke(cmd, args) {
         { name: game.title + ".state.auto", sizeBytes: 1048576, mtimeUnix: now - 172800 },
       ];
     }
+    case "list_save_versions": {
+      // Preview samples (issue #6 history slice): two kept
+      // versions, one from this PC and one from another.
+      const game = MOCK_GAMES.find((g) => g.id === args.gameId);
+      if (!game) return [];
+      const now = Math.floor(Date.now() / 1000);
+      const stem = game.title + ".srm";
+      return [
+        { machineId: "preview-this-pc", version: 2, playedUnix: now - 86400, isThisPc: true,
+          files: [{ name: stem, sizeBytes: 32768, sha256: "preview-new" }] },
+        { machineId: "preview-other-pc", version: 1, playedUnix: now - 7 * 86400, isThisPc: false,
+          files: [{ name: stem, sizeBytes: 16384, sha256: "preview-old" }] },
+      ];
+    }
+    case "restore_save_version":
+      return { uploaded: true, isLatest: true, backedUp: 1 };
     case "install_xenia":
       for (let p = 0; p <= 100; p += 25) {
         mockEmit("xenia-progress", { downloadedBytes: (4975811 * p) / 100, totalBytes: 4975811 });
@@ -300,6 +316,14 @@ const removeConfirmBtn = document.getElementById("remove-confirm");
 const savesSubEl = document.getElementById("saves-sub");
 const savesListEl = document.getElementById("saves-list");
 const savesEmptyEl = document.getElementById("saves-empty");
+const savesVersionsTitleEl = document.getElementById("saves-versions-title");
+const savesVersionsListEl = document.getElementById("saves-versions-list");
+const savesVersionsEmptyEl = document.getElementById("saves-versions-empty");
+const savesVersionsErrorEl = document.getElementById("saves-versions-error");
+const savesRestoreConfirmEl = document.getElementById("saves-restore-confirm");
+const savesRestoreSubEl = document.getElementById("saves-restore-sub");
+const savesRestoreCancelBtn = document.getElementById("saves-restore-cancel");
+const savesRestoreBtn = document.getElementById("saves-restore-confirm-btn");
 const savesBackBtn = document.getElementById("saves-back");
 const infoSubEl = document.getElementById("info-sub");
 const infoDescriptionEl = document.getElementById("info-description");
@@ -686,6 +710,16 @@ const lastPlayed = readStore("retro-hub.played", {});
 const saveLists = {};
 const saveCounts = {};
 const savesLoading = new Set();
+// Server save versions per game (issue #6 history slice), filled
+// by ensureVersionsLoaded; an error stays an error, never an
+// empty history that looks like "no versions yet".
+const saveVersions = {};
+const saveVersionsError = {};
+const versionsLoading = new Set();
+let restoreConfirmOpen = false;
+let restoreBusy = false;
+let restoreTarget = null;
+let restoreReturnEl = null;
 
 function playedText(game) {
   const at = lastPlayed[game.id] || game.last_played_unix;
@@ -2494,8 +2528,165 @@ function ensureSavesLoaded(game) {
   });
 }
 
+// Server versions for the Saves view (issue #6 history slice):
+// fetched only for a game on this device, like the local list.
+// Failures stay visible as an error line, never as empty.
+function ensureVersionsLoaded(game) {
+  const here = game && (game.cached === true || game.id === startedId);
+  if (!here || saveVersions[game.id] !== undefined || versionsLoading.has(game.id)) {
+    return Promise.resolve(saveVersions[game.id] || null);
+  }
+  versionsLoading.add(game.id);
+  return invoke("list_save_versions", { gameId: game.id }).then((list) => {
+    saveVersions[game.id] = Array.isArray(list) ? list : [];
+    delete saveVersionsError[game.id];
+    versionsLoading.delete(game.id);
+    if (optionsOpen && optionsGame && optionsGame.id === game.id && optionsView === "saves" && !restoreConfirmOpen) {
+      renderVersions(game);
+    }
+    return saveVersions[game.id];
+  }).catch((e) => {
+    saveVersionsError[game.id] = String(e);
+    versionsLoading.delete(game.id);
+    if (optionsOpen && optionsGame && optionsGame.id === game.id && optionsView === "saves" && !restoreConfirmOpen) {
+      renderVersions(game);
+    }
+    return null;
+  });
+}
+
+function saveVersionWhen(version) {
+  return saveDateText(version.playedUnix);
+}
+
+function saveVersionPc(version) {
+  return version.isThisPc ? "This PC" : "Another PC";
+}
+
+function saveVersionSize(version) {
+  const total = (version.files || []).reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
+  return total > 0 ? formatSize(total) : "";
+}
+
+function renderVersions(game) {
+  const versions = game ? saveVersions[game.id] : undefined;
+  const error = game ? saveVersionsError[game.id] : null;
+  savesVersionsListEl.replaceChildren();
+  if (error) {
+    savesVersionsErrorEl.textContent = "Could not load saved versions: " + error;
+    savesVersionsErrorEl.hidden = false;
+  } else {
+    savesVersionsErrorEl.textContent = "";
+    savesVersionsErrorEl.hidden = true;
+  }
+  savesVersionsEmptyEl.hidden = !(versions && versions.length === 0 && !error);
+  (versions || []).forEach((version) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "option-row";
+    const label = saveVersionWhen(version) + " · " + saveVersionPc(version);
+    btn.setAttribute("aria-label", label + (saveVersionSize(version) ? ", " + saveVersionSize(version) : "") + ". Restore this version");
+    const text = document.createElement("span");
+    text.textContent = label;
+    btn.appendChild(text);
+    const size = saveVersionSize(version);
+    if (size) {
+      const count = document.createElement("span");
+      count.className = "option-count";
+      count.textContent = size;
+      btn.appendChild(count);
+    }
+    btn.addEventListener("click", () => openRestoreConfirm(version, btn));
+    btn.addEventListener("mouseenter", () => btn.focus());
+    savesVersionsListEl.appendChild(btn);
+  });
+  savesVersionsTitleEl.hidden = restoreConfirmOpen;
+  // A late load landing while the player sits on body (the row
+  // they were on was just replaced) puts focus on the first row.
+  if (optionsView === "saves" && !restoreConfirmOpen && document.activeElement === document.body) {
+    const first = savesVersionsListEl.querySelector("button:not(:disabled)");
+    if (first) first.focus();
+  }
+}
+
+// Restore confirmation (issue #6 history slice): Cancel holds
+// the first focus. Only the Restore row invokes the Rust
+// command, which backs up first, verifies the download, refuses
+// while the game runs, and uploads the result as a new version.
+function openRestoreConfirm(version, returnEl) {
+  if (!optionsGame || restoreConfirmOpen || restoreBusy || !version) return;
+  restoreTarget = version;
+  restoreReturnEl = returnEl || null;
+  savesRestoreSubEl.textContent =
+    "Restore the version from " + saveVersionWhen(version) + " · " + saveVersionPc(version) + "? " +
+    "Your current save will be backed up first.";
+  savesRestoreConfirmEl.hidden = false;
+  savesVersionsListEl.hidden = true;
+  savesVersionsEmptyEl.hidden = true;
+  savesVersionsErrorEl.hidden = true;
+  restoreConfirmOpen = true;
+  savesRestoreCancelBtn.focus();
+}
+
+function closeRestoreConfirm() {
+  if (!restoreConfirmOpen) return;
+  restoreConfirmOpen = false;
+  restoreTarget = null;
+  savesRestoreConfirmEl.hidden = true;
+  savesVersionsListEl.hidden = false;
+  // No re-render here: the row that opened the confirm is still
+  // in the list, and replacing it would strand focus on body.
+  const back = restoreReturnEl && document.contains(restoreReturnEl)
+    ? restoreReturnEl
+    : (savesVersionsListEl.querySelector("button:not(:disabled)") || savesBackBtn);
+  restoreReturnEl = null;
+  back.focus();
+}
+
+async function confirmRestore() {
+  const game = optionsGame;
+  const version = restoreTarget;
+  if (!game || !version || !restoreConfirmOpen || restoreBusy) return;
+  restoreBusy = true;
+  savesRestoreBtn.disabled = true;
+  savesRestoreCancelBtn.disabled = true;
+  try {
+    const outcome = await invoke("restore_save_version", {
+      gameId: game.id,
+      machineId: version.machineId,
+      version: version.version,
+    });
+    // Local list and history changed: refetch both for this game.
+    delete saveLists[game.id];
+    delete saveVersions[game.id];
+    restoreBusy = false;
+    closeRestoreConfirm();
+    ensureSavesLoaded(game);
+    ensureVersionsLoaded(game);
+    menuFeedback(outcome && outcome.uploaded
+      ? (outcome.isLatest
+        ? "Save restored. It is kept as a new version on the server."
+        : "Save restored on this PC. Another PC has a newer save; Play will ask which to use.")
+      : "Save restored on this PC. It could not be uploaded yet; it stays kept here.");
+  } catch (e) {
+    restoreBusy = false;
+    savesRestoreBtn.disabled = false;
+    savesRestoreCancelBtn.disabled = false;
+    closeRestoreConfirm();
+    saveVersionsError[game.id] = "Could not restore: " + e;
+    if (optionsGame && optionsGame.id === game.id) renderVersions(game);
+    menuFeedback("Could not restore the save. This PC's save was not changed.", true);
+  }
+}
+
+savesRestoreCancelBtn.addEventListener("click", () => { playUiSound("back"); closeRestoreConfirm(); });
+savesRestoreBtn.addEventListener("click", () => { void confirmRestore(); });
+
 function optionsFocusable() {
-  if (optionsView === "saves") return [savesBackBtn];
+  if (optionsView === "saves") {
+    if (restoreConfirmOpen) return [savesRestoreCancelBtn, savesRestoreBtn];
+    return [...savesVersionsListEl.querySelectorAll("button:not(:disabled)")].concat(savesBackBtn);
+  }
   if (optionsView === "info") return [infoBackBtn];
   // The Remove row joins the tab order only when enabled.
   return optionsRemoveEnabled
@@ -2550,10 +2741,12 @@ function openOptionsForFocused() {
   optionsOpen = true;
   optPlayBtn.focus();
   ensureSavesLoaded(game);
+  ensureVersionsLoaded(game);
 }
 
 function closeOptionsSheet() {
   if (!optionsOpen) return;
+  if (restoreConfirmOpen) { restoreConfirmOpen = false; restoreTarget = null; restoreBusy = false; savesRestoreConfirmEl.hidden = true; savesVersionsListEl.hidden = false; }
   if (removeConfirmOpen) { removeConfirmOpen = false; removeConfirmEl.hidden = true; removeConfirmBusy = false; }
   optionsOpen = false;
   optionsSheetEl.hidden = true;
@@ -2563,6 +2756,7 @@ function closeOptionsSheet() {
 }
 
 function optionsStepBack() {
+  if (restoreConfirmOpen) { closeRestoreConfirm(); return; }
   if (optionsView !== "menu") {
     showOptionsView("menu");
     (optionsReturnEl || optPlayBtn).focus();
@@ -2629,8 +2823,11 @@ optSavesBtn.addEventListener("click", () => {
   optionsReturnEl = optSavesBtn;
   showOptionsView("saves");
   renderSavesList(optionsGame);
-  savesBackBtn.focus();
+  renderVersions(optionsGame);
+  const first = savesVersionsListEl.querySelector("button:not(:disabled)");
+  (first || savesBackBtn).focus();
   ensureSavesLoaded(optionsGame);
+  ensureVersionsLoaded(optionsGame);
 });
 optInfoBtn.addEventListener("click", () => {
   if (!optionsGame) return;

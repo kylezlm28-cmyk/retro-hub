@@ -224,6 +224,69 @@ async fn list_game_saves(
     Ok(saves::local_saves_for(&retroarch_dir, &target))
 }
 
+/// Kept server save versions for one game (issue #6 history
+/// slice), newest first, each marked when this PC made it. An
+/// empty list means the server has no save for this game yet; a
+/// network failure is an error, never an empty list.
+#[tauri::command]
+async fn list_save_versions(
+    app: AppHandle,
+    game_id: i64,
+) -> Result<Vec<saves::SaveVersionView>, String> {
+    let mut cfg = load_config(&app)?;
+    let machine_id = saves::ensure_machine_id(&app, &mut cfg);
+    saves::fetch_version_views(&cfg, &machine_id, game_id).await
+}
+
+/// Restore one kept server save version (issue #6 history
+/// slice). Refuses while a Play/download/save-upload holds the
+/// game-change lock or a download job is active; the running
+/// game check itself lives in `saves::restore_version`. The
+/// current local save is backed up before anything is replaced,
+/// and the restored save uploads as a new version afterwards.
+#[tauri::command]
+async fn restore_save_version(
+    app: AppHandle,
+    game_id: i64,
+    machine_id: String,
+    version: i64,
+) -> Result<saves::RestoreOutcome, String> {
+    let _guard = downloads::try_lock_game_changes().ok_or_else(|| {
+        "a game download or save sync is active; finish it before restoring".to_string()
+    })?;
+    if downloads::has_active_download() {
+        return Err("a game download is active; finish it before restoring".to_string());
+    }
+    let mut cfg = load_config(&app)?;
+    let own_machine = saves::ensure_machine_id(&app, &mut cfg);
+    let root = cache_root(&app, &cfg)?;
+    let emu_root = emulators_root(&app)?;
+    let Some(exe) = launch::find_retroarch(&emu_root) else {
+        return Err(
+            "RetroArch is not installed on this PC, so saves cannot be restored".to_string(),
+        );
+    };
+    let retroarch_dir = exe
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let Some(target) = saves::cached_launch_target(&root, game_id) else {
+        return Err("download this game first, then restore its save".to_string());
+    };
+    saves::restore_version(
+        &cfg,
+        &own_machine,
+        game_id,
+        &machine_id,
+        version,
+        &retroarch_dir,
+        &target,
+        &save_state_dir(&app)?,
+        &save_backup_dir(&app)?,
+    )
+    .await
+}
+
 /// Answer the save-conflict dialog (issue #6, slice 2): unblocks
 /// the waiting `prepare` inside play_game with the player's pick
 /// ("local" / "remote" / "latest" / "cancel").
@@ -646,6 +709,8 @@ fn main() {
             save_config,
             list_games,
             list_game_saves,
+            list_save_versions,
+            restore_save_version,
             resolve_save_conflict,
             play_game,
             list_downloads,

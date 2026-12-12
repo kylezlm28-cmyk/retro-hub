@@ -1836,6 +1836,7 @@ body:has(#downloads-dialog:not([hidden])) .library-legend { visibility: hidden; 
 .save-row .save-meta { display: block; margin-top: calc(4 * var(--u)); color: var(--menu-muted); font-size: calc(25 * var(--u)); }
 .save-row .save-latest { flex: none; color: var(--menu-muted); font-size: calc(25 * var(--u)); font-weight: 700; }
 .saves-empty { color: var(--menu-muted); font-size: calc(28 * var(--u)); }
+.saves-heading { margin: calc(26 * var(--u)) 0 calc(10 * var(--u)); font-size: calc(28 * var(--u)); color: var(--menu-muted); }
 .info-description { margin: 0 0 calc(18 * var(--u)); color: var(--ink-2); font-size: calc(27 * var(--u)); line-height: 1.45; }
 /* The library facts strip is one wide row; inside the narrower
    panel the same rows wrap into two columns instead. */
