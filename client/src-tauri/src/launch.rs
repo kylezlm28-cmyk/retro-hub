@@ -162,8 +162,8 @@ fn parse_user_save_settings(text: &str) -> UserSaveSettings {
             "savestate_directory" | "savestate_file_directory" => {
                 out.savestate_directory_set = !value.is_empty();
             }
-            "save_in_content_directory" => out.save_in_content = cfg_truthy(value),
-            "savestate_in_content_directory" => out.savestate_in_content = cfg_truthy(value),
+            "savefiles_in_content_dir" => out.save_in_content = cfg_truthy(value),
+            "savestates_in_content_dir" => out.savestate_in_content = cfg_truthy(value),
             _ => {}
         }
     }
@@ -888,7 +888,7 @@ mod tests {
         // beside-the-ROM saves the game already finds stay found.
         std::fs::write(
             ra_dir.join(RETROARCH_PROFILE_FILE),
-            "save_in_content_directory = \"true\"\nsavestate_in_content_directory = \"true\"\n",
+            "savefiles_in_content_dir = \"true\"\nsavestates_in_content_dir = \"true\"\n",
         )
         .expect("user cfg");
         let text = read_profile(&ra_dir);
@@ -900,7 +900,7 @@ mod tests {
         // Save-in-content for saves only: states still pin.
         std::fs::write(
             ra_dir.join(RETROARCH_PROFILE_FILE),
-            "save_in_content_directory = true\nsavestate_in_content_directory = \"false\"\n",
+            "savefiles_in_content_dir = true\nsavestates_in_content_dir = \"false\"\n",
         )
         .expect("user cfg");
         let text = read_profile(&ra_dir);
@@ -916,7 +916,7 @@ mod tests {
         // Parser edges: comments, bare values, later line wins,
         // empty directory counts as unset.
         let parsed = parse_user_save_settings(
-            "# savefile_directory = \"D:/Ignored\"\nSAVEFILE_DIRECTORY = \"\"\nsavefile_directory = D:/Saves\nsavestate_in_content_directory = \"1\"\n",
+            "# savefile_directory = \"D:/Ignored\"\nSAVEFILE_DIRECTORY = \"\"\nsavefile_directory = D:/Saves\nsavestates_in_content_dir = \"1\"\n",
         );
         assert!(
             parsed.savefile_directory_set,
