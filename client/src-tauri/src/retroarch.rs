@@ -1250,11 +1250,11 @@ mod tests {
             std::fs::write(dir.join("saves/Game.srm"), bytes).expect("parked srm");
         }
         assert_eq!(
-            parked_sequence(&older.file_name().expect("name")),
+            parked_sequence(older.file_name().expect("name")),
             1,
             "base parked name is sequence 1"
         );
-        assert_eq!(parked_sequence(&newer.file_name().expect("name")), 2);
+        assert_eq!(parked_sequence(newer.file_name().expect("name")), 2);
 
         restore_parked(&base);
 
