@@ -1661,6 +1661,17 @@ body[data-input-mode="xbox"] .kbd-hint,
 body[data-input-mode="generic"] .kbd-hint { display: none; }
 body[data-input-mode="mouse"] .mouse-hint { display: inline-flex; }
 body[data-input-mode="mouse"] .legend-item.has-mouse .kbd-hint { display: none; }
+/* OSK Done label (#81 leftover): pad Menu/Options and a mouse
+   click finish the edit directly, but in keyboard mode Enter
+   only presses the focused key — it finishes when that key is
+   Done — so the label says so instead of promising "Enter
+   Done". */
+/* The longer keyboard Done label needs the OSK legend's
+   gaps tightened to stay inside the fixed-width panel. */
+#osk .console-legend { gap: calc(18 * var(--u)); }
+.console-legend .lbl-done-kbd { display: none; }
+body[data-input-mode="keyboard"] .lbl-done-kbd { display: inline; }
+body[data-input-mode="keyboard"] .lbl-done { display: none; }
 /* Keyboard glyphs as keycaps: rounder corners, heavier bottom edge. */
 .console-legend .kbd-hint { display: inline-flex; align-items: center; gap: calc(8 * var(--u)); }
 .console-legend .kbd-hint kbd { border-radius: calc(8 * var(--u)); border-bottom-width: calc(3 * var(--u)); background: rgb(0 0 0 / .34); border-color: rgb(255 255 255 / .5); }

@@ -465,6 +465,19 @@ test("OSK legend: adaptive Done glyphs and the Space keycap (#81, #108)", () => 
   assert.ok(done.includes("<kbd>Enter</kbd>"), "Done shows the Enter keycap in keyboard mode");
   assert.ok(done.indexOf("<kbd>Enter</kbd>") < done.indexOf("mouse-hint"), "Enter keycap sits with the Done glyphs");
   assert.ok(css.includes('body[data-input-mode="mouse"] .legend-item.has-mouse .kbd-hint'), "mouse mode hides keycaps on has-mouse items");
+  // #81 leftover: Enter only presses the focused key, so in
+  // keyboard mode the label must not read as "Enter Done"
+  // (commits directly). Pad/mouse keep plain "Done" (button 9
+  // / clicking the Done key really does finish); keyboard
+  // mode swaps to the truthful finishing description.
+  assert.ok(done.includes('<span class="lbl-done">Done</span>'), "pad/mouse label stays Done");
+  assert.ok(done.includes('<span class="lbl-done-kbd">Finish on Done key</span>'), "keyboard label describes the real finish: Enter presses the focused Done key");
+  assert.ok(done.indexOf("<kbd>Enter</kbd>") < done.indexOf("lbl-done-kbd"), "keyboard label sits with its Enter keycap");
+  assert.ok(css.includes('.console-legend .lbl-done-kbd { display: none; }'), "keyboard Done label hidden outside keyboard mode");
+  assert.ok(css.includes('body[data-input-mode="keyboard"] .lbl-done-kbd { display: inline; }'), "keyboard Done label shows in keyboard mode");
+  assert.ok(css.includes('body[data-input-mode="keyboard"] .lbl-done { display: none; }'), "plain Done label hidden in keyboard mode");
+  assert.ok(css.includes('#osk .console-legend { gap: calc(18 * var(--u)); }'), "OSK legend gaps tightened so the longer keyboard label fits the panel");
+  assert.ok(osk.includes('id="osk-space-hint" class="legend-item has-mouse"'), "Space hint hides its keycap in mouse mode (click the space key)");
   assert.ok(osk.includes("<kbd>Space</kbd>"), "Space keycap asked for by #81");
   assert.ok(osk.includes('id="osk-space-hint"'), "Space hint is addressable for digits-only fields");
   assert.ok(js.includes("oskSpaceHintEl.hidden = input.type === \"number\" || input.dataset.osk === \"code\""), "Space hint hides where spaces are stripped");
