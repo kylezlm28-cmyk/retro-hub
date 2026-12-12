@@ -137,6 +137,61 @@ fn version_label(tag: &str) -> String {
     tag.trim().trim_start_matches(['v', 'V']).to_string()
 }
 
+/// Version embedded in an installer asset name
+/// (`Retro.Hub_0.1.0_x64-setup.exe` -> `(0, 1, 0)`): the first
+/// `maj.min.z` digit run in the name. This is what the release
+/// actually ships, so it outranks the tag when the two drift
+/// apart (issue #88: tag `v0.1.1-test` carrying a 0.1.0 build was
+/// offered to a 0.1.0 install).
+fn asset_version(name: &str) -> Option<(u64, u64, u64)> {
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let mut parts = [0u64; 3];
+            let mut ok = true;
+            let mut j = i;
+            for (slot, part) in parts.iter_mut().enumerate() {
+                let start = j;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if start == j {
+                    ok = false;
+                    break;
+                }
+                *part = name[start..j].parse().ok()?;
+                if slot < 2 {
+                    if j >= bytes.len() || bytes[j] != b'.' {
+                        ok = false;
+                        break;
+                    }
+                    j += 1;
+                }
+            }
+            if ok {
+                return Some((parts[0], parts[1], parts[2]));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// True when the release ships a build strictly newer than the
+/// installed one. The installer asset's own version decides when
+/// it has one; the tag is only the fallback for asset names
+/// without a version. Suffixes (`-test`) never make an equal core
+/// newer: `v0.1.0-test` does not update a 0.1.0 install.
+fn is_newer_release(
+    release: &GithubRelease,
+    asset: &GithubAsset,
+    current: (u64, u64, u64),
+) -> bool {
+    let candidate = asset_version(&asset.name).unwrap_or_else(|| parse_version(&release.tag_name));
+    candidate > current
+}
+
 fn setup_asset(release: &GithubRelease) -> Option<&GithubAsset> {
     release
         .assets
@@ -153,12 +208,12 @@ fn pick_candidate(releases: &[GithubRelease], current: (u64, u64, u64)) -> Optio
         if release.draft {
             continue;
         }
-        if parse_version(&release.tag_name) <= current {
-            continue;
-        }
         let Some(asset) = setup_asset(release) else {
             continue;
         };
+        if !is_newer_release(release, asset, current) {
+            continue;
+        }
         let better = match best {
             None => true,
             Some((best_release, _)) => {
@@ -344,21 +399,48 @@ fn valid_installer_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\']) && name.ends_with(SETUP_SUFFIX)
 }
 
+/// Asset names compare equal when they differ only by the
+/// space/dot rename GitHub applies on upload (`Retro Hub_...` in
+/// the sums file, `Retro.Hub_...` as the release asset, issue
+/// #88). Only that one separator is normalized; the hash still
+/// has to match exactly.
+fn asset_names_match(entry: &str, file_name: &str) -> bool {
+    entry == file_name || entry.replace(' ', ".") == file_name.replace(' ', ".")
+}
+
 /// Expected lowercase SHA-256 for `file_name` from a
 /// `SHA256SUMS.txt` body (`<hash>  <name>` lines; a `*` binary
-/// marker before the name is tolerated).
+/// marker before the name is tolerated). The name is the rest of
+/// the line after the hash, so names containing spaces parse as
+/// one name. An exact-name entry wins over normalized matches;
+/// that cannot bypass the hash check because the returned hash
+/// is still compared exactly against the downloaded bytes.
+/// Normalized matches must agree on a single hash or the lookup
+/// refuses (None) instead of guessing.
 fn parse_checksums(text: &str, file_name: &str) -> Option<String> {
+    let mut normalized: Option<String> = None;
     for line in text.lines() {
-        let mut fields = line.split_whitespace();
-        let (Some(hash), Some(name)) = (fields.next(), fields.next()) else {
+        let Some(split) = line.find(|c: char| c.is_whitespace()) else {
             continue;
         };
-        let name = name.trim_start_matches('*');
-        if name == file_name && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        let (hash, rest) = line.split_at(split);
+        let name = rest.trim().trim_start_matches('*');
+        if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) || name.is_empty() {
+            continue;
+        }
+        if name == file_name {
             return Some(hash.to_lowercase());
         }
+        if asset_names_match(name, file_name) {
+            let hash = hash.to_lowercase();
+            match &normalized {
+                None => normalized = Some(hash),
+                Some(found) if *found == hash => {}
+                Some(_) => return None,
+            }
+        }
     }
-    None
+    normalized
 }
 
 fn update_root() -> PathBuf {
@@ -732,18 +814,61 @@ mod tests {
                 "v0.1.1-test",
                 "2026-12-10T22:00:00Z",
                 false,
-                Some(("Retro.Hub_0.1.0_x64-setup.exe", 4998615)),
+                Some(("Retro.Hub_0.1.1_x64-setup.exe", 4998615)),
             ),
         ];
         let picked = pick_candidate(&releases, (0, 1, 0)).expect("candidate");
         assert_eq!(picked.tag, "v0.1.1-test");
         assert_eq!(picked.version, "0.1.1-test");
-        assert_eq!(picked.installer_name, "Retro.Hub_0.1.0_x64-setup.exe");
+        assert_eq!(picked.installer_name, "Retro.Hub_0.1.1_x64-setup.exe");
         assert_eq!(picked.installer_size, 4998615);
         assert_eq!(picked.notes.as_deref(), Some("notes"));
         // Nothing newer than 0.2.0 in this feed.
         assert!(pick_candidate(&releases, (0, 2, 0)).is_none());
         assert!(pick_candidate(&releases, (9, 9, 9)).is_none());
+    }
+
+    #[test]
+    fn drifted_tag_does_not_offer_older_or_equal_asset_builds() {
+        // Issue #88 repro: tag v0.1.1-test carrying the 0.1.0 build
+        // must not be offered to a 0.1.0 install.
+        let drifted = vec![release(
+            "v0.1.1-test",
+            "2026-12-10T22:00:00Z",
+            false,
+            Some(("Retro.Hub_0.1.0_x64-setup.exe", 1)),
+        )];
+        assert!(pick_candidate(&drifted, (0, 1, 0)).is_none());
+        // An equal-core -test tag is not newer either.
+        let equal_test = vec![release(
+            "v0.1.0-test",
+            "2026-12-10T22:00:00Z",
+            false,
+            Some(("Retro.Hub_0.1.0_x64-setup.exe", 1)),
+        )];
+        assert!(pick_candidate(&equal_test, (0, 1, 0)).is_none());
+        // A truly newer asset build is offered.
+        let newer = vec![release(
+            "v0.1.1-test",
+            "2026-12-10T22:00:00Z",
+            false,
+            Some(("Retro.Hub_0.1.1_x64-setup.exe", 1)),
+        )];
+        assert!(pick_candidate(&newer, (0, 1, 0)).is_some());
+        assert!(pick_candidate(&newer, (0, 1, 1)).is_none());
+        // Asset names without a version fall back to the tag.
+        let unversioned = vec![release(
+            "v0.2.0",
+            "2026-12-10T22:00:00Z",
+            false,
+            Some(("Retro.Hub_x64-setup.exe", 1)),
+        )];
+        assert!(pick_candidate(&unversioned, (0, 1, 0)).is_some());
+        assert_eq!(
+            asset_version("Retro.Hub_0.1.0_x64-setup.exe"),
+            Some((0, 1, 0))
+        );
+        assert_eq!(asset_version("retro-hub-server.exe"), None);
     }
 
     #[test]
@@ -762,6 +887,30 @@ mod tests {
         assert_eq!(
             parse_checksums(text2, "Retro.Hub-setup.exe").as_deref(),
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        );
+        // Issue #88: the sums entry carries the pre-rename name
+        // with a space; the asset name has the dot GitHub substituted.
+        let spaced = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789  Retro Hub_0.1.0_x64-setup.exe\n";
+        assert_eq!(
+            parse_checksums(spaced, "Retro.Hub_0.1.0_x64-setup.exe").as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"),
+            "space/dot rename still finds the entry"
+        );
+        // A different version under normalized matching never matches.
+        assert_eq!(
+            parse_checksums(spaced, "Retro.Hub_0.1.1_x64-setup.exe"),
+            None
+        );
+        // Two normalized matches with different hashes refuse.
+        let ambiguous = format!(
+            "{}  Retro Hub_0.1.0_x64-setup.exe\n{}  Retro Hub_0.1.0_x64-setup.exe\n",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        assert_eq!(
+            parse_checksums(&ambiguous, "Retro.Hub_0.1.0_x64-setup.exe"),
+            None,
+            "ambiguous normalized entries refuse instead of guessing"
         );
     }
 
@@ -881,6 +1030,58 @@ mod tests {
             "mismatched download is deleted, nothing kept"
         );
         let _ = std::fs::remove_file(expected_path.with_file_name(format!("{installer}.part")));
+        handle.await.expect("fixture task");
+        let _ = std::fs::remove_dir_all(update_dir(tag));
+    }
+
+    /// Issue #88: the sums file names the installer with the
+    /// space GitHub renamed to a dot in the asset name. The
+    /// download verifies against that entry, and a wrong hash
+    /// under the spaced name is still refused outright.
+    #[tokio::test]
+    async fn download_matches_space_named_sums_entry() {
+        // Distinct tag per download test: they run in parallel and
+        // each owns its temp version folder (the redirect test
+        // owns v0.1.3-test).
+        let tag = "v0.1.5-test";
+        let installer = "Retro.Hub_0.1.0_x64-setup.exe";
+        let spaced = "Retro Hub_0.1.0_x64-setup.exe";
+        let payload: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
+        let good_hash = sha256_hex(&payload);
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &good_hash,
+            spaced,
+            true,
+            InstallerKind::Normal,
+            3,
+        )
+        .await;
+        let result = download_from(&base, tag, installer, true, |_, _| {})
+            .await
+            .expect("space-named sums entry verifies the dot-named asset");
+        assert_eq!(result.sha256, good_hash);
+        handle.await.expect("fixture task");
+        let _ = std::fs::remove_dir_all(update_dir(tag));
+
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &"0".repeat(64),
+            spaced,
+            true,
+            InstallerKind::Normal,
+            3,
+        )
+        .await;
+        let err = download_from(&base, tag, installer, true, |_, _| {})
+            .await
+            .expect_err("wrong hash under the spaced name must fail");
+        assert!(err.contains("checksum mismatch"), "unexpected error: {err}");
+        assert!(!update_dir(tag).join(installer).exists(), "nothing kept");
         handle.await.expect("fixture task");
         let _ = std::fs::remove_dir_all(update_dir(tag));
     }

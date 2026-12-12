@@ -156,13 +156,28 @@ test("picker state clearing and focus keeping go through the tested helpers (#32
   assert.ok(js.includes("RetroNav.keptSystemId({ screen: currentScreen, systems, sysIndex, activeSystem })"), "renderGames uses the helper");
 });
 
+test("updates never take over the home screen; only the top-bar icon speaks (#88)", () => {
+  assert.ok(!js.includes('showNotice(\n        "Update available"') && !js.includes('"Update available",\n'), "no full-screen takeover");
+  assert.ok(html.includes('id="update-btn"'), "round top-bar update button exists");
+  assert.ok(html.includes('id="update-btn" class="top-btn icon update-btn"'), "update button styling hook");
+  assert.ok(js.includes("updateBtn.hidden = false"), "icon shown only for an available candidate");
+  assert.ok(js.includes("updateBtn.hidden = true"), "icon hidden when current/unavailable");
+  assert.ok(js.includes("topItems = () => [systemBtn, profileBtn, updateBtn, settingsBtn]"), "icon reachable in the top-bar focus order");
+  assert.ok(js.includes('openMenu("about")'), "icon opens Settings About");
+  assert.ok(js.includes('setCategory(mode === "profile" || mode === "about" ? mode : "server", false)'), "openMenu passes about through instead of falling back to server (#91 QA high)");
+  assert.ok(css.includes('#topbar .update-btn[data-state="busy"]'), "busy icon state");
+  assert.ok(css.includes('#topbar .update-btn[data-state="done"] .update-check'), "done icon state");
+  assert.ok(css.includes('.menu-pane[data-pane="about"] .menu-row'), "compact About rows");
+  assert.ok(css.includes('#update-disclaimer'), "About disclaimer budget rule");
+});
+
 test("About pane offers a manual update check that never installs by itself (#35 slice 1)", () => {
   const about = html.slice(html.indexOf('data-pane="about"'), html.indexOf('id="menu-help"'));
   assert.ok(about.includes('id="update-check">Check for updates</button>'), "check button");
   assert.ok(about.includes('id="update-download" hidden>Download update</button>'), "download starts hidden until an update exists");
   assert.ok(about.includes('id="update-show" hidden>Show downloaded installer</button>'), "show-in-folder starts hidden");
   assert.ok(about.includes("never installs an update by itself"), "manual-install promise in the UI text");
-  assert.ok(about.includes("test builds are unsigned"), "unsigned-build warning is visible");
+  assert.ok(about.includes("Test builds are unsigned"), "unsigned-build warning is visible");
   // The page only ever asks Rust to check/download/show: no
   // installer execution path exists in the frontend.
   assert.ok(js.includes('invoke("check_for_update")'), "check goes through the Rust command");
