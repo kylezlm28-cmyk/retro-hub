@@ -249,11 +249,13 @@
   // Launch-failure copy (issue #94): the plain reassurance first,
   // the backend's own error text second (only when there is one).
   // "The game did not start" covers download/verify failures too,
-  // not only the final emulator spawn.
+  // not only the final emulator spawn. "Library and saves" because a
+  // failed download/install can leave a partial cached copy behind;
+  // the library and the saves are untouched in every path (#94 QA).
   function launchFailureCopy(errorText) {
     const detail = typeof errorText === "string" ? errorText.trim() : "";
     return {
-      message: "The game did not start. Your game files and saves are safe.",
+      message: "The game did not start. Your library and saves are safe.",
       detail: detail && detail !== "Could not start: " ? detail : "",
     };
   }

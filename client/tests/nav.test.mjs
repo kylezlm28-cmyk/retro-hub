@@ -401,7 +401,7 @@ test("notice icons cover every full-screen state, with alert fallback (#94)", ()
 test("launch failure copy reassures first and keeps the backend detail (#94)", () => {
   const copy = RetroNav.launchFailureCopy("Xenia executable not found at C:\\x\\xenia.exe");
   // Covers download/verify failures too, not only the emulator spawn (#94 QA Low).
-  assert.equal(copy.message, "The game did not start. Your game files and saves are safe.");
+  assert.equal(copy.message, "The game did not start. Your library and saves are safe.");
   assert.equal(copy.detail, "Xenia executable not found at C:\\x\\xenia.exe");
   assert.equal(RetroNav.launchFailureCopy("").detail, "");
   assert.equal(RetroNav.launchFailureCopy(undefined).detail, "");
