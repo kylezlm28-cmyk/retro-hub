@@ -416,7 +416,7 @@ test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", 
   // pad Y still never refreshes (#104: R is the only refresh).
   const openDl = js.slice(js.indexOf("async function openDownloads()"), js.indexOf("function closeDownloads()"));
   assert.ok(openDl.includes("optionsOpen"), "openDownloads refuses over the options sheet");
-  assert.ok(js.includes("!downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {\n      void openDownloads();"), "pad Y excludes the open sheet, the save-conflict dialog and the user picker (#6 slice 2, #79 slice 8)");
+  assert.ok(js.includes("!downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {\n      void openDownloads();"), "pad Y excludes the open sheet, the save-conflict dialog, the user picker and the quick menu (#6 slice 2, #79 slice 8, #138)");
   assert.ok(!/buttons, 3\)[^\n]*\n\s*refreshGames\(\)/.test(js), "pad Y does not refresh");
   // Save sizes read in KB/MB, not raw bytes (#105 QA Low).
   assert.ok(js.includes('if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";'), "formatSize has the KB tier");
@@ -653,9 +653,9 @@ test("v3 home/library port: top bar, stage footer, where-line, neutral covers (#
   assert.ok(js.includes('kind === "plain" || kind === "stage" ? 0.05 : 0.19'), "dark neutral no-art fallback");
 });
 
-test("v3 quick menu, profile fit and distinct server states (#138 QA)", () => {
-  // HIGH: Settings reachable with a mouse through the avatar
-  // quick-menu card; every entry lands on an existing pane.
+test("v3 remaining screens: quick menu, settings sizes, sheets, notices, picker (#138)", () => {
+  // Avatar quick menu: card markup, actions wired to the
+  // existing screens, central pad/keyboard ownership.
   assert.ok(html.includes('id="quick-profile"'), "quick menu card exists");
   assert.ok(html.includes('aria-controls="quick-profile"'), "avatar button controls the card");
   for (const action of ["profile", "settings", "storage", "server", "switch-user", "refresh"]) {
@@ -664,21 +664,56 @@ test("v3 quick menu, profile fit and distinct server states (#138 QA)", () => {
   assert.ok(html.includes('id="quick-server-status"'), "quick menu shows the server state");
   assert.ok(js.includes("function openQuickProfile()"), "avatar opens the quick menu");
   assert.ok(js.includes('else if (isHome(currentScreen)) openQuickProfile();'), "pad Menu opens the quick menu on home screens");
-  assert.ok(js.includes('kind === "storage"'), "Storage entry opens the storage pane (cache limit)");
-  assert.ok(js.includes('kind === "server"'), "Server entry opens the server pane (URL + pairing)");
   assert.ok(js.includes("if (quickOpen) { moveQuickFocus(dir); return; }"), "arrows move through the quick menu");
   assert.ok(js.includes("if (quickOpen) { playUiSound(\"back\"); closeQuickProfile(); return; }"), "B/Esc closes the quick menu");
   assert.ok(js.includes("trapDialog(event, quickActions)"), "Tab traps in the quick menu");
+  assert.ok(js.includes('quickAction(btn.dataset.profileAction)'), "quick actions click through");
   assert.ok(css.includes("#quick-profile { position: absolute;"), "quick card anchored under the avatar");
+  assert.ok(css.includes('.quick-profile-card { padding: calc(var(--u) * 19);'), "proto card padding");
   assert.ok(css.includes('#app:has(#profile-btn[aria-expanded="true"])'), "screen dims while the card is open");
-  // MEDIUM: profile pane fits at both sizes (compact rows,
-  // preview bar gone so help/Save never sit over swatches).
-  assert.ok(css.includes('.menu-pane[data-pane="profile"] .menu-row { min-height: calc(var(--u) * 56); }'), "profile rows compact");
-  assert.ok(css.includes('#settings[data-menu-mode="profile"] .profile-bar, #settings .profile-bar { display: none; }'), "top-bar preview bar hidden so it cannot overlap the help line");
-  // LOW: distinct Not paired / Access denied indicator states.
+  // Settings/profile: final v3 sizes (title, surface, rows,
+  // chips, choices) and the compact profile pane budget.
+  assert.ok(css.includes('.menu-title { font-size: calc(var(--u) * 64); }'), "64u menu title");
+  assert.ok(css.includes('.menu-surface { padding: calc(var(--u) * 26) calc(var(--u) * 34); border-radius: calc(var(--u) * 18); }'), "proto surface padding and 18u corner");
+  assert.ok(css.includes('.menu-row { min-height: calc(var(--u) * 64); border-radius: calc(var(--u) * 12); }'), "64u rows, 12u corners");
+  assert.ok(css.includes('.status-chip { min-height: calc(var(--u) * 44);'), "pill status chip height");
+  assert.ok(css.includes('.avatar-choice, .color-choice { width: calc(var(--u) * 76); height: calc(var(--u) * 72);'), "76x72 selectors");
+  assert.ok(css.includes('.menu-pane[data-pane="profile"] .menu-row { min-height: calc(var(--u) * 56); }'), "profile pane rows compact so Switch/Refresh fit");
+  // Downloads sheet: full-bleed layout, wide rows, SVG icons.
+  assert.ok(css.includes('#downloads-dialog { place-items: stretch; background: var(--bg); }'), "downloads is a sheet");
+  assert.ok(css.includes('#downloads-title { margin: 0; font-size: calc(var(--u) * 64);'), "sheet title size");
+  assert.ok(css.includes('.download-row { min-height: calc(var(--u) * 100);'), "100u sheet rows");
+  assert.ok(js.includes("icon.innerHTML = DOWNLOAD_ICONS[job.state]"), "download state icons are SVG glyphs");
+  assert.ok(html.includes('id="downloads-empty"') && html.includes('viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h4l1.5 3h5L16 14h4M4 14l2.5-8h11L20 14v5H4z"/></svg>'), "empty downloads tray icon");
+  // Options card + saves sheet (incl. server versions/restore).
+  assert.ok(css.includes('#options-sheet:has(#options-saves-view:not([hidden]))'), "saves view switches the panel to a sheet");
+  assert.ok(css.includes('#options-sheet .options-panel, #remove-confirm-dialog .options-panel,'), "card panel group");
+  assert.ok(html.includes('id="opt-play-icon-down"'), "Play/Download glyph exists");
+  assert.ok(js.includes('optPlayIconDownEl.toggleAttribute("hidden", here)'), "glyph follows the cached state");
+  assert.ok(html.includes('id="saves-versions-list"'), "server versions list kept");
+  assert.ok(html.includes('id="saves-restore-confirm-btn"'), "restore confirm kept");
+  assert.ok(css.includes('#saves-restore-confirm .options-rows { display: flex;'), "restore choices are pills");
+  // Notices: pairing steps and the select legend.
+  assert.ok(html.includes('id="notice-steps"'), "numbered pairing steps exist");
+  assert.ok(js.includes('title === "Connect to your server"'), "steps show only for the pairing notice");
+  assert.ok(html.includes('id="notice-legend"'), "notice legend exists");
+  assert.ok(css.includes('#notice-btn[hidden] ~ .notice-legend { display: none; }'), "legend hides without a notice button");
+  assert.ok(css.includes('#notice-title { font-size: calc(var(--u) * 84); }'), "84u notice title");
+  // User picker: cards on a sheet, preview + error in add view.
+  assert.ok(css.includes('#user-picker-dialog { place-items: stretch; background: var(--bg); }'), "picker is a sheet");
+  assert.ok(css.includes('#user-picker-dialog .user-initial { width: calc(var(--u) * 160);'), "160u user discs");
+  assert.ok(html.includes('id="user-picker-avatar-preview"'), "create-user preview disc");
+  assert.ok(html.includes('id="user-picker-error"'), "create-user error line");
+  assert.ok(js.includes('userPickerErrorEl.textContent = userPickerNameInput.value.trim() ? "That name is already added." : "Enter a name first.";'), "create errors land on the error line");
+  assert.ok(js.includes('i === currentUserIndex ? "Last used" : ""'), "current user marked Last used");
+  // Letter sheet geometry follows the prototype grid.
+  assert.ok(css.includes('.letter-grid { grid-template-columns: repeat(7, calc(var(--u) * 124));'), "124u letter keys");
+  // Server indicator states are distinct (QA #139 Low): Not
+  // paired and Access denied never masquerade as offline.
   assert.ok(js.includes('setServerState("notPaired")'), "unpaired shows its own state");
   assert.ok(js.includes('state === "notPaired" ? "Not paired"'), "Not paired label");
   assert.ok(js.includes('e && e.kind === "unauthorized" ? "accessDenied" : "offline"'), "401/403 shows Access denied, not offline");
   assert.ok(js.includes('state === "accessDenied" ? "Access denied"'), "Access denied label");
   assert.ok(css.includes('.server-indicator[data-state="notPaired"]'), "amber dot styling for the new states");
+  assert.ok(css.includes('#settings[data-menu-mode="profile"] .profile-bar, #settings .profile-bar { display: none; }'), "top-bar preview bar hidden so it cannot overlap the help line");
 });
