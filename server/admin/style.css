@@ -256,3 +256,17 @@ button.chipbtn:hover, button.hash:hover { border-color: var(--ink3); color: var(
 
 .gc, .ptile { scroll-margin-top: 84px; }
 input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+
+/* Admin login/setup pages (issue #118, S6): public before sign-in. */
+.auth-page { max-width: 420px; margin: 12vh auto 0; padding: 0 20px; }
+.auth-page h1 { font-size: 28px; margin-bottom: 10px; }
+.auth-hint { color: var(--ink3); margin-bottom: 18px; }
+.auth-hint a { color: var(--acc); text-decoration: underline; }
+.auth-form { display: grid; gap: 10px; }
+.auth-form label { font-weight: 600; }
+.auth-form input { height: 44px; padding: 0 12px; background: var(--panel); border: 1px solid var(--ctl); border-radius: var(--r-in); color: var(--ink); }
+.auth-form button { height: 44px; border-radius: 999px; background: var(--acc); color: var(--acc-ink); font-weight: 800; }
+.auth-error { color: var(--bad); }
+
+.logoutbtn { justify-self: end; height: 38px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink2); font-weight: 600; }
+.logoutbtn:hover { color: var(--ink); background: var(--raised); }

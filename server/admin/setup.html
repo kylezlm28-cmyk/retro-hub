@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up admin password - Retro Hub</title>
+<link rel="stylesheet" href="/admin/style.css">
+</head>
+<body>
+<main class="auth-page">
+  <h1>Set the admin password</h1>
+  <p class="auth-hint">The server wrote a one-time setup code to a private file on the server PC (the server window prints its path). Enter that code and choose a password of at least 12 characters. The code works once and expires after 15 minutes.</p>
+  <form id="setup-form" class="auth-form" autocomplete="off">
+    <label for="setup-code">Setup code</label>
+    <input id="setup-code" type="text" autocomplete="off" required>
+    <label for="setup-password">New admin password</label>
+    <input id="setup-password" type="password" required>
+    <button type="submit">Set password and sign in</button>
+    <p class="auth-error" id="auth-error" role="alert" hidden></p>
+  </form>
+</main>
+<script src="/admin/auth.js" defer></script>
+</body>
+</html>

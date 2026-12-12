@@ -184,7 +184,7 @@ pub(crate) fn detail_extras(
     (provenance, verification_for(game), media)
 }
 
-/// The provider list for `GET /api/admin/providers`, from the
+/// The provider list for `GET /admin/api/providers`, from the
 /// config the server already holds. No key material exists in
 /// this shape, and no provider is queried.
 pub fn provider_statuses(state: &AppState) -> Vec<ProviderStatus> {
@@ -237,7 +237,7 @@ pub fn provider_statuses(state: &AppState) -> Vec<ProviderStatus> {
     ]
 }
 
-/// `GET /api/admin/providers` — provider status, read-only like
+/// `GET /admin/api/providers` — provider status, read-only like
 /// the rest of the admin surface (open until admin auth, S6).
 pub async fn providers(
     State(state): State<AppState>,
@@ -326,7 +326,7 @@ struct SaveFileRow {
     size_bytes: i64,
 }
 
-/// `GET /api/admin/games/{id}/saves` — stored save versions
+/// `GET /admin/api/games/{id}/saves` — stored save versions
 /// for the game, newest upload first (`stored_unix` DESC),
 /// capped at `ADMIN_SAVES_VERSION_LIMIT` kept-newest rows (see
 /// the response `limit`/`total_versions`/`truncated`/`order`
@@ -490,13 +490,24 @@ mod tests {
         .expect("insert game")
     }
 
-    fn app(
+    async fn app(
         pool: sqlx::SqlitePool,
         root: PathBuf,
         metadata: crate::metadata::MetadataStore,
         online: crate::providers::OnlineProvider,
         keyless: crate::keyless::KeylessMatcher,
     ) -> axum::Router {
+        // Seeded session (issue #118): the admin API is gated,
+        // so tests present rh_admin=test-session-token (see get).
+        sqlx::query(
+            "INSERT INTO admin_sessions (token_hash, csrf_hash, created_unix, expires_unix) \
+             VALUES (?, ?, 0, 9999999999)",
+        )
+        .bind(crate::admin_auth::sha256_hex("test-session-token"))
+        .bind(crate::admin_auth::sha256_hex("test-csrf"))
+        .execute(&pool)
+        .await
+        .expect("session row");
         crate::app(crate::AppState {
             pool,
             root,
@@ -506,6 +517,7 @@ mod tests {
             online: std::sync::Arc::new(online),
             keyless: std::sync::Arc::new(keyless),
             hash_locks: Default::default(),
+            admin: Default::default(),
         })
     }
 
@@ -517,6 +529,8 @@ mod tests {
         let req = Request::builder()
             .method(method)
             .uri(uri)
+            .header("host", "127.0.0.1")
+            .header("cookie", "rh_admin=test-session-token")
             .body(Body::empty())
             .expect("request");
         let response = app.clone().oneshot(req).await.expect("response");
@@ -546,9 +560,10 @@ mod tests {
             crate::metadata::MetadataStore::empty(),
             crate::providers::OnlineProvider::new(true, tmp.path().join("wikidata.json")),
             crate::keyless::KeylessMatcher::new(true, &dat_dir, tmp.path().join("covers")),
-        );
+        )
+        .await;
         let (status, text, value) =
-            get(&app, Method::GET, "/api/admin/providers".to_string()).await;
+            get(&app, Method::GET, "/admin/api/providers".to_string()).await;
         assert_eq!(status, StatusCode::OK);
         assert!(!text.contains(SECRET), "token must never leak: {text}");
         let list = value.as_array().expect("provider array");
@@ -591,7 +606,7 @@ mod tests {
                 entry["status"]
             );
         }
-        let (status, _, _) = get(&app, Method::POST, "/api/admin/providers".to_string()).await;
+        let (status, _, _) = get(&app, Method::POST, "/admin/api/providers".to_string()).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     }
 
@@ -618,7 +633,8 @@ mod tests {
             crate::metadata::MetadataStore::load(&meta_dir.join("metadata.json")),
             crate::providers::OnlineProvider::disabled(),
             crate::keyless::KeylessMatcher::disabled(),
-        );
+        )
+        .await;
         let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
         assert_eq!(status, StatusCode::OK);
         // Existing shape intact for current clients.
@@ -671,7 +687,8 @@ mod tests {
             crate::metadata::MetadataStore::empty(),
             crate::providers::OnlineProvider::disabled(),
             crate::keyless::KeylessMatcher::disabled(),
-        );
+        )
+        .await;
         let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
         assert_eq!(status, StatusCode::OK);
         let prov = v["provenance"].as_object().expect("provenance");
@@ -707,7 +724,8 @@ mod tests {
             crate::metadata::MetadataStore::empty(),
             crate::providers::OnlineProvider::disabled(),
             crate::keyless::KeylessMatcher::disabled(),
-        );
+        )
+        .await;
         let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(v["verification"]["state"], "unverified");
@@ -739,7 +757,8 @@ mod tests {
             crate::metadata::MetadataStore::empty(),
             crate::providers::OnlineProvider::disabled(),
             crate::keyless::KeylessMatcher::disabled(),
-        );
+        )
+        .await;
         let (status, text, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(v["verification"]["state"], "unverified");
@@ -787,7 +806,8 @@ mod tests {
             crate::metadata::MetadataStore::empty(),
             crate::providers::OnlineProvider::new(true, wiki_path),
             crate::keyless::KeylessMatcher::new(true, &dat_dir, tmp.path().join("covers")),
-        );
+        )
+        .await;
         let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(v["provenance"]["genre"], "Hasheous");
@@ -850,9 +870,10 @@ mod tests {
             crate::metadata::MetadataStore::empty(),
             crate::providers::OnlineProvider::disabled(),
             crate::keyless::KeylessMatcher::disabled(),
-        );
+        )
+        .await;
         let (status, text, v) =
-            get(&app, Method::GET, format!("/api/admin/games/{gid}/saves")).await;
+            get(&app, Method::GET, format!("/admin/api/games/{gid}/saves")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(!text.contains(SECRET), "token must never leak");
         assert_eq!(v["classification_basis"], "filename_extension");
@@ -876,11 +897,11 @@ mod tests {
         let (status, _, _) = get(
             &app,
             Method::GET,
-            "/api/admin/games/999999999/saves".to_string(),
+            "/admin/api/games/999999999/saves".to_string(),
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        let (status, _, _) = get(&app, Method::POST, format!("/api/admin/games/{gid}/saves")).await;
+        let (status, _, _) = get(&app, Method::POST, format!("/admin/api/games/{gid}/saves")).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     }
     #[tokio::test]
@@ -921,8 +942,9 @@ mod tests {
             crate::metadata::MetadataStore::empty(),
             crate::providers::OnlineProvider::disabled(),
             crate::keyless::KeylessMatcher::disabled(),
-        );
-        let (status, _, v) = get(&app, Method::GET, format!("/api/admin/games/{gid}/saves")).await;
+        )
+        .await;
+        let (status, _, v) = get(&app, Method::GET, format!("/admin/api/games/{gid}/saves")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(v["limit"], super::ADMIN_SAVES_VERSION_LIMIT);
         assert_eq!(v["total_versions"], total);
@@ -978,8 +1000,9 @@ mod tests {
             crate::metadata::MetadataStore::empty(),
             crate::providers::OnlineProvider::disabled(),
             crate::keyless::KeylessMatcher::disabled(),
-        );
-        let (status, _, v) = get(&app, Method::GET, format!("/api/admin/games/{gid}/saves")).await;
+        )
+        .await;
+        let (status, _, v) = get(&app, Method::GET, format!("/admin/api/games/{gid}/saves")).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(v["order"], "stored_unix_desc");
         assert_eq!(v["limit"], super::ADMIN_SAVES_VERSION_LIMIT);

@@ -1,0 +1,87 @@
+# Admin sign-in (first setup)
+
+The web admin (`/admin`) asks for a password. Until one is set, the admin
+stays locked: the only page that answers is the setup page. This is on
+purpose, so the library data is never open to the network by accident.
+
+## First time: set the password (about a minute)
+
+1. Start the server as usual. In its window you will see a line like:
+
+   ```text
+   web admin locked: no password yet. Setup code file: /var/lib/retro-hub/admin-setup-code (open /admin/setup within 15 minutes)
+   ```
+
+   The exact path is printed there; it lives next to the server's
+   database, in a folder the server's own account can write. (The
+   games library folder may be read-only to that account, so the
+   code is never kept there.)
+
+2. On the server PC, read that file. In a terminal:
+
+   ```text
+   sudo -u retro-hub cat /var/lib/retro-hub/admin-setup-code
+   ```
+
+   Use the path your server printed instead of the example above.
+   It contains one short code, for your eyes only (the file is
+   private to the server's account, owner-only). The code works
+   once and stops working after 15 minutes or 5 wrong tries.
+   If it expires, just restart the server: a fresh code is written.
+
+3. In a browser on your home network, open the admin setup page:
+   `http://<server-address>:<port>/admin/setup`
+   (the same address and port you use for `http://<server-address>:<port>/admin`).
+
+4. Type the setup code and choose a password of at least 12 characters.
+   Sign-in happens right away.
+
+From then on, `/admin` asks for that password. You stay signed in for
+8 hours on that browser, then sign in again.
+
+**One setting matters:** if you reach the server through the LAN proxy
+address (the `192.168.x.x:<proxy-port>` address), the server must be
+started with `RETRO_HUB_ADMIN_HOSTS` set to exactly that address:port,
+for example:
+
+```text
+RETRO_HUB_ADMIN_HOSTS=192.168.2.4:8080
+```
+
+This setting is required on a live deploy that sits behind the LAN
+proxy: without `192.168.2.4:8080` (use your proxy's exact address and
+port) the sign-in pages refuse to load from that address.
+
+Without it, sign-in pages will refuse to load from that address. That
+check is what stops other websites from reaching your admin by tricking
+your browser. Localhost (`127.0.0.1`, `localhost`) always works.
+
+## Forgotten password
+
+On the server PC, run the command as the server's own account
+(`retro-hub`), or stop the server service first and then run it:
+
+```text
+sudo -u retro-hub retro-hub-server set-admin-password
+```
+
+Running it as root while the service is up can leave database
+sidecar files (`-wal`/`-shm`) owned by root, after which the service
+may no longer be able to write its database. As the `retro-hub`
+account (or with the service stopped) that cannot happen.
+
+Type a new password twice when asked. It is never typed as part of the
+command (no password in the command line), nobody signed in stays
+signed in afterwards, and any unused setup code stops working.
+Whoever can run commands on the server PC can reset the password —
+treat shell access to that PC as the master key.
+
+## Good to know
+
+- Changing the password from the web page is not offered yet; use the
+  command above. That keeps password changes off the plain home network
+  until the admin gets encrypted connections or loopback-only access.
+- The Windows client is not affected: it keeps using its own pairing
+  code / token and never needs the admin password.
+- Wrong passwords slow down more and more (up to about 10 seconds per
+  try) but never lock you out for good.

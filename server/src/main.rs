@@ -1,4 +1,5 @@
 mod admin;
+mod admin_auth;
 mod admin_data;
 mod db;
 mod download;
@@ -47,6 +48,9 @@ struct AppState {
     hash_locks: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     >,
+    /// Admin login state (issue #118, S6): Host allowlist,
+    /// global login backoff, Argon2 concurrency cap.
+    admin: std::sync::Arc<admin_auth::AdminAuthState>,
 }
 
 impl AppState {
@@ -202,16 +206,45 @@ async fn game_detail(
     }))
 }
 
+async fn plain_not_found() -> axum::http::StatusCode {
+    axum::http::StatusCode::NOT_FOUND
+}
+
 fn app(state: AppState) -> Router {
+    // Protected admin surface (issue #118, S6): the read-only
+    // admin API moved under /admin/api/* so the Path=/admin
+    // session cookie reaches pages and API alike, plus the
+    // embedded admin pages/assets. The guard fails closed:
+    // unauthenticated API calls get 401, page loads redirect
+    // to login (or to setup while no password exists).
+    let protected_admin = Router::new()
+        .route("/admin/api/providers", get(admin_data::providers))
+        .route("/admin/api/games/{id}/saves", get(admin_data::admin_saves))
+        .route("/admin/api/logout", post(admin_auth::logout))
+        .route(
+            "/admin/games/{id}/image/{kind}",
+            get(metadata::admin_game_image),
+        )
+        .route("/admin", get(admin::index))
+        .route("/admin/", get(admin::index))
+        .route("/admin/i18n.js", get(admin::i18n_js))
+        .route("/admin/logic.js", get(admin::logic_js))
+        .route("/admin/app.js", get(admin::app_js))
+        .route("/admin/assets/{system}", get(admin::asset))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            admin_auth::guard,
+        ))
+        // Plain 404 fallback outside the guard (QA on #122):
+        // added after layering, so unknown paths answer 404,
+        // never a login/setup redirect, and merging cannot
+        // turn the guard into the whole app's fallback.
+        .fallback(plain_not_found);
     Router::new()
         .route("/health", get(health))
         .route("/api/systems", get(list_systems))
         .route("/api/games", get(list_games))
         .route("/api/games/{id}/detail", get(game_detail))
-        // Read-only admin data (issue #85): open like the detail
-        // endpoint until admin auth (S6); never exposes secrets.
-        .route("/api/admin/providers", get(admin_data::providers))
-        .route("/api/admin/games/{id}/saves", get(admin_data::admin_saves))
         .route("/api/games/{id}/manifest", get(download::manifest))
         .route("/api/games/{id}/download", get(download::download))
         .route("/api/games/{id}/image/{kind}", get(metadata::game_image))
@@ -223,20 +256,37 @@ fn app(state: AppState) -> Router {
         )
         .route("/api/games/{id}/saves/file", post(saves::upload_file))
         .route("/api/games/{id}/saves/commit", post(saves::commit))
-        .route(
-            "/admin/games/{id}/image/{kind}",
-            get(metadata::admin_game_image),
-        )
         .route("/api/pair", post(pairing::pair))
-        // Embedded read-only admin UI (issue #36, S1): GET only,
-        // hash-routed so /admin serves every screen.
-        .route("/admin", get(admin::index))
-        .route("/admin/", get(admin::index))
+        // Admin login/setup (issue #118): public pages and the
+        // two POSTs (Host/Origin checked in the handlers, body
+        // capped). The GET pages carry the Host allowlist too
+        // (route_layer: these routes only, no fallback effect);
+        // style.css and auth.js are public so the login/setup
+        // pages render before authentication; they carry no data.
+        .merge(
+            Router::new()
+                .route("/admin/login", get(admin::login_page))
+                .route("/admin/setup", get(admin::setup_page))
+                .route_layer(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    admin_auth::host_guard,
+                )),
+        )
         .route("/admin/style.css", get(admin::style))
-        .route("/admin/i18n.js", get(admin::i18n_js))
-        .route("/admin/logic.js", get(admin::logic_js))
-        .route("/admin/app.js", get(admin::app_js))
-        .route("/admin/assets/{system}", get(admin::asset))
+        .route("/admin/auth.js", get(admin::auth_js))
+        .route(
+            "/admin/api/login",
+            post(admin_auth::login).layer(axum::extract::DefaultBodyLimit::max(
+                admin_auth::LOGIN_BODY_LIMIT,
+            )),
+        )
+        .route(
+            "/admin/api/setup",
+            post(admin_auth::setup).layer(axum::extract::DefaultBodyLimit::max(
+                admin_auth::LOGIN_BODY_LIMIT,
+            )),
+        )
+        .merge(protected_admin)
         .route("/favicon.ico", get(admin::favicon))
         .with_state(state)
 }
@@ -252,12 +302,66 @@ async fn keyless_startup_housekeeping(keyless: &keyless::KeylessMatcher, pool: &
     keyless.init_store(pool).await;
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// Shell-only admin password reset (issue #118, S6): prompts
+/// twice without echo (never via argv), stores the new hash,
+/// and clears every session and any pending setup code.
+/// Web password change stays unavailable until TLS-or-loopback.
+/// Prompt without echo on a TTY; when no TTY is available
+/// (scripts, service shells), fall back to stdin lines.
+fn read_password_prompt(prompt: &str) -> Result<String, Box<dyn std::error::Error>> {
+    match rpassword::prompt_password(prompt) {
+        Ok(pw) => Ok(pw),
+        Err(_) => {
+            use std::io::Write;
+            eprint!("{prompt}");
+            let _ = std::io::stderr().flush();
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            Ok(line.trim_end_matches(['\r', '\n']).to_string())
+        }
+    }
+}
+
+async fn run_admin_password_reset() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "sqlite://retro-hub.db?mode=rwc".to_string());
     let pool = SqlitePool::connect(&database_url).await?;
     db::init_schema(&pool).await?;
+    admin_auth::harden_db_permissions(&database_url);
+    let first = read_password_prompt("New admin password (at least 12 characters): ")?;
+    let second = read_password_prompt("Repeat new admin password: ")?;
+    if first != second {
+        eprintln!("passwords do not match; nothing changed");
+        std::process::exit(2);
+    }
+    if first.len() < admin_auth::MIN_PASSWORD_LEN {
+        eprintln!("password too short (minimum 12 characters); nothing changed");
+        std::process::exit(2);
+    }
+    if first.len() > admin_auth::MAX_PASSWORD_LEN {
+        eprintln!("password too long; nothing changed");
+        std::process::exit(2);
+    }
+    let hash = tokio::task::spawn_blocking(move || admin_auth::hash_password(&first))
+        .await
+        .map_err(|e| e.to_string())??;
+    admin_auth::store_password_hash(&pool, &hash).await?;
+    let data_dir = admin_auth::data_dir_from_database_url(&database_url);
+    let _ = std::fs::remove_file(admin_auth::setup_code_path(&data_dir));
+    println!("Admin password set. All admin sessions have been signed out.");
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("set-admin-password") {
+        return run_admin_password_reset().await;
+    }
+    let database_url = std::env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "sqlite://retro-hub.db?mode=rwc".to_string());
+    let pool = SqlitePool::connect(&database_url).await?;
+    db::init_schema(&pool).await?;
+    admin_auth::harden_db_permissions(&database_url);
 
     let library_dir =
         std::env::var("RETRO_HUB_LIBRARY_DIR").unwrap_or_else(|_| "library".to_string());
@@ -369,6 +473,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    // Admin login (issue #118, S6): fail closed until a first
+    // password is set through the setup page. The one-time
+    // setup code lives only in a 0600 file (never logged).
+    let admin_hosts =
+        admin_auth::hosts_from_env(std::env::var("RETRO_HUB_ADMIN_HOSTS").ok().as_deref());
+    // Setup code goes next to the database (writable by the
+    // service user), never under the library root, which may
+    // be read-only to the service.
+    let data_dir = admin_auth::data_dir_from_database_url(&database_url);
+    match admin_auth::ensure_setup_code(&pool, &data_dir).await {
+        Ok(path) => {
+            if !admin_auth::password_exists(&pool).await {
+                println!(
+                    "web admin locked: no password yet. Setup code file: {} (open /admin/setup within 15 minutes)",
+                    path.display()
+                );
+            }
+        }
+        Err(e) => eprintln!("admin setup code unavailable: {e}"),
+    }
+
     let port: u16 = std::env::var("PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -387,6 +512,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             online: std::sync::Arc::new(online),
             keyless: std::sync::Arc::new(keyless),
             hash_locks: Default::default(),
+            admin: std::sync::Arc::new(admin_auth::AdminAuthState {
+                hosts: admin_hosts,
+                data_dir: data_dir.clone(),
+                ..Default::default()
+            }),
         }),
     )
     .await?;
@@ -401,11 +531,25 @@ mod tests {
 
     use super::*;
 
+    async fn seed_admin_session(pool: &SqlitePool) {
+        // Admin is gated (issue #118): tests present this session.
+        sqlx::query(
+            "INSERT OR IGNORE INTO admin_sessions (token_hash, csrf_hash, created_unix, expires_unix) \
+             VALUES (?, ?, 0, 9999999999)",
+        )
+        .bind(crate::admin_auth::sha256_hex("test-session-token"))
+        .bind(crate::admin_auth::sha256_hex("test-csrf"))
+        .execute(pool)
+        .await
+        .expect("session row");
+    }
+
     async fn test_app() -> Router {
         let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
             .await
             .expect("pool");
         db::init_schema(&pool).await.expect("schema");
+        seed_admin_session(&pool).await;
         app(AppState {
             pool,
             root: PathBuf::from("."),
@@ -415,6 +559,7 @@ mod tests {
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
+            admin: Default::default(),
         })
     }
 
@@ -549,6 +694,7 @@ mod tests {
             .expect("insert game");
         }
         let store = metadata::MetadataStore::load(&dir.join("metadata.json"));
+        seed_admin_session(&pool).await;
         let app = app(AppState {
             pool: pool.clone(),
             root: PathBuf::from("."),
@@ -558,6 +704,7 @@ mod tests {
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
+            admin: Default::default(),
         });
 
         let response = app
@@ -668,6 +815,7 @@ mod tests {
         .execute(&pool)
         .await
         .expect("insert game");
+        seed_admin_session(&pool).await;
         let app = app(AppState {
             pool,
             root: PathBuf::from("."),
@@ -683,6 +831,7 @@ mod tests {
             )),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
+            admin: Default::default(),
         });
         let response = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -731,6 +880,8 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(uri)
+                    .header("host", "127.0.0.1")
+                    .header("cookie", "rh_admin=test-session-token")
                     .body(Body::empty())
                     .expect("request"),
             )
@@ -873,6 +1024,7 @@ mod tests {
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
+            admin: Default::default(),
         });
 
         let (status, _, bytes) = get(app.clone(), &format!("/api/games/{}/detail", god.id)).await;
@@ -972,6 +1124,7 @@ mod tests {
         .expect("cache row");
 
         let matcher = keyless::KeylessMatcher::new(true, &dir.join("dats"), covers.clone());
+        seed_admin_session(&pool).await;
         let app = app(AppState {
             pool: pool.clone(),
             root: dir.clone(),
@@ -981,6 +1134,7 @@ mod tests {
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(matcher),
             hash_locks: Default::default(),
+            admin: Default::default(),
         });
 
         let (status, _, bytes) = get(app.clone(), "/api/games").await;
@@ -1016,7 +1170,7 @@ mod tests {
             "replaced keyless cover file must change cover_version"
         );
 
-        // Admin image: no token needed (read-only until S6).
+        // Admin image: session-gated since S6 (#118); get() presents the test session.
         let (status, headers, bytes) =
             get(app.clone(), &format!("/admin/games/{}/image/cover", g.id)).await;
         assert_eq!(status, StatusCode::OK);
@@ -1087,6 +1241,7 @@ mod tests {
             .await
             .expect("insert game");
         }
+        seed_admin_session(&pool).await;
         let app = app(AppState {
             pool: pool.clone(),
             root: PathBuf::from("."),
@@ -1096,6 +1251,7 @@ mod tests {
             online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
+            admin: Default::default(),
         });
 
         let (status, _, bytes) = get(app.clone(), "/api/systems").await;
@@ -1123,6 +1279,8 @@ mod tests {
                     Request::builder()
                         .method("POST")
                         .uri(uri)
+                        .header("host", "127.0.0.1")
+                        .header("cookie", "rh_admin=test-session-token")
                         .body(Body::empty())
                         .expect("request"),
                 )

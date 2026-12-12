@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+argon2 = "0.5"
 axum = "0.8"
 getrandom = "0.4"
 md-5 = "0.10"
@@ -14,6 +15,7 @@ reqwest = { version = "0.12", default-features = false, features = [
     "rustls-tls-webpki-roots",
     "json",
 ] }
+rpassword = "7"
 retro-hub-core = { path = "../core", version = "0.1.0" }
 serde.workspace = true
 serde_json.workspace = true

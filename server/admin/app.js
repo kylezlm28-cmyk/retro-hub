@@ -81,8 +81,11 @@ const S = { view: "grid", sort: "name", dir: 1, pfq: "", pq: "", sq: "", psort: 
 function ensureProviders() {
   if (PROVIDERS !== null || PROVIDERS_FAILED || PROVIDERS_INFLIGHT) return;
   PROVIDERS_INFLIGHT = true;
-  fetch("/api/admin/providers")
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error("providers " + r.status))))
+  fetch("/admin/api/providers")
+    .then((r) => {
+      if (r.status === 401) { location.href = "/admin/login"; throw new Error("unauthorized"); }
+      return r.ok ? r.json() : Promise.reject(new Error("providers " + r.status));
+    })
     .then((rows) => { PROVIDERS = Array.isArray(rows) ? rows : []; })
     .catch(() => { PROVIDERS_FAILED = true; })
     .finally(() => {
@@ -101,7 +104,7 @@ function topbar(active) {
     '<nav class="nav" aria-label="' + esc(t("nav.main")) + '">' +
     link("#/home", "home", "home") + link("#/platforms", "platforms", "grid") +
     link("#/search", "search", "search") + link("#/sources", "sources", "db") +
-    "</nav></header>";
+    '</nav><button type="button" id="logout-btn" class="logoutbtn">' + esc(t("nav.logout")) + "</button></header>";
 }
 
 function coverSlot(game, detail) {
@@ -639,6 +642,15 @@ async function loadLibrary() {
 }
 
 document.addEventListener("click", (e) => {
+  if (e.target.closest && e.target.closest("#logout-btn")) {
+    const csrf = document.cookie.split(";").map((v) => v.trim())
+      .find((v) => v.startsWith("rh_admin_csrf="));
+    fetch("/admin/api/logout", {
+      method: "POST",
+      headers: { "x-admin-csrf": csrf ? csrf.slice("rh_admin_csrf=".length) : "" },
+    }).finally(() => { location.href = "/admin/login"; });
+    return;
+  }
   if (e.target.closest && e.target.closest("[data-tablink]")) pendingPanelFocus = true;
   const el = e.target.closest("button");
   if (!el) return;

@@ -671,6 +671,7 @@ mod tests {
             online: std::sync::Arc::new(crate::providers::OnlineProvider::disabled()),
             keyless: std::sync::Arc::new(crate::keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
+            admin: Default::default(),
         };
         let app = crate::app(state);
         Fixture {
