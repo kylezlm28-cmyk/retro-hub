@@ -32,6 +32,16 @@ use crate::config::ClientConfig;
 use crate::launch;
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Pre-launch sync must not stall Play (issue #77): a black-holed
+/// server gets a short connect timeout, and the head fetch (the
+/// gatekeeper request) gets a short total timeout. A timeout
+/// falls back to the local save with the offline notice.
+pub const SYNC_CONNECT_TIMEOUT_SECS: u64 = 3;
+pub const SYNC_FETCH_TIMEOUT_SECS: u64 = 3;
+/// Local conflict backups are capped per game (issue #77):
+/// oldest first, by total size and by age.
+pub const BACKUP_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+pub const BACKUP_MAX_AGE_SECS: i64 = 30 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveNotice {
@@ -362,7 +372,91 @@ fn backup_local(
             copied += 1;
         }
     }
+    if copied > 0 {
+        // Issue #77: backups accumulate on every both-sides-changed
+        // conflict, so prune this game oldest-first to the size
+        // and age caps. The backup just written is never pruned.
+        prune_backups_with_limits(
+            backup_root,
+            game_id,
+            BACKUP_MAX_TOTAL_BYTES,
+            BACKUP_MAX_AGE_SECS,
+            now_unix(),
+            Some(&dir),
+        );
+    }
     copied
+}
+
+fn dir_total_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                total += dir_total_bytes(&path);
+            } else if let Ok(meta) = fs::metadata(&path) {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+/// Delete this game's conflict backups oldest-first while they
+/// exceed the total size cap or the age cap. Backup folders are
+/// named `<unix>-<machine>`; anything unparseable falls back to
+/// the folder's own mtime. `keep` (the backup just written) is
+/// never deleted. Returns how many folders were removed.
+fn prune_backups_with_limits(
+    backup_root: &Path,
+    game_id: i64,
+    max_total_bytes: u64,
+    max_age_secs: i64,
+    now: i64,
+    keep: Option<&Path>,
+) -> usize {
+    let game_dir = backup_root.join(game_id.to_string());
+    let Ok(entries) = fs::read_dir(&game_dir) else {
+        return 0;
+    };
+    let mut backups: Vec<(i64, PathBuf, u64)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let stamp = name
+            .split('-')
+            .next()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or_else(|| {
+                fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0)
+            });
+        let size = dir_total_bytes(&path);
+        backups.push((stamp, path, size));
+    }
+    backups.sort_by_key(|(stamp, _, _)| *stamp);
+    let mut total: u64 = backups.iter().map(|(_, _, size)| *size).sum();
+    let mut removed = 0;
+    for (stamp, path, size) in &backups {
+        if keep.is_some_and(|k| k == path) {
+            continue;
+        }
+        if (now - *stamp > max_age_secs || total > max_total_bytes)
+            && fs::remove_dir_all(path).is_ok()
+        {
+            total = total.saturating_sub(*size);
+            removed += 1;
+        }
+    }
+    removed
 }
 
 fn emit_notice(app: &AppHandle, message: &str) {
@@ -375,8 +469,17 @@ fn emit_notice(app: &AppHandle, message: &str) {
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
+    http_client_with(Duration::from_secs(10))
+}
+
+fn http_client_short() -> Result<reqwest::Client, String> {
+    http_client_with(Duration::from_secs(SYNC_FETCH_TIMEOUT_SECS))
+}
+
+fn http_client_with(total: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(SYNC_CONNECT_TIMEOUT_SECS))
+        .timeout(total)
         .build()
         .map_err(|e| format!("cannot create HTTP client: {e}"))
 }
@@ -390,7 +493,7 @@ fn saves_url(cfg: &ClientConfig, game_id: i64) -> String {
 
 /// Latest server save: `Ok(None)` when the server has none (404).
 async fn fetch_head(cfg: &ClientConfig, game_id: i64) -> Result<Option<SaveManifest>, String> {
-    let response = http_client()?
+    let response = http_client_short()?
         .get(saves_url(cfg, game_id))
         .bearer_auth(&cfg.token)
         .send()
@@ -416,8 +519,15 @@ async fn download_all(
     let client = http_client()?;
     let mut out = Vec::new();
     for (index, info) in manifest.files.iter().enumerate() {
+        // Cap before and while downloading (issue #77), like the
+        // ROM and image paths: a manifest claiming an oversize
+        // file is refused without a request, and a body that grows
+        // past the claimed size (or the hard cap) is aborted.
+        if info.size_bytes > MAX_FILE_BYTES {
+            return Err(format!("save {} is too large to download", info.name));
+        }
         let url = format!("{}/latest/{index}", saves_url(cfg, manifest.game_id));
-        let response = client
+        let mut response = client
             .get(&url)
             .bearer_auth(&cfg.token)
             .send()
@@ -429,11 +539,20 @@ async fn download_all(
                 response.status()
             ));
         }
-        let bytes = response
-            .bytes()
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
             .map_err(|e| format!("cannot read save download ({e})"))?
-            .to_vec();
+        {
+            bytes.extend_from_slice(&chunk);
+            if bytes.len() as u64 > MAX_FILE_BYTES || bytes.len() as u64 > info.size_bytes {
+                return Err(format!(
+                    "downloaded save {} is larger than the server claimed",
+                    info.name
+                ));
+            }
+        }
         out.push((info.clone(), bytes));
     }
     Ok(out)
@@ -923,5 +1042,79 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.len(), 32);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn sync_timeouts_stay_short_so_play_is_not_stalled() {
+        // Issue #77: pre-launch sync gets 3 s to connect and 3 s
+        // for the head fetch; a black-holed server must not add
+        // the old 10 s per request to Play.
+        assert_eq!(SYNC_CONNECT_TIMEOUT_SECS, 3);
+        assert_eq!(SYNC_FETCH_TIMEOUT_SECS, 3);
+    }
+
+    #[tokio::test]
+    async fn download_all_refuses_oversize_manifest_without_a_request() {
+        let cfg = ClientConfig {
+            server_url: "http://127.0.0.1:9".to_string(),
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        };
+        let manifest = SaveManifest {
+            game_id: 7,
+            machine_id: "mach-a".to_string(),
+            version: 1,
+            played_unix: 1,
+            files: vec![SaveFileInfo {
+                name: "game.srm".to_string(),
+                size_bytes: MAX_FILE_BYTES + 1,
+                sha256: "0".repeat(64),
+            }],
+        };
+        let err = download_all(&cfg, &manifest)
+            .await
+            .expect_err("oversize save must be refused before any request");
+        assert!(err.contains("too large"), "{err}");
+    }
+
+    fn make_backup(root: &Path, stamp: i64, machine: &str, bytes: usize) -> PathBuf {
+        let dir = root.join("7").join(format!("{stamp}-{machine}"));
+        fs::create_dir_all(&dir).expect("backup dir");
+        fs::write(dir.join("game.srm"), vec![b'x'; bytes]).expect("backup file");
+        dir
+    }
+
+    #[test]
+    fn backup_prune_enforces_age_and_size_oldest_first() {
+        let tmp = Tmp::new("prune");
+        let root = tmp.0.join("backups");
+        let now = 10_000;
+        // Age cap: the 100-stamp backup is older than 1000 s.
+        let ancient = make_backup(&root, 100, "mach-old", 600);
+        let mid = make_backup(&root, 9_500, "mach-mid", 600);
+        let fresh = make_backup(&root, 9_600, "mach-new", 600);
+        // Total cap 1000: after the ancient one goes by age, the
+        // remaining 1200 still exceeds it, so the next oldest
+        // (mid) goes too; fresh stays.
+        let removed = prune_backups_with_limits(&root, 7, 1_000, 1_000, now, None);
+        assert_eq!(removed, 2);
+        assert!(!ancient.exists(), "aged backup pruned");
+        assert!(!mid.exists(), "oldest over size cap pruned");
+        assert!(fresh.join("game.srm").exists(), "newest backup kept");
+    }
+
+    #[test]
+    fn backup_prune_never_removes_the_just_written_backup() {
+        let tmp = Tmp::new("prune-keep");
+        let root = tmp.0.join("backups");
+        let big_old = make_backup(&root, 100, "mach-old", 600);
+        let just_written = make_backup(&root, 9_999, "mach-new", 600);
+        // Size cap 100: both exceed it, but the just-written one
+        // is exempt this pass.
+        let removed =
+            prune_backups_with_limits(&root, 7, 100, 1_000_000, 10_000, Some(&just_written));
+        assert_eq!(removed, 1);
+        assert!(!big_old.exists());
+        assert!(just_written.join("game.srm").exists());
     }
 }
