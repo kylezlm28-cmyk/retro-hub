@@ -250,6 +250,24 @@ test("hash wording no longer implies a known-dump match (Low 5)", () => {
   assert.ok(!I18n.createTranslator("en").t("meta.verificationHint").includes("Verified only"));
 });
 
+test("searchQueryFromHash reads ?q= only on the search route (#110)", () => {
+  assert.equal(Logic.searchQueryFromHash("#/search?q=mario"), "mario");
+  assert.equal(Logic.searchQueryFromHash("#/search?q="), "");
+  assert.equal(Logic.searchQueryFromHash("#/search?q=star%20kart&x=1"), "star kart");
+  assert.equal(Logic.searchQueryFromHash("#/search"), null);
+  assert.equal(Logic.searchQueryFromHash("#/platforms?q=mario"), null);
+  assert.equal(Logic.searchQueryFromHash("#/home"), null);
+  assert.equal(Logic.searchQueryFromHash(""), null);
+});
+
+test("metadata grid keeps a gap between label and value (#110 smoke)", () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "style.css"), "utf8");
+  assert.match(css, /\.kv \{[^}]*grid-template-columns: 160px 1fr; column-gap: 16px;/, "kv label/value gap");
+  const app = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "app.js"), "utf8");
+  assert.ok(app.includes("Logic.searchQueryFromHash(location.hash)"), "search route applies ?q=");
+  assert.ok(app.includes("appliedSearchQ"), "re-renders do not re-apply ?q= over typing");
+});
+
 test("letterOf buckets titles for the letter rail", () => {
   assert.equal(Logic.letterOf("Halo-ish"), "H");
   assert.equal(Logic.letterOf("The Legend"), "L", "leading article is skipped");
