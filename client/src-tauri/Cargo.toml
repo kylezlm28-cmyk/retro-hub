@@ -26,3 +26,11 @@ tokio = { workspace = true, features = ["fs", "io-util"] }
 # Zip extraction for the Xenia auto-install (issue #5). Minimal
 # features: stored + deflate entries only, no crypto/bzip2/lzma.
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# 7z extraction for the RetroArch auto-install (issue #127): the
+# official libretro buildbot ships RetroArch and its cores bundle
+# only as .7z (LZMA2/BCJ2). Reader + writer (writer used by tests);
+# no crypto/bzip2/ppmd/zstd codecs.
+sevenz-rust2 = { version = "0.28", default-features = false, features = [
+    "compress",
+    "util",
+] }

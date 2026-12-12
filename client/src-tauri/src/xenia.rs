@@ -97,8 +97,9 @@ pub fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
 /// Strict entry-name check, independent of the host OS path rules
 /// (a zip made anywhere must not escape on Windows either): no
 /// backslashes, no absolute or drive paths, no `..`, no empty or
-/// `:`-bearing components (Windows ADS).
-fn validate_entry_name(name: &str) -> Result<PathBuf, String> {
+/// `:`-bearing components (Windows ADS). Shared with the RetroArch
+/// 7z extractor (`retroarch.rs`), which applies the same rules.
+pub(crate) fn validate_entry_name(name: &str) -> Result<PathBuf, String> {
     let reject = |why: &str| format!("unsafe zip entry {name:?}: {why}");
     if name.is_empty() {
         return Err(reject("empty name"));
