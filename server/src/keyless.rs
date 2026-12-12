@@ -29,7 +29,8 @@
 //! Outbound safety: every fetch is streamed with a hard byte cap
 //! (`MAX_IMAGE_BYTES` for covers, `MAX_JSON_BYTES` for Hasheous),
 //! never buffered whole first; Hasheous follows no redirects and
-//! thumbnails follow only same-host ones (issue #45, L9). Cover
+//! thumbnails follow only same-origin ones (issue #45, L9;
+//! scheme+host+port per issue #72). Cover
 //! bytes must sniff as a real image, cover files live under one
 //! server-owned dir named by hash (never by user input), and ROM
 //! files are only ever read. Transient failures (offline, 5xx,
@@ -567,18 +568,18 @@ fn outbound_client() -> Result<reqwest::Client, ()> {
         .map_err(|_| ())
 }
 
-/// Thumbnail client (issue #45, L9): same timeout/UA, but follows
-/// redirects only to the same host as the original URL (at most
-/// 5 hops), so a legitimate CDN 301/302 on the thumbnail host
-/// lands instead of reading as transient forever. A cross-host
-/// redirect stops here and surfaces as the 3xx response
-/// (transient at the caller, bounded by the L7 attempt cap);
-/// canonical names never leak to another host.
+/// Thumbnail client (issue #45, L9; issue #72 item 3): same
+/// timeout/UA, but follows redirects only to the same origin
+/// as the original URL (at most 5 hops), so a legitimate CDN
+/// 301/302 on the thumbnail host lands instead of reading as
+/// transient forever. A redirect to another origin stops here
+/// and surfaces as the 3xx response (transient at the caller,
+/// bounded by the L7 attempt cap); names never leak elsewhere.
 fn thumbnail_client(url: &str) -> Result<reqwest::Client, ()> {
-    let host = reqwest::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .ok_or(())?;
+    let original = reqwest::Url::parse(url).map_err(|_| ())?;
+    if original.host_str().is_none() {
+        return Err(());
+    }
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(REQUEST_TIMEOUT)
@@ -586,13 +587,26 @@ fn thumbnail_client(url: &str) -> Result<reqwest::Client, ()> {
             if attempt.previous().len() >= 5 {
                 return attempt.stop();
             }
-            match attempt.url().host_str() {
-                Some(h) if h == host.as_str() => attempt.follow(),
-                _ => attempt.stop(),
+            if redirect_same_origin(&original, attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
             }
         }))
         .build()
         .map_err(|_| ())
+}
+
+/// Whether `next` is the same origin as `original` (issue #72
+/// item 3): scheme, host and port must all match, so an
+/// https-to-http downgrade or a port change on the same host
+/// is not followed either. Default ports count as their
+/// explicit form (`https://h` == `https://h:443`).
+fn redirect_same_origin(original: &reqwest::Url, next: &reqwest::Url) -> bool {
+    original.scheme() == next.scheme()
+        && original.host_str().is_some()
+        && original.host_str() == next.host_str()
+        && original.port_or_known_default() == next.port_or_known_default()
 }
 
 /// Read a response body as a stream, aborting as soon as more than
@@ -1961,14 +1975,75 @@ mod tests {
         )
     }
 
+    /// Live second loopback listener for the issue #72 redirect
+    /// tests: counts every hit and answers 200 with PNG bytes,
+    /// so a wrongly-followed redirect is observable (a closed
+    /// port would also read as transient and hide the follow).
+    /// Returns its port, hit counter and task handle; abort the
+    /// handle when no hit is expected.
+    async fn serve_counting_png() -> (
+        u16,
+        std::sync::Arc<AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind counting png");
+        let port = listener.local_addr().expect("addr").port();
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let handle = {
+            let hits = hits.clone();
+            tokio::spawn(async move {
+                loop {
+                    let Ok((mut sock, _)) = listener.accept().await else {
+                        return;
+                    };
+                    let mut buf = [0u8; 1024];
+                    let mut req: Vec<u8> = Vec::new();
+                    loop {
+                        match sock.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => {
+                                req.extend_from_slice(&buf[..n]);
+                                if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let mut response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+                        png.len()
+                    )
+                    .into_bytes();
+                    response.extend_from_slice(&png);
+                    if sock.write_all(&response).await.is_err() {
+                        return;
+                    }
+                    let _ = sock.shutdown().await;
+                }
+            })
+        };
+        (port, hits, handle)
+    }
+
     /// Loopback redirector for the L9 tests: serves `requests`
     /// requests; any path other than `/target` answers 301 to
-    /// `http://{target_host}:{port}/target`, and `/target`
-    /// answers 200 with PNG bytes. Returns the start URL, the
-    /// PNG bytes, a hit counter, and the server task handle.
+    /// `http://{authority}/target`, and `/target` answers 200
+    /// with PNG bytes (or, when `always_redirect`, another 301
+    /// to itself, for the hop-cap loop test). `authority` is
+    /// `target_host` on this server's own port unless
+    /// `target_override` pins a full `host:port`. Returns the
+    /// start URL, the PNG bytes, a hit counter, and the server
+    /// task handle.
     async fn serve_redirector(
         requests: usize,
         target_host: &str,
+        target_override: Option<String>,
+        always_redirect: bool,
     ) -> (
         String,
         Vec<u8>,
@@ -1983,10 +2058,11 @@ mod tests {
         let port = addr.port();
         let hits = std::sync::Arc::new(AtomicUsize::new(0));
         let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let authority = target_override.unwrap_or_else(|| format!("{target_host}:{port}"));
         let handle = {
             let hits = hits.clone();
             let png = png.clone();
-            let target_host = target_host.to_string();
+            let authority = authority.clone();
             tokio::spawn(async move {
                 for _ in 0..requests {
                     let Ok((mut sock, _)) = listener.accept().await else {
@@ -2008,7 +2084,7 @@ mod tests {
                     hits.fetch_add(1, Ordering::SeqCst);
                     let text = String::from_utf8_lossy(&req);
                     let path = text.split_whitespace().nth(1).unwrap_or("");
-                    let response = if path.starts_with("/target") {
+                    let response = if path.starts_with("/target") && !always_redirect {
                         let mut r = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
                             png.len()
@@ -2018,7 +2094,7 @@ mod tests {
                         r
                     } else {
                         format!(
-                            "HTTP/1.1 301 Moved Permanently\r\nLocation: http://{target_host}:{port}/target\r\nContent-Length: 0\r\n\r\n"
+                            "HTTP/1.1 301 Moved Permanently\r\nLocation: http://{authority}/target\r\nContent-Length: 0\r\n\r\n"
                         )
                         .into_bytes()
                     };
@@ -2096,7 +2172,7 @@ mod tests {
     /// followed and lands the cover instead of reading transient.
     #[tokio::test]
     async fn thumbnail_same_host_redirect_is_followed() {
-        let (url, png, hits, server) = serve_redirector(2, "127.0.0.1").await;
+        let (url, png, hits, server) = serve_redirector(2, "127.0.0.1", None, false).await;
         match fetch_thumbnail_url(&url).await {
             ThumbOutcome::Found(bytes) => assert_eq!(bytes, png),
             ThumbOutcome::NoHit => panic!("same-host redirect must land, got NoHit"),
@@ -2115,12 +2191,23 @@ mod tests {
         );
     }
 
-    /// Issue #45, L9: a cross-host redirect is not followed; the
-    /// 3xx surfaces as transient (bounded by the L7 attempt cap)
-    /// and the target is never requested from us.
+    /// Issue #45, L9 + issue #72 item 1: a cross-host redirect
+    /// is not followed. The target is a live second listener
+    /// that must stay at zero hits, so this is a mutation guard:
+    /// with the policy changed to "always follow" the follow
+    /// lands a hit (and a Found cover) instead of landing on a
+    /// closed port, which also reads transient. The 3xx
+    /// surfaces as transient (bounded by the L7 attempt cap).
     #[tokio::test]
     async fn thumbnail_cross_host_redirect_is_not_followed() {
-        let (url, _png, hits, server) = serve_redirector(1, "localhost").await;
+        let (target_port, target_hits, target_server) = serve_counting_png().await;
+        let (url, _png, hits, server) = serve_redirector(
+            1,
+            "localhost",
+            Some(format!("localhost:{target_port}")),
+            false,
+        )
+        .await;
         match fetch_thumbnail_url(&url).await {
             ThumbOutcome::Transient => {}
             ThumbOutcome::Found(_) => {
@@ -2137,6 +2224,120 @@ mod tests {
             1,
             "only the original request, no cross-host follow"
         );
+        target_server.abort();
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "live cross-host target must stay at zero hits"
+        );
+    }
+
+    /// Issue #72 item 2: the 5-hop cap bounds a same-host
+    /// redirect loop. The loopback server would redirect up to
+    /// 20 times; the client must stop after the capped number
+    /// of requests and surface the 3xx as transient. Removing
+    /// or raising the cap shows up in the request count.
+    #[tokio::test]
+    async fn thumbnail_redirect_loop_stops_at_hop_cap() {
+        let (url, _png, hits, server) = serve_redirector(20, "127.0.0.1", None, true).await;
+        match fetch_thumbnail_url(&url).await {
+            ThumbOutcome::Transient => {}
+            ThumbOutcome::Found(_) => panic!("redirect loop must not land a cover"),
+            ThumbOutcome::NoHit => panic!("redirect loop must not read as NoHit"),
+        }
+        server.abort();
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            5,
+            "original request plus 4 follows, stopped by the 5-hop cap \
+             (previous() reaching 5), well under the 20 offered"
+        );
+    }
+
+    /// Issue #72 item 3: a same-host redirect to a different
+    /// port is a different origin and is not followed (live
+    /// second listener on the target port stays at zero hits);
+    /// the 3xx surfaces as transient.
+    #[tokio::test]
+    async fn thumbnail_same_host_different_port_redirect_is_not_followed() {
+        let (target_port, target_hits, target_server) = serve_counting_png().await;
+        let (url, _png, hits, server) = serve_redirector(
+            1,
+            "127.0.0.1",
+            Some(format!("127.0.0.1:{target_port}")),
+            false,
+        )
+        .await;
+        match fetch_thumbnail_url(&url).await {
+            ThumbOutcome::Transient => {}
+            ThumbOutcome::Found(_) => {
+                panic!("different-port redirect must not be followed")
+            }
+            ThumbOutcome::NoHit => panic!("different-port redirect must not read as NoHit"),
+        }
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("redirector finishes")
+            .expect("redirector task");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "only the original request, no different-port follow"
+        );
+        target_server.abort();
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "live different-port target must stay at zero hits"
+        );
+    }
+
+    /// Issue #72 item 3 (pure matrix): same-origin means
+    /// scheme AND host AND port all match; an https-to-http
+    /// downgrade, a scheme upgrade, a host change or a port
+    /// change each break it, while default ports match their
+    /// explicit form.
+    #[test]
+    fn redirect_same_origin_requires_scheme_host_and_port() {
+        let url = |s: &str| reqwest::Url::parse(s).expect("url");
+        let original = url("https://example.com/a/b.png");
+        assert!(redirect_same_origin(
+            &original,
+            &url("https://example.com/other.png")
+        ));
+        assert!(redirect_same_origin(
+            &original,
+            &url("https://example.com:443/other.png")
+        ));
+        assert!(!redirect_same_origin(
+            &original,
+            &url("http://example.com/other.png")
+        ));
+        assert!(!redirect_same_origin(
+            &original,
+            &url("https://cdn.example.com/other.png")
+        ));
+        assert!(!redirect_same_origin(
+            &original,
+            &url("https://example.com:8443/other.png")
+        ));
+        let plain = url("http://127.0.0.1:8080/a.png");
+        assert!(redirect_same_origin(
+            &plain,
+            &url("http://127.0.0.1:8080/b.png")
+        ));
+        assert!(!redirect_same_origin(
+            &plain,
+            &url("https://127.0.0.1:8080/b.png")
+        ));
+        assert!(!redirect_same_origin(
+            &plain,
+            &url("http://127.0.0.1:9090/b.png")
+        ));
+        assert!(!redirect_same_origin(
+            &plain,
+            &url("http://localhost:8080/b.png")
+        ));
     }
 
     #[tokio::test]
