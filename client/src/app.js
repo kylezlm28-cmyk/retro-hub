@@ -208,6 +208,7 @@ const updateDetailEl = document.getElementById("update-detail");
 const updateCheckBtn = document.getElementById("update-check");
 const updateDownloadBtn = document.getElementById("update-download");
 const updateShowBtn = document.getElementById("update-show");
+const updateBtn = document.getElementById("update-btn");
 // Last available update candidate + verified download (issue #35,
 // slice 1). The installer is never run by this page.
 let updateCandidate = null;
@@ -1356,7 +1357,7 @@ function goHome() {
 
 // The icons above the shelf. While one has the focus the shelf keeps
 // its place but loses its outline (CSS).
-const topItems = () => [systemBtn, profileBtn, settingsBtn].filter((b) => !b.hidden);
+const topItems = () => [systemBtn, profileBtn, updateBtn, settingsBtn].filter((b) => !b.hidden);
 const topIndex = () => topItems().indexOf(document.activeElement);
 
 // R5 mock menus share the same library and simulated commands as the selection preview.
@@ -1871,16 +1872,22 @@ function renderUpdateStatus(status) {
     updateNotesEl.textContent = notes;
     updateNotesEl.hidden = !notes;
     updateDownloadBtn.hidden = false;
+    updateBtn.hidden = false;
+    updateBtn.dataset.state = "available";
+    updateBtn.setAttribute("aria-label",
+      "Update available: version " + status.candidate.version + ". Open Settings to download it");
   } else if (status.state === "current") {
     updateCandidate = null;
     updateStateEl.textContent = "Up to date";
     updateNotesEl.textContent = "";
     updateNotesEl.hidden = true;
     updateDownloadBtn.hidden = true;
+    updateBtn.hidden = true;
   } else {
     updateCandidate = null;
     updateStateEl.textContent = "Couldn't check";
     updateDownloadBtn.hidden = true;
+    updateBtn.hidden = true;
   }
 }
 
@@ -1902,11 +1909,24 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
   updateProgressEl.value = 0;
   updateDetailEl.hidden = false;
   updateDetailEl.textContent = "Downloading…";
-  const result = await invoke("download_update", {
-    tag: updateCandidate.tag,
-    installerName: updateCandidate.installerName,
-  });
+  updateBtn.dataset.state = "busy";
+  let result;
+  try {
+    result = await invoke("download_update", {
+      tag: updateCandidate.tag,
+      installerName: updateCandidate.installerName,
+    });
+  } catch (e) {
+    // Keep the real refusal readable in the pane (issue #88),
+    // stop the progress bar, and restore the available icon.
+    updateProgressEl.hidden = true;
+    updateDetailEl.textContent = "Could not download or verify: " + e;
+    updateBtn.dataset.state = "available";
+    throw e;
+  }
   downloadedUpdate = result;
+  updateBtn.dataset.state = "done";
+  updateBtn.setAttribute("aria-label", "Update downloaded and verified. Open Settings.");
   updateProgressEl.value = 100;
   updateDetailEl.textContent =
     "Downloaded and checksum-verified. Installer: " + result.path +
@@ -1921,20 +1941,13 @@ updateShowBtn.addEventListener("click", () => runMenuAction(updateShowBtn, async
   menuFeedback("Opened the folder with the verified installer.");
 }, "Could not open the folder.", "Opening folder…", true));
 
-// Silent startup check (once): fail-open, and only an available
-// update speaks up — and only when no other notice is showing.
+// Silent startup check (once): fail-open. An available update
+// only lights the top-bar icon (issue #88) — home is never
+// blocked by a full-screen takeover again.
 async function checkForUpdateAtStartup() {
   try {
     const status = await invoke("check_for_update");
     renderUpdateStatus(status);
-    if (status.state === "available" && status.candidate && noticeEl.hidden) {
-      showNotice(
-        "Update available",
-        "Version " + status.candidate.version + " is ready to download in Settings.",
-        "Open Settings",
-        openSettings
-      );
-    }
   } catch { /* offline or broken feed: open and play normally */ }
 }
 
@@ -2295,6 +2308,7 @@ if (listen) {
 noticeBtn.addEventListener("click", playCurrent);
 emptyRefreshBtn.addEventListener("click", () => { if (!playing) refreshGames(); });
 settingsBtn.addEventListener("click", openSettings);
+updateBtn.addEventListener("click", () => openMenu("about"));
 profileBtn.addEventListener("click", () => openMenu("profile"));
 backBtn.addEventListener("click", goBack);
 systemBtn.addEventListener("click", () => { if (!busy) navigate("systems", "back"); });

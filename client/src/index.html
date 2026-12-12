@@ -38,6 +38,10 @@
         </div>
         <div id="top-right">
           <p id="status" role="status"></p>
+          <button id="update-btn" class="top-btn icon update-btn" type="button" tabindex="-1" aria-label="Update available" data-state="available" hidden>
+            <svg class="update-arrow" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14" /></svg>
+            <svg class="update-check" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M4.5 12.5l5 5L19.5 7" /></svg>
+          </button>
           <button id="settings-btn" class="top-btn icon" type="button" tabindex="-1" aria-label="Settings">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="stroke" cx="12" cy="12" r="3.2" /><path class="stroke" d="M10.3 3h3.4l.5 2.6 1.7.7 2.2-1.5 2.4 2.4-1.5 2.2.7 1.7 2.6.5v3.4l-2.6.5-.7 1.7 1.5 2.2-2.4 2.4-2.2-1.5-1.7.7-.5 2.6h-3.4l-.5-2.6-1.7-.7-2.2 1.5-2.4-2.4 1.5-2.2-.7-1.7L1.7 15v-3.4l2.6-.5.7-1.7-1.5-2.2 2.4-2.4 2.2 1.5 1.7-.7z" transform="translate(.6 -.6) scale(.95)" /></svg><span>Settings</span>
           </button>
@@ -187,7 +191,6 @@
             <section class="menu-pane" data-pane="about" aria-labelledby="panel-about" hidden>
               <header class="pane-head"><h3 id="panel-about">About</h3><span class="status-chip">Preview</span></header>
               <div class="menu-rows">
-                <div class="menu-row read-only"><span>Client</span><span class="row-value">Retro Hub</span></div>
                 <div class="menu-row read-only"><span>App version</span><span class="row-value" id="update-current-version">…</span></div>
                 <div class="menu-row read-only"><span>Update</span><span class="row-value" id="update-state">Not checked yet</span></div>
                 <div class="menu-row read-only"><span>Mode</span><span class="row-value">Sample library</span></div>
@@ -201,7 +204,7 @@
                 <button type="button" class="menu-action" id="update-download" hidden>Download update</button>
                 <button type="button" class="menu-action" id="update-show" hidden>Show downloaded installer</button>
               </div>
-              <p class="pane-note">Retro Hub never installs an update by itself. After a download passes its checksum, open the folder and run the installer yourself when you're ready. These test builds are unsigned, so Windows may show a warning.</p>
+              <p class="pane-note" id="update-disclaimer">Retro Hub never installs an update by itself. Test builds are unsigned, so Windows may warn.</p>
             </section>
             <p class="menu-help" id="menu-help" role="status"></p>
           </div>
