@@ -7,8 +7,10 @@
 //! before touching the archive, and extract into a staging folder
 //! under the app's own emulators folder, renamed into place. A
 //! previous managed folder is parked aside first and its saves,
-//! states and retroarch.cfg are restored into the new install —
-//! never deleted (#129 review).
+//! states and system/ are merged per file (the archive ships
+//! saves/ and states/ empty) and its retroarch.cfg restored into
+//! the new install; the parked folder is deleted only when empty
+//! (#129 review).
 //!
 //! Nothing the user already has is ever overwritten: an existing
 //! usable install is used as-is and nothing is downloaded, and
@@ -40,7 +42,6 @@ use std::sync::OnceLock;
 
 use tokio::io::AsyncWriteExt;
 
-use crate::cache;
 use crate::launch::{self, RETROARCH_EXE};
 use crate::xenia;
 
@@ -419,9 +420,99 @@ fn extract_7z_cores(
     }
 }
 
-/// Items in a previous managed install that belong to the
-/// player, not to the archive: restored into a fresh install.
-const PRESERVED_ITEMS: [&str; 3] = ["saves", "states", "retroarch.cfg"];
+/// Folders in a previous managed install that belong to the
+/// player, not to the archive (the real archive ships `saves/`
+/// and `states/` empty, and a user may drop BIOS files in
+/// `system/`): merged per file into a fresh install (#129 review).
+const PRESERVED_DIRS: [&str; 3] = ["saves", "states", "system"];
+
+/// Move every entry of `src_dir` whose name is absent in
+/// `dst_dir` into it, recursing into subfolders present on both
+/// sides. Entries present on both sides stay where they are (in
+/// the parked folder) — nothing is ever overwritten.
+fn merge_dir_entries(src_dir: &Path, dst_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(src_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        let dst = dst_dir.join(entry.file_name());
+        if !dst.exists() {
+            let _ = std::fs::rename(&src, &dst);
+        } else if src.is_dir() && dst.is_dir() {
+            merge_dir_entries(&src, &dst);
+        }
+    }
+}
+
+/// Whether `dir` holds nothing at any depth (only empty folders).
+fn is_empty_tree(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries
+        .flatten()
+        .all(|e| e.path().is_dir() && is_empty_tree(&e.path()))
+}
+
+/// Restore the player's files from a parked previous install into
+/// `final_dir`: `saves/`, `states/` and `system/` merged per file
+/// (the archive ships the first two empty, so a whole-folder move
+/// would lose the player's progress — #129 HIGH), and
+/// `retroarch.cfg` moved when the new install has none. The
+/// parked folder is removed only when nothing remains in it;
+/// when in doubt it is kept, untouched (#129 MEDIUM).
+fn merge_preserved(aside: &Path, final_dir: &Path) {
+    for name in PRESERVED_DIRS {
+        let src_dir = aside.join(name);
+        if !src_dir.is_dir() {
+            continue;
+        }
+        let dst_dir = final_dir.join(name);
+        let _ = std::fs::create_dir_all(&dst_dir);
+        merge_dir_entries(&src_dir, &dst_dir);
+    }
+    let src_cfg = aside.join("retroarch.cfg");
+    let dst_cfg = final_dir.join("retroarch.cfg");
+    if src_cfg.is_file() && !dst_cfg.exists() {
+        if let Some(p) = dst_cfg.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let _ = std::fs::rename(&src_cfg, &dst_cfg);
+    }
+    if is_empty_tree(aside) {
+        let _ = std::fs::remove_dir_all(aside);
+    } else {
+        eprintln!(
+            "retroarch: keeping the replaced folder {} with files the new install does not have",
+            aside.display()
+        );
+    }
+}
+
+/// Merge any parked previous installs back into the managed
+/// folder. Runs at the start of every install (i.e. on the next
+/// Play after a crash mid-swap), so a swap interrupted between
+/// the renames still ends with the player's saves in place.
+pub fn restore_parked(emulators_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(emulators_dir) else {
+        return;
+    };
+    let mut parked: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(".retroarch-old"))
+        })
+        .collect();
+    parked.sort();
+    let final_dir = managed_dir(emulators_dir);
+    for aside in &parked {
+        merge_preserved(aside, &final_dir);
+    }
+}
 
 /// First unused `.retroarch-old-<version>[-n]` folder name beside
 /// the managed folder. An existing folder is never reused or
@@ -465,24 +556,7 @@ fn replace_managed_dir(final_dir: &Path, extracted_root: &Path) -> Result<(), St
         let _ = std::fs::rename(&aside, final_dir);
         return Err(format!("cannot move RetroArch into place: {e}"));
     }
-    for name in PRESERVED_ITEMS {
-        let src = aside.join(name);
-        let dst = final_dir.join(name);
-        if src.exists() && !dst.exists() {
-            if let Some(p) = dst.parent() {
-                let _ = std::fs::create_dir_all(p);
-            }
-            let _ = std::fs::rename(&src, &dst);
-        }
-    }
-    if cache::folder_has_save_files(&aside) || aside.join("retroarch.cfg").exists() {
-        eprintln!(
-            "retroarch: keeping the replaced folder {} with its save files",
-            aside.display()
-        );
-    } else {
-        let _ = std::fs::remove_dir_all(&aside);
-    }
+    merge_preserved(&aside, &final_dir);
     Ok(())
 }
 
@@ -500,6 +574,9 @@ pub async fn install(
     // paths below are shared, and the usable check must be
     // re-taken under the lock so a racing Play downloads nothing.
     let _install_guard = lock_install().await;
+    // A previous install that crashed mid-swap left a parked
+    // folder behind: merge the player's files back first (#129).
+    restore_parked(emulators_dir);
     let Some(core_file) = launch::retroarch_core_for_system(system_id) else {
         return Err(format!(
             "no emulator is configured for system {system_id} yet"
@@ -850,21 +927,27 @@ mod tests {
             .collect()
     }
 
-    /// #129 review (MEDIUM): reinstalling over our own managed
-    /// folder (exe missing, saves present) must restore saves,
-    /// states and retroarch.cfg into the new install, byte-equal.
+    /// #129 review (HIGH): the real archive ships empty saves/
+    /// and states/, so the restore must merge per file into those
+    /// existing folders — a whole-folder restore would leave the
+    /// player starting with no progress.
     #[test]
-    fn reinstall_restores_saves_states_and_config() {
+    fn reinstall_merges_saves_into_the_archives_empty_folders() {
         let base = tmpdir("replace");
         let final_dir = base.join("retroarch");
         std::fs::create_dir_all(final_dir.join("saves")).expect("saves");
         std::fs::create_dir_all(final_dir.join("states")).expect("states");
+        std::fs::create_dir_all(final_dir.join("system")).expect("system");
         std::fs::write(final_dir.join("saves/Game.srm"), b"save-progress").expect("srm");
         std::fs::write(final_dir.join("states/Game.state"), b"state-progress").expect("state");
+        std::fs::write(final_dir.join("system/gba_bios.bin"), b"bios").expect("bios");
         std::fs::write(final_dir.join("retroarch.cfg"), b"user config").expect("cfg");
         std::fs::write(final_dir.join("old.dll"), b"old").expect("old dll");
+        // A staging install shaped like the real archive: empty
+        // saves/ and states/ already present.
         let extracted = base.join("staging/RetroArch-Win64");
-        std::fs::create_dir_all(&extracted).expect("extracted");
+        std::fs::create_dir_all(extracted.join("saves")).expect("empty saves");
+        std::fs::create_dir_all(extracted.join("states")).expect("empty states");
         std::fs::write(extracted.join("retroarch.exe"), b"new exe").expect("exe");
 
         replace_managed_dir(&final_dir, &extracted).expect("replace");
@@ -876,11 +959,16 @@ mod tests {
         assert_eq!(
             std::fs::read(final_dir.join("saves/Game.srm")).expect("srm after"),
             b"save-progress",
-            "saves restored byte-identical"
+            "save merged into the existing saves/ byte-identical"
         );
         assert_eq!(
             std::fs::read(final_dir.join("states/Game.state")).expect("state after"),
             b"state-progress"
+        );
+        assert_eq!(
+            std::fs::read(final_dir.join("system/gba_bios.bin")).expect("bios after"),
+            b"bios",
+            "system/ merged the same way"
         );
         assert_eq!(
             std::fs::read(final_dir.join("retroarch.cfg")).expect("cfg after"),
@@ -888,15 +976,23 @@ mod tests {
             "user config restored"
         );
         assert!(!final_dir.join("old.dll").exists(), "old binaries replaced");
-        assert!(aside_dirs(&base).is_empty(), "nothing left parked");
+        // The parked folder still holds old.dll (not shipped by the
+        // new install in this fixture): when in doubt it is kept.
+        let parked = aside_dirs(&base);
+        assert_eq!(parked.len(), 1, "parked folder kept: {parked:?}");
+        assert!(parked[0].join("old.dll").exists());
+        assert!(
+            !parked[0].join("saves/Game.srm").exists(),
+            "the save moved, it was not copied"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// When the new install already has a saves folder, the old
-    /// folder is kept aside untouched instead of being deleted:
-    /// its saves survive on disk either way.
+    /// Per-file merge: a save whose name is absent in the new
+    /// saves/ joins the saves already there; the emptied parked
+    /// folder is then removed.
     #[test]
-    fn reinstall_keeps_aside_when_restore_target_exists() {
+    fn reinstall_merges_new_saves_beside_existing_ones() {
         let base = tmpdir("replace-keep");
         let final_dir = base.join("retroarch");
         std::fs::create_dir_all(final_dir.join("saves")).expect("saves");
@@ -908,32 +1004,28 @@ mod tests {
 
         replace_managed_dir(&final_dir, &extracted).expect("replace");
 
-        assert!(
-            final_dir.join("saves/Other.srm").exists(),
-            "new install in place"
-        );
-        let parked = aside_dirs(&base);
         assert_eq!(
-            parked.len(),
-            1,
-            "old folder parked, not deleted: {parked:?}"
-        );
-        assert_eq!(
-            std::fs::read(parked[0].join("saves/Game.srm")).expect("parked srm"),
+            std::fs::read(final_dir.join("saves/Game.srm")).expect("merged srm"),
             b"precious",
-            "parked saves byte-identical"
+            "old save merged beside the new one"
+        );
+        assert!(final_dir.join("saves/Other.srm").exists(), "new save kept");
+        assert!(
+            aside_dirs(&base).is_empty(),
+            "parked folder empty after the merge, so removed"
         );
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// A previous folder with no saves and no config is the only
-    /// case the parked folder may be removed.
+    /// #129 review (MEDIUM): user files outside saves/states/
+    /// system/ (here assets/) are never deleted with the parked
+    /// folder; it is kept whole.
     #[test]
-    fn reinstall_removes_only_a_plain_old_folder() {
+    fn reinstall_keeps_parked_folder_holding_user_files() {
         let base = tmpdir("replace-plain");
         let final_dir = base.join("retroarch");
         std::fs::create_dir_all(final_dir.join("assets")).expect("assets");
-        std::fs::write(final_dir.join("assets/old.bin"), b"old").expect("old");
+        std::fs::write(final_dir.join("assets/old.bin"), b"user file").expect("old");
         let extracted = base.join("staging/RetroArch-Win64");
         std::fs::create_dir_all(&extracted).expect("extracted");
         std::fs::write(extracted.join("retroarch.exe"), b"new exe").expect("exe");
@@ -941,7 +1033,51 @@ mod tests {
         replace_managed_dir(&final_dir, &extracted).expect("replace");
 
         assert!(final_dir.join("retroarch.exe").exists());
-        assert!(aside_dirs(&base).is_empty(), "plain old folder removed");
+        let parked = aside_dirs(&base);
+        assert_eq!(parked.len(), 1, "parked folder kept: {parked:?}");
+        assert_eq!(
+            std::fs::read(parked[0].join("assets/old.bin")).expect("parked file"),
+            b"user file"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A crash mid-swap leaves a parked folder beside a new,
+    /// usable install: the merge at the next install start puts
+    /// the player's saves, system files and config back.
+    #[test]
+    fn restore_parked_merges_a_crashed_swap() {
+        let base = tmpdir("restore-parked");
+        let emu = base.clone();
+        let final_dir = managed_dir(&emu);
+        std::fs::create_dir_all(final_dir.join("saves")).expect("empty saves");
+        std::fs::create_dir_all(final_dir.join("states")).expect("empty states");
+        std::fs::write(final_dir.join("retroarch.exe"), b"new exe").expect("exe");
+        let parked = emu.join(".retroarch-old-1.22.2");
+        std::fs::create_dir_all(parked.join("saves")).expect("parked saves");
+        std::fs::create_dir_all(parked.join("system")).expect("parked system");
+        std::fs::write(parked.join("saves/Game.srm"), b"save-progress").expect("srm");
+        std::fs::write(parked.join("system/gba_bios.bin"), b"bios").expect("bios");
+        std::fs::write(parked.join("retroarch.cfg"), b"user config").expect("cfg");
+
+        restore_parked(&emu);
+
+        assert_eq!(
+            std::fs::read(final_dir.join("saves/Game.srm")).expect("srm restored"),
+            b"save-progress"
+        );
+        assert_eq!(
+            std::fs::read(final_dir.join("system/gba_bios.bin")).expect("bios restored"),
+            b"bios"
+        );
+        assert_eq!(
+            std::fs::read(final_dir.join("retroarch.cfg")).expect("cfg restored"),
+            b"user config"
+        );
+        assert!(
+            aside_dirs(&base).is_empty(),
+            "emptied parked folder removed"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
