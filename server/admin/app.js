@@ -45,7 +45,9 @@ const P = {
   hashico: '<path d="M9 4 7 20M17 4l-2 16M4.5 9h16M4 15h16"/>',
 };
 // Recognizable provider glyphs (prototype PROVIDER_ICONS, issue #92).
-const PROVIDER_ICONS = { thegamesdb: "db", libretro: "image", igdb: "gamepad", screenscraper: "scan", wikidata: "globe", hasheous: "hashico" };
+// Only providers the server endpoint really reports (slice B):
+// wikidata, libretro thumbnails, hasheous.
+const PROVIDER_ICONS = { libretro: "image", wikidata: "globe", hasheous: "hashico" };
 const ico = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + P[n] + "</svg>";
 const esc = Logic.esc;
 const $ = (s, r = document) => r.querySelector(s);
@@ -507,7 +509,7 @@ function mediaItemsHTML(detail) {
 }
 function provenanceHTML(detail) {
   if (!detail || !detail.provenance) return "";
-  const fields = ["genre", "year", "developer", "description", "cover", "art"];
+  const fields = ["title", "genre", "year", "developer", "description", "cover", "art"];
   const rows = fields.map((f) =>
     kvRow("prov." + f, chipText(detail.provenance[f] || t("meta.noSource"))),
   ).join("");

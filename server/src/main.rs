@@ -1503,6 +1503,7 @@ mod tests {
         assert_eq!(detail["game"]["title"], "Fixed Name");
         assert_eq!(detail["provenance"]["genre"], "manual");
         assert_eq!(detail["provenance"]["year"], "manual");
+        assert_eq!(detail["provenance"]["title"], "manual");
         // Hash state untouched by the override: still honestly deferred.
         assert_eq!(detail["verification"]["state"], "unverified");
 

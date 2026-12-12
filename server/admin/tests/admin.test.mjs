@@ -36,6 +36,8 @@ test("EN and pt-BR tables carry exactly the same keys, none empty", () => {
   const { t } = I18n.createTranslator("pt-BR");
   assert.equal(t("platforms.title"), "Plataformas");
   assert.equal(t("cover.image"), "Imagem de capa");
+  assert.equal(t("prov.title"), "Título");
+  assert.equal(I18n.createTranslator("en").t("prov.title"), "Title");
   assert.equal(I18n.createTranslator("en").t("platforms.title"), "Platforms");
   assert.equal(I18n.createTranslator("fr").t("platforms.title"), "Platforms", "unknown lang falls back to en");
 });

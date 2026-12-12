@@ -36,6 +36,10 @@ pub struct ProviderStatus {
 /// absent is never reported as filled or verified.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct FieldProvenance {
+    /// Only ever "manual": no provider rewrites the scanned
+    /// title, so absence means the scan-derived title stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,7 +135,17 @@ pub(crate) fn detail_extras(
                 None
             }
         };
+    // Image provenance/media only claim a file that really
+    // resolves now: a sidecar entry whose file is gone fills
+    // nothing, and neither does an evicted keyless cover/art.
+    let sidecar_cover = state.metadata.image_path(&game.rel_path, "cover").is_some();
+    let sidecar_art = state.metadata.image_path(&game.rel_path, "art").is_some();
+    let keyless_cover = keyless_row.is_some_and(|r| state.keyless.cover_file_ok(r));
+    let keyless_art = keyless_row.is_some_and(|r| state.keyless.art_file_ok(r));
     let provenance = FieldProvenance {
+        title: manual
+            .is_some_and(|o| o.title.is_some())
+            .then(|| "manual".to_string()),
         genre: text_source(
             manual.is_some_and(|o| o.genre.is_some()),
             sidecar.is_some_and(|e| e.genre.is_some()),
@@ -158,27 +172,29 @@ pub(crate) fn detail_extras(
         ),
         cover: if manual_cover_present {
             Some("manual".to_string())
-        } else if sidecar.is_some_and(|e| e.cover.is_some()) {
+        } else if sidecar_cover {
             Some("sidecar".to_string())
-        } else if keyless_row.is_some_and(|r| state.keyless.cover_file_ok(r)) {
+        } else if keyless_cover {
             keyless_source.clone()
         } else {
             None
         },
-        art: if sidecar.is_some_and(|e| e.art.is_some()) {
+        // Art follows the same sources as the cover, including
+        // the keyless background art (#138): previously only a
+        // sidecar art was reported, so libretro-sourced art
+        // showed no source and media said absent.
+        art: if sidecar_art {
             Some("sidecar".to_string())
+        } else if keyless_art {
+            keyless_source.clone()
         } else {
             None
         },
     };
 
-    // Media reports only files that really resolve on disk now:
-    // a sidecar cover entry whose file is gone is not present,
-    // and neither is a keyless cover evicted from the store.
-    let cover_present = manual_cover_present
-        || state.metadata.image_path(&game.rel_path, "cover").is_some()
-        || keyless_row.is_some_and(|r| state.keyless.cover_file_ok(r));
-    let art_present = state.metadata.image_path(&game.rel_path, "art").is_some();
+    // Media reports only files that really resolve on disk now.
+    let cover_present = manual_cover_present || sidecar_cover || keyless_cover;
+    let art_present = sidecar_art || keyless_art;
     let media = vec![
         MediaItem {
             kind: "cover".to_string(),
@@ -205,13 +221,11 @@ pub(crate) fn detail_extras(
 pub fn provider_statuses(state: &AppState) -> Vec<ProviderStatus> {
     let online = state.online.enabled();
     let keyless = state.keyless.enabled();
-    let not_wired = |id: &str, name: &str| ProviderStatus {
-        id: id.to_string(),
-        name: name.to_string(),
-        enabled: false,
-        keyed: false,
-        status: "Not wired up on this server".to_string(),
-    };
+    // Only providers that really exist in this codebase are
+    // listed: Wikidata (online text facts), Libretro thumbnails
+    // (covers and background art) and Hasheous (hash lookup),
+    // the last two behind the one keyless matcher. Services
+    // with no implementation here are not advertised at all.
     vec![
         ProviderStatus {
             id: "wikidata".to_string(),
@@ -230,7 +244,7 @@ pub fn provider_statuses(state: &AppState) -> Vec<ProviderStatus> {
             enabled: keyless,
             keyed: false,
             status: if keyless {
-                "Enabled via keyless matching; no key needed".to_string()
+                "Enabled via keyless matching (covers and art); no key needed".to_string()
             } else {
                 "Disabled (set RETRO_HUB_METADATA_KEYLESS=1 to enable)".to_string()
             },
@@ -246,9 +260,6 @@ pub fn provider_statuses(state: &AppState) -> Vec<ProviderStatus> {
                 "Disabled (set RETRO_HUB_METADATA_KEYLESS=1 to enable)".to_string()
             },
         },
-        not_wired("thegamesdb", "TheGamesDB"),
-        not_wired("igdb", "IGDB"),
-        not_wired("screenscraper", "ScreenScraper"),
     ]
 }
 
@@ -1105,17 +1116,13 @@ mod tests {
             assert_eq!(by_id(id)["enabled"], true, "{id}");
             assert_eq!(by_id(id)["keyed"], false, "{id}");
         }
+        // Only providers that exist in the code are listed:
+        // services never implemented here are not advertised.
+        assert_eq!(list.len(), 3, "wikidata, libretro, hasheous only: {list:?}");
         for id in ["thegamesdb", "igdb", "screenscraper"] {
-            let entry = by_id(id);
-            assert_eq!(entry["enabled"], false, "{id} is not wired up");
-            assert_eq!(entry["keyed"], false, "{id}");
             assert!(
-                entry["status"]
-                    .as_str()
-                    .expect("status")
-                    .contains("Not wired"),
-                "{id}: {}",
-                entry["status"]
+                list.iter().all(|e| e["id"] != id),
+                "{id} has no implementation and must not be listed"
             );
         }
         let (status, _, _) = get(&app, Method::POST, "/admin/api/providers".to_string()).await;
@@ -1186,6 +1193,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn detail_sidecar_cover_with_missing_file_claims_no_source() {
+        // Slice-B honesty fix: a sidecar entry naming a cover
+        // file that is not on disk fills no cover provenance
+        // and no present media (text fields still count).
+        let tmp = Tmp::new("detail-sidecar-missing");
+        let root = tmp.path().join("library");
+        let game_rel = "snes/Game.sfc";
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join(game_rel), b"rom-bytes").expect("rom");
+        let meta_dir = tmp.path().join("meta");
+        std::fs::create_dir_all(&meta_dir).expect("meta dir");
+        std::fs::write(
+            meta_dir.join("metadata.json"),
+            format!(r#"{{"{game_rel}": {{"genre": "RPG", "cover": "covers/gone.jpg", "art": "art/gone.png"}}}}"#),
+        )
+        .expect("sidecar");
+        let p = pool().await;
+        let gid = insert_game(&p, game_rel, 9, 100, None, "deferred").await;
+        let app = app(
+            p,
+            root,
+            crate::metadata::MetadataStore::load(&meta_dir.join("metadata.json")),
+            crate::providers::OnlineProvider::disabled(),
+            crate::keyless::KeylessMatcher::disabled(),
+        )
+        .await;
+        let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(v["provenance"]["genre"], "sidecar");
+        let prov = v["provenance"].as_object().expect("provenance");
+        assert!(
+            prov.get("cover").is_none(),
+            "missing cover file fills nothing: {prov:?}"
+        );
+        assert!(
+            prov.get("art").is_none(),
+            "missing art file fills nothing: {prov:?}"
+        );
+        let media = v["media"].as_array().expect("media array");
+        assert_eq!(media[0]["present"], false);
+        assert_eq!(media[1]["present"], false);
+    }
+
+    #[tokio::test]
     async fn detail_deferred_is_unverified_and_invents_nothing() {
         let tmp = Tmp::new("detail-deferred");
         let root = tmp.path().join("library");
@@ -1204,7 +1255,15 @@ mod tests {
         let (status, _, v) = get(&app, Method::GET, format!("/api/games/{gid}/detail")).await;
         assert_eq!(status, StatusCode::OK);
         let prov = v["provenance"].as_object().expect("provenance");
-        for field in ["genre", "year", "developer", "description", "cover", "art"] {
+        for field in [
+            "title",
+            "genre",
+            "year",
+            "developer",
+            "description",
+            "cover",
+            "art",
+        ] {
             assert!(prov.get(field).is_none(), "{field} must stay absent");
         }
         assert_eq!(v["verification"]["state"], "unverified");
@@ -1298,11 +1357,15 @@ mod tests {
         let p = pool().await;
         let gid = insert_game(&p, "Game.sfc", 10, 4242, None, "deferred").await;
         // Fresh keyless row for this exact file (size+mtime match,
-        // empty DAT fingerprint, a hit not a miss).
+        // empty DAT fingerprint, a hit not a miss), with stored
+        // background art beside it (image #138).
+        let covers_dir = tmp.path().join("covers");
+        std::fs::create_dir_all(&covers_dir).expect("covers dir");
+        std::fs::write(covers_dir.join("art.png"), b"art-bytes").expect("art file");
         sqlx::query(
             "INSERT INTO metadata_cache (rel_path, canonical_name, source, genre, developer, \
-             size_bytes, modified_unix, fetched_unix, dat_fingerprint, cover_pending) \
-             VALUES ('Game.sfc', 'Canon Game', 'Hasheous', 'Shooter', 'Keyless Dev', 10, 4242, 1700000000, '', 0)",
+             size_bytes, modified_unix, fetched_unix, dat_fingerprint, cover_pending, art_file) \
+             VALUES ('Game.sfc', 'Canon Game', 'Hasheous', 'Shooter', 'Keyless Dev', 10, 4242, 1700000000, '', 0, 'art.png')",
         )
         .execute(&p)
         .await
@@ -1333,6 +1396,19 @@ mod tests {
                 .is_none(),
             "description from nowhere stays absent"
         );
+        // Keyless background art reports its source and present
+        // media, like a keyless cover does.
+        assert_eq!(v["provenance"]["art"], "Hasheous");
+        let media = v["media"].as_array().expect("media");
+        assert_eq!(media[1]["kind"], "art");
+        assert_eq!(media[1]["present"], true);
+        assert_eq!(media[1]["path"], format!("/api/games/{gid}/image/art"));
+        // No manual title correction: title provenance stays absent.
+        assert!(v["provenance"]
+            .as_object()
+            .expect("prov")
+            .get("title")
+            .is_none());
     }
 
     #[tokio::test]
