@@ -131,7 +131,9 @@ pub fn xenia_args(target: &Path, profile: &Path) -> Vec<String> {
 pub fn retroarch_core_for_system(system_id: &str) -> Option<&'static str> {
     match system_id {
         "snes" => Some("snes9x_libretro.dll"),
-        "gba" => Some("mgba_libretro.dll"),
+        // mGBA covers the whole Game Boy family (issue #119):
+        // one already-installed core, no new download source.
+        "gba" | "gb" | "gbc" => Some("mgba_libretro.dll"),
         _ => None,
     }
 }
@@ -715,6 +717,8 @@ mod tests {
             Some("snes9x_libretro.dll")
         );
         assert_eq!(retroarch_core_for_system("gba"), Some("mgba_libretro.dll"));
+        assert_eq!(retroarch_core_for_system("gb"), Some("mgba_libretro.dll"));
+        assert_eq!(retroarch_core_for_system("gbc"), Some("mgba_libretro.dll"));
         assert_eq!(retroarch_core_for_system("xbox360"), None);
         assert_eq!(retroarch_core_for_system("ps2"), None);
 

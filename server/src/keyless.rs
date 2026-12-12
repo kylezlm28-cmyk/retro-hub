@@ -102,12 +102,14 @@ const HASHEOUS_LOOKUP: &str = "https://hasheous.org/api/v1/Lookup/ByHash";
 const THUMBNAILS_BASE: &str = "https://raw.githubusercontent.com/libretro-thumbnails";
 
 /// system_id -> libretro-thumbnails repository (verified by repo
-/// existence check, 2026-12-11). Systems not listed get no
-/// thumbnail fallback.
+/// existence check, 2026-12-11; Game Boy/Color added 2026-12-12,
+/// issue #119). Systems not listed get no thumbnail fallback.
 fn thumbnail_repo(system_id: &str) -> Option<&'static str> {
     match system_id {
         "snes" => Some("Nintendo_-_Super_Nintendo_Entertainment_System"),
         "gba" => Some("Nintendo_-_Game_Boy_Advance"),
+        "gb" => Some("Nintendo_-_Game_Boy"),
+        "gbc" => Some("Nintendo_-_Game_Boy_Color"),
         "xbox360" => Some("Microsoft_-_Xbox_360"),
         _ => None,
     }
@@ -1696,6 +1698,12 @@ mod tests {
         assert!(thumbnail_url("gba", "Mario (USA).gba")
             .expect("gba")
             .contains("Nintendo_-_Game_Boy_Advance"));
+        assert!(thumbnail_url("gb", "Tetris (World).gb")
+            .expect("gb")
+            .contains("Nintendo_-_Game_Boy/"));
+        assert!(thumbnail_url("gbc", "Zelda (USA).gbc")
+            .expect("gbc")
+            .contains("Nintendo_-_Game_Boy_Color"));
         assert!(thumbnail_url("xbox360", "Halo (USA).iso")
             .expect("x360")
             .contains("Microsoft_-_Xbox_360"));

@@ -20,9 +20,9 @@
 
 **Works today**
 
-- Server scans a ROM folder at startup into SQLite (Xbox 360, SNES
-  and Game Boy Advance layouts), hashing small files and deferring
-  large ones.
+- Server scans a ROM folder at startup into SQLite (Xbox 360, SNES,
+  Game Boy, Game Boy Color and Game Boy Advance layouts), hashing
+  small files and deferring large ones.
 - Read-only admin UI (platforms, game grid, per-game overview,
   files and metadata) in English and Brazilian Portuguese, picked
   from the browser language or with `?lang=en` / `?lang=pt-BR`.

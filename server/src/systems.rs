@@ -44,7 +44,23 @@ const GBA: SystemDef = SystemDef {
     folder_file_prefixes: &[],
 };
 
-pub const SYSTEMS: &[SystemDef] = &[XBOX360, SNES, GBA];
+const GB: SystemDef = SystemDef {
+    id: "gb",
+    name: "Game Boy",
+    extensions: &["gb"],
+    folder_files: &[],
+    folder_file_prefixes: &[],
+};
+
+const GBC: SystemDef = SystemDef {
+    id: "gbc",
+    name: "Game Boy Color",
+    extensions: &["gbc"],
+    folder_files: &[],
+    folder_file_prefixes: &[],
+};
+
+pub const SYSTEMS: &[SystemDef] = &[XBOX360, SNES, GBA, GB, GBC];
 
 pub fn system_for_extension<'a>(systems: &'a [SystemDef], ext: &str) -> Option<&'a SystemDef> {
     systems
@@ -97,6 +113,8 @@ mod tests {
     fn other_systems_match_their_extensions() {
         assert_eq!(system_for_extension(SYSTEMS, "sfc").unwrap().id, "snes");
         assert_eq!(system_for_extension(SYSTEMS, "gba").unwrap().id, "gba");
+        assert_eq!(system_for_extension(SYSTEMS, "gb").unwrap().id, "gb");
+        assert_eq!(system_for_extension(SYSTEMS, "GBC").unwrap().id, "gbc");
         assert!(system_for_extension(SYSTEMS, "zip").is_none());
         assert!(system_for_extension(SYSTEMS, "txt").is_none());
     }

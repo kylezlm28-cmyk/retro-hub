@@ -416,6 +416,7 @@ test("preview mock saves: uncached games have none, like the real command (#108)
   const mock = js.slice(js.indexOf('case "list_game_saves"'), js.indexOf('case "install_xenia"'));
   assert.ok(mock.includes("game.cached !== true"), "mock returns no saves for an uncached game");
   assert.ok(mock.includes('game.system_id !== "snes" && game.system_id !== "gba"'), "mock samples stay RetroArch-only");
+  assert.ok(mock.includes('game.system_id !== "gb" && game.system_id !== "gbc"'), "mock samples cover GB/GBC (#119)");
 });
 
 test("OSK legend: adaptive Done glyphs and the Space keycap (#81, #108)", () => {
@@ -497,4 +498,17 @@ test("save-conflict dialog blocks Play and rides the central movers (#6 slice 2)
   // other PC's on the server, this PC's in the local backups.
   assert.ok(html.includes("an unpicked save from the other PC stays on the server"), "kept-copy wording");
   assert.ok(!html.includes("stays on the server and in this PC's backups"), "old both-places wording gone");
+});
+
+test("Game Boy and Game Boy Color on the selection screen, typeset fallback (#119)", () => {
+  assert.ok(js.includes('gb: { name: "Game Boy", maker: "Nintendo", year: 1989, aspect: 1.11'), "GB SYSTEM_INFO entry");
+  assert.ok(js.includes('gbc: { name: "Game Boy Color", maker: "Nintendo", year: 1998, aspect: 1.11'), "GBC SYSTEM_INFO entry");
+  assert.ok(js.includes('gb: ["#20261c", "#8a9a7b"]'), "GB stage room");
+  assert.ok(js.includes('gbc: ["#2b2110", "#c9a94f"]'), "GBC stage room");
+  assert.ok(js.includes('system_id: "gb"') && js.includes('system_id: "gbc"'), "preview mock carries GB/GBC games");
+  // No new trademark cutout ships with #119: GB/GBC stay on the
+  // typeset stage fallback until the art license is decided.
+  const controllers = js.slice(js.indexOf("const CONTROLLERS = {"), js.indexOf("function stageFallback"));
+  assert.ok(!controllers.includes("controllers/gb.png") && !controllers.includes("controllers/gbc.png"), "no GB/GBC cutout shipped");
+  assert.ok(controllers.includes("controllers/gba.png"), "existing cutouts untouched");
 });
