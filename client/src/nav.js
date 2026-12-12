@@ -234,7 +234,34 @@
     return settings.musicOn ? settings.musicVolume / 100 : 0;
   }
 
+  // Control hints (issue #81): which legend family the last
+  // deliberate input used. A connected but idle controller never
+  // overrides the keyboard or mouse; only deliberate pad input
+  // (a pressed button or a stick past the deadzone, which app.js
+  // reports as last="gamepad") switches to pad hints, and the
+  // layout comes from the first connected pad. Unknown layouts
+  // fall back to "generic" (the Xbox-style glyphs, which match
+  // the button positions pollGamepad assumes), and with no pad
+  // connected the fallback is "keyboard".
+  function padLayout(pad) {
+    if (!pad) return "generic";
+    const id = String(pad.id || "").toLowerCase();
+    if (/playstation|dualsense|dualshock|wireless controller|sony/.test(id)) return "playstation";
+    if (/xbox|xinput|microsoft/.test(id)) return "xbox";
+    return "generic";
+  }
+
+  function hintMode(input) {
+    const state = input || {};
+    const pads = (state.pads || []).filter((p) => p && p.connected !== false);
+    if (state.last === "keyboard" || state.last === "mouse") return state.last;
+    if (state.last === "gamepad") return pads.length ? padLayout(pads[0]) : "keyboard";
+    return pads.length ? padLayout(pads[0]) : "keyboard";
+  }
+
   const RetroNav = {
+    padLayout,
+    hintMode,
     clampIndex,
     move,
     tileColorIndex,

@@ -252,6 +252,33 @@ test("loadErrorCopy phrases the actionable states in pairing words only", () => 
   assert.equal(RetroNav.loadErrorCopy(null), null);
 });
 
+test("padLayout names PlayStation and Xbox pads, generic otherwise (#81)", () => {
+  assert.equal(RetroNav.padLayout({ id: "Wireless Controller (STANDARD GAMEPAD Vendor: 054c)" }), "playstation");
+  assert.equal(RetroNav.padLayout({ id: "DualSense Wireless Controller" }), "playstation");
+  assert.equal(RetroNav.padLayout({ id: "Xbox 360 Controller (XInput STANDARD GAMEPAD)" }), "xbox");
+  assert.equal(RetroNav.padLayout({ id: "Some Arcade Stick", mapping: "standard" }), "generic", "unknown layout falls back");
+  assert.equal(RetroNav.padLayout(null), "generic");
+  assert.equal(RetroNav.padLayout({}), "generic");
+});
+
+test("hintMode follows the last deliberate input, never an idle pad (#81)", () => {
+  const ps = { id: "DualSense", connected: true };
+  const xb = { id: "Xbox Controller", connected: true };
+  // No deliberate input yet: a connected pad names the hints, else keyboard.
+  assert.equal(RetroNav.hintMode({ last: null, pads: [ps] }), "playstation");
+  assert.equal(RetroNav.hintMode({ last: null, pads: [] }), "keyboard");
+  // Keyboard/mouse win over a connected but idle controller.
+  assert.equal(RetroNav.hintMode({ last: "keyboard", pads: [ps] }), "keyboard");
+  assert.equal(RetroNav.hintMode({ last: "mouse", pads: [xb] }), "mouse");
+  // Deliberate pad input uses the first connected pad's layout.
+  assert.equal(RetroNav.hintMode({ last: "gamepad", pads: [ps, xb] }), "playstation");
+  assert.equal(RetroNav.hintMode({ last: "gamepad", pads: [xb] }), "xbox");
+  assert.equal(RetroNav.hintMode({ last: "gamepad", pads: [{ id: "Mystery", connected: true }] }), "generic");
+  // Unplug while gamepad was last: fall back to keyboard, not a stale layout.
+  assert.equal(RetroNav.hintMode({ last: "gamepad", pads: [null, { id: "DualSense", connected: false }] }), "keyboard");
+  assert.equal(RetroNav.hintMode({}), "keyboard");
+});
+
 test("gamepad edge detection and stick hysteresis", () => {
   const up = (idxs) => idxs.map((i) => ({ pressed: i }));
   assert.equal(RetroNav.edgePressed(up([0]), up([0, 1]), 1), true);

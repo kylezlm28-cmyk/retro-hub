@@ -1358,6 +1358,30 @@ button.menu-row .row-value { margin-left: auto; }
    (circle + letter stroke; pill for the shoulders), 40u tall. */
 .console-legend svg.pad-svg { width: calc(var(--u) * 40); height: calc(var(--u) * 40); flex: none; display: block; }
 .console-legend svg.pad-svg.shoulder { width: calc(var(--u) * 60); }
+/* Adaptive hints (issue #81): body[data-input-mode] follows the last
+   deliberate input (app.js). Before any input both families show.
+   PlayStation glyphs replace the Xbox-style ones in that mode;
+   keyboard/mouse hide pad glyphs; pad modes hide keyboard keycaps.
+   On mouse, confirm items show a Click glyph instead of Enter. */
+.console-legend .pad-hint { display: inline-flex; align-items: center; flex: none; }
+.console-legend .ps-hint, .console-legend .mouse-hint { display: none; }
+.console-legend .mouse-hint svg.pad-svg { width: calc(var(--u) * 28); height: calc(var(--u) * 28); }
+body[data-input-mode="playstation"] .ps-hint { display: inline-flex; }
+body[data-input-mode="playstation"] .xbox-hint { display: none; }
+body[data-input-mode="keyboard"] .pad-hint,
+body[data-input-mode="mouse"] .pad-hint { display: none; }
+body[data-input-mode="playstation"] .kbd-hint,
+body[data-input-mode="xbox"] .kbd-hint,
+body[data-input-mode="generic"] .kbd-hint { display: none; }
+body[data-input-mode="mouse"] .mouse-hint { display: inline-flex; }
+body[data-input-mode="mouse"] .legend-item.has-mouse .kbd-hint { display: none; }
+/* Keyboard glyphs as keycaps: rounder corners, heavier bottom edge. */
+.console-legend .kbd-hint { display: inline-flex; align-items: center; gap: calc(8 * var(--u)); }
+.console-legend .kbd-hint kbd { border-radius: calc(8 * var(--u)); border-bottom-width: calc(3 * var(--u)); background: rgb(0 0 0 / .34); border-color: rgb(255 255 255 / .5); }
+/* Mouse hover feedback on cards and rows (issue #81). */
+.box:hover .box-clip { outline: calc(var(--u) * 3) solid rgb(255 255 255 / .65); outline-offset: calc(var(--u) * 3); }
+.stage-item:hover { opacity: .95; }
+.menu-row:hover, .category:hover { background: var(--menu-row); }
 
 .menu-avatar {
   display: grid;
