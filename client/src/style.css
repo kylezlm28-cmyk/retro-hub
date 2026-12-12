@@ -279,7 +279,7 @@ body {
 
 .box::after {
   inset: calc(var(--u) * -11);
-  border: calc(var(--u) * 5) solid #ffffff;
+  border: calc(var(--u) * 3) solid #ffffff;
 }
 
 .box.focused::before,
@@ -1290,7 +1290,10 @@ button.menu-row .row-value { margin-left: auto; }
   background: var(--menu-room);
   border: 1px solid var(--menu-edge);
 }
-.menu-action.primary { background: #c8e1d4; border-color: #c8e1d4; color: var(--menu-focus-ink); }
+/* Round 10: the primary action (Pair with server) stays dark until
+   focused, then turns solid white. */
+.menu-action.primary { background: var(--menu-room); border-color: var(--menu-edge); color: var(--menu-ink); }
+.menu-action.primary:focus { background: #ffffff; border-color: #ffffff; color: var(--menu-focus-ink); }
 .menu-action[aria-disabled="true"] { opacity: .65; cursor: wait; }
 .menu-help {
   position: absolute;
@@ -1351,6 +1354,10 @@ button.menu-row .row-value { margin-left: auto; }
   font: inherit;
   line-height: 1;
 }
+/* Round 10 pad glyphs: one SVG drawing per controller button
+   (circle + letter stroke; pill for the shoulders), 40u tall. */
+.console-legend svg.pad-svg { width: calc(var(--u) * 40); height: calc(var(--u) * 40); flex: none; display: block; }
+.console-legend svg.pad-svg.shoulder { width: calc(var(--u) * 60); }
 
 .menu-avatar {
   display: grid;
@@ -1410,10 +1417,15 @@ button.menu-row .row-value { margin-left: auto; }
   background: var(--menu-surface);
 }
 .dialog-panel h2 { margin-bottom: calc(18 * var(--u)); }
-#osk-value { margin-bottom: calc(18 * var(--u)); background: var(--menu-room); border: 1px solid var(--menu-edge); }
+/* Round 10 OSK: rounder panel, field and keys; the legend of the
+   screen below hides while the keyboard is open. */
+#osk .dialog-panel { border-radius: calc(var(--u) * 18); }
+#osk-value { margin-bottom: calc(18 * var(--u)); background: var(--menu-room); border: 1px solid var(--menu-edge); border-radius: calc(var(--u) * 12); }
+body:has(#osk:not([hidden])) .stage-legend,
+body:has(#osk:not([hidden])) .menu-legend { visibility: hidden; }
 #osk .osk-key {
   border: 1px solid var(--menu-edge);
-  border-radius: calc(6 * var(--u));
+  border-radius: calc(var(--u) * 12);
   height: calc(67 * var(--u));
   background: var(--menu-row);
 }
@@ -1438,6 +1450,8 @@ button.menu-row:focus,
   outline: calc(2 * var(--u)) solid var(--menu-focus);
   outline-offset: calc(3 * var(--u));
 }
+/* Round 10 unified ring on the on-screen keyboard: 3u white outside. */
+#osk .osk-key:focus { outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 3); }
 button.menu-row:focus .row-value { color: #344940; }
 @media (forced-colors: active) {
   #topbar .top-btn:focus, .category:focus, button.menu-row:focus, .menu-action:focus,
@@ -1552,7 +1566,6 @@ button.menu-row:focus .row-value { color: #344940; }
 #screen-systems .stage-legend > span:first-child { color: #fff; font-size: calc(var(--u) * 34); font-weight: 700; }
 #app:has(#topbar .top-btn:focus) .stage-legend { visibility: hidden; }
 .stage-legend kbd { background: rgb(0 0 0 / .34); border-color: rgb(255 255 255 / .5); min-width: calc(var(--u) * 48); min-height: calc(var(--u) * 48); border-radius: calc(var(--u) * 8); }
-.stage-legend kbd.key-a { border-radius: 50%; width: calc(var(--u) * 48); padding: 0; border-width: 2px; border-color: #fff; }
 .stage-legend kbd.arrows { min-width: calc(var(--u) * 48); padding: 0; }
 .stage-legend kbd.arrows svg { width: calc(var(--u) * 22); height: calc(var(--u) * 22); fill: currentColor; }
 /* Top bar on the picker: inside the title-safe area (R7c). */

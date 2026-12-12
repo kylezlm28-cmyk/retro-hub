@@ -67,8 +67,38 @@ test("no visible UI text names a token", () => {
 
 test("picker legend says LB/RB Browse (same action as the arrows), never Switch (#32 Low2)", () => {
   const systems = html.slice(html.indexOf('id="screen-systems"'), html.indexOf('id="screen-library"'));
-  assert.ok(systems.includes("<kbd>LB</kbd><kbd>RB</kbd> Browse"), "LB/RB share the Browse label");
+  assert.ok(systems.includes('aria-label="LB"'), "LB is an SVG shoulder glyph");
+  assert.ok(systems.includes('aria-label="RB"'), "RB is an SVG shoulder glyph");
+  assert.ok(systems.includes("Browse"), "LB/RB share the Browse label");
+  assert.ok(!systems.includes("<kbd>LB</kbd>"), "no text LB key");
   assert.ok(!systems.includes("Switch"), "no separate Switch promise");
+});
+
+test("legends use SVG pad glyphs for controller buttons, text keys stay for the keyboard (#79 slice 1)", () => {
+  for (const label of ["A", "B", "X", "Y"]) {
+    assert.ok(html.includes(`class="pad-svg"`) && html.includes(`aria-label="${label}"`), `${label} pad glyph`);
+    assert.ok(!html.includes(`<kbd>${label}</kbd>`), `no text ${label} key in a legend`);
+  }
+  assert.ok(html.includes('class="pad-svg shoulder"'), "shoulder pill glyphs");
+  // Keyboard alternatives remain visible next to the pad glyphs.
+  for (const key of ["<kbd>Enter</kbd>", "<kbd>Esc</kbd>", "<kbd>R</kbd>", "<kbd>Backspace</kbd>", "<kbd>Menu</kbd>"]) {
+    assert.ok(html.includes(key), `${key} keyboard hint kept`);
+  }
+  // Y still refreshes in this slice: the legend must not promise
+  // Downloads before the Downloads screen exists (#79 slice 3).
+  assert.ok(html.includes("</svg><kbd>R</kbd> Refresh"), "Y glyph pairs with R Refresh");
+});
+
+test("Round 10 presentation tokens: glyph size, OSK corners, hidden legend, Pair button, focus ring (#79 slice 1)", () => {
+  assert.ok(css.includes(".console-legend svg.pad-svg { width: calc(var(--u) * 40);"), "40u pad glyphs");
+  assert.ok(css.includes(".console-legend svg.pad-svg.shoulder { width: calc(var(--u) * 60); }"), "60u shoulder pills");
+  assert.ok(css.includes("#osk .dialog-panel { border-radius: calc(var(--u) * 18); }"), "18u OSK panel");
+  assert.ok(css.includes("border-radius: calc(var(--u) * 12);"), "12u OSK field/keys");
+  assert.ok(css.includes('body:has(#osk:not([hidden])) .stage-legend'), "underlying legend hides under the OSK");
+  assert.ok(css.includes(".menu-action.primary {"), "primary button rule");
+  assert.ok(css.includes(".menu-action.primary:focus { background: #ffffff;"), "Pair button solid only when focused");
+  assert.ok(css.includes("#osk .osk-key:focus { outline: calc(var(--u) * 3) solid #ffffff;"), "3u OSK focus ring");
+  assert.ok(css.includes("border: calc(var(--u) * 3) solid #ffffff;"), "3u shelf focus frame");
 });
 
 test("no preview badge remains in the shipped client (#66)", () => {
