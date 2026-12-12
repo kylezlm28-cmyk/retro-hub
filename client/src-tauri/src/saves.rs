@@ -260,6 +260,97 @@ pub fn snapshot(retroarch_dir: &Path, target: &Path) -> Snapshot {
     out
 }
 
+/// One local save file as the read-only options sheet shows it
+/// (issue #105): name, size and date only. Metadata comes from
+/// `fs::metadata`; save contents are never read here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSaveFile {
+    pub name: String,
+    pub size_bytes: u64,
+    pub mtime_unix: i64,
+}
+
+/// The game's save files that exist on this PC right now, newest
+/// first (ties by name, so the order is stable). Read-only: this
+/// never creates, writes or deletes anything (issue #105), unlike
+/// the sync paths above which snapshot file contents.
+pub fn local_saves_for(retroarch_dir: &Path, target: &Path) -> Vec<LocalSaveFile> {
+    let mut out = Vec::new();
+    for (name, path) in candidate_files(retroarch_dir, target) {
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        out.push(LocalSaveFile {
+            name,
+            size_bytes: meta.len(),
+            mtime_unix: meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+        });
+    }
+    out.sort_by(|a, b| {
+        b.mtime_unix
+            .cmp(&a.mtime_unix)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
+}
+
+/// The file Play would hand the emulator for a cached game,
+/// found by looking inside its cache folder: the same priority
+/// as `launch::pick_launch_target` (an extracted `default.xex`,
+/// else the first disc image, else the first file), without
+/// needing the manifest. The `.last_used` marker Play leaves in
+/// the folder is not a game file. Read-only.
+pub fn cached_launch_target(cache_root: &Path, game_id: i64) -> Option<PathBuf> {
+    let dir = cache_root.join(game_id.to_string());
+    let mut files = Vec::new();
+    collect_game_files(&dir, 0, &mut files);
+    let base = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    files
+        .iter()
+        .find(|p| base(p) == "default.xex")
+        .or_else(|| {
+            files.iter().find(|p| {
+                let b = base(p);
+                b.ends_with(".iso") || b.ends_with(".xex")
+            })
+        })
+        .or_else(|| files.first())
+        .cloned()
+}
+
+fn collect_game_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    // Cache game folders are shallow (manifest paths); cap the
+    // walk so a hostile or stray tree cannot loop forever.
+    if depth > 8 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            collect_game_files(&path, depth + 1, out);
+        } else if path.is_file() && path.file_name().map(|n| n != ".last_used").unwrap_or(true) {
+            out.push(path);
+        }
+    }
+}
+
 fn hashes(snapshot: &Snapshot) -> BTreeMap<String, String> {
     snapshot
         .iter()
@@ -1101,6 +1192,141 @@ mod tests {
         assert!(!ancient.exists(), "aged backup pruned");
         assert!(!mid.exists(), "oldest over size cap pruned");
         assert!(fresh.join("game.srm").exists(), "newest backup kept");
+    }
+
+    fn set_mtime(path: &Path, secs: i64) {
+        use std::fs::FileTimes;
+        let t = UNIX_EPOCH + Duration::from_secs(secs as u64);
+        let f = fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open for set_times");
+        f.set_times(FileTimes::new().set_modified(t))
+            .expect("set mtime");
+    }
+
+    fn tree_state(root: &Path) -> Vec<(String, Vec<u8>, i64)> {
+        fn walk(dir: &Path, out: &mut Vec<(String, Vec<u8>, i64)>) {
+            let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+                .expect("read_dir")
+                .flatten()
+                .map(|e| e.path())
+                .collect();
+            paths.sort();
+            for p in paths {
+                if p.is_dir() {
+                    walk(&p, out);
+                } else {
+                    let mtime = fs::metadata(&p)
+                        .expect("meta")
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+                    out.push((
+                        p.to_string_lossy().into_owned(),
+                        fs::read(&p).expect("read"),
+                        mtime,
+                    ));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if root.exists() {
+            walk(root, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn local_saves_lists_existing_files_newest_first_with_sizes() {
+        let tmp = Tmp::new("local-list");
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::create_dir_all(ra.join("states")).expect("states dir");
+        fs::write(ra.join("saves/game.srm"), b"12345").expect("srm");
+        fs::write(ra.join("states/game.state"), b"12").expect("state");
+        set_mtime(&ra.join("saves/game.srm"), 1_000);
+        set_mtime(&ra.join("states/game.state"), 2_000);
+        let target = tmp.0.join("cache/7/game.sfc");
+        let saves = local_saves_for(&ra, &target);
+        assert_eq!(
+            saves,
+            vec![
+                LocalSaveFile {
+                    name: "game.state".to_string(),
+                    size_bytes: 2,
+                    mtime_unix: 2_000,
+                },
+                LocalSaveFile {
+                    name: "game.srm".to_string(),
+                    size_bytes: 5,
+                    mtime_unix: 1_000,
+                },
+            ]
+        );
+        assert_eq!(saves.len(), 2, "count is the list length");
+    }
+
+    #[test]
+    fn local_saves_for_missing_folders_is_empty_and_creates_nothing() {
+        let tmp = Tmp::new("local-missing");
+        let ra = tmp.0.join("no-such-retroarch");
+        let target = tmp.0.join("cache/7/game.sfc");
+        assert!(local_saves_for(&ra, &target).is_empty());
+        assert!(!ra.exists(), "listing must not create the saves folders");
+        assert!(!tmp.0.join("cache").exists());
+    }
+
+    #[test]
+    fn local_saves_listing_modifies_nothing() {
+        // Issue #105: the list/count command is read-only. The
+        // whole tree (paths, bytes, mtimes) must be identical
+        // before and after listing, with no new files anywhere.
+        let tmp = Tmp::new("local-readonly");
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::create_dir_all(ra.join("states")).expect("states dir");
+        fs::write(ra.join("saves/game.srm"), b"save-bytes").expect("srm");
+        fs::write(ra.join("states/game.state.auto"), b"state-bytes").expect("state");
+        set_mtime(&ra.join("saves/game.srm"), 1_700_000_000);
+        set_mtime(&ra.join("states/game.state.auto"), 1_700_000_100);
+        let cache_root = tmp.0.join("cache");
+        let game_dir = cache_root.join("7");
+        fs::create_dir_all(&game_dir).expect("game dir");
+        fs::write(game_dir.join("game.sfc"), b"rom").expect("rom");
+        fs::write(game_dir.join(".last_used"), b"1700000000").expect("marker");
+        let before = tree_state(&tmp.0);
+        let target = cached_launch_target(&cache_root, 7).expect("target");
+        let saves = local_saves_for(&ra, &target);
+        assert_eq!(saves.len(), 2);
+        assert_eq!(tree_state(&tmp.0), before, "nothing was modified");
+    }
+
+    #[test]
+    fn cached_launch_target_uses_play_priority_and_skips_the_marker() {
+        let tmp = Tmp::new("target-pick");
+        let root = tmp.0.join("cache");
+        let dir = root.join("9/sub");
+        fs::create_dir_all(&dir).expect("game dir");
+        fs::write(dir.join("notes.txt"), b"n").expect("notes");
+        fs::write(dir.join("game.iso"), b"i").expect("iso");
+        fs::write(root.join("9/.last_used"), b"1").expect("marker");
+        assert_eq!(
+            cached_launch_target(&root, 9).expect("iso target"),
+            dir.join("game.iso")
+        );
+        fs::write(dir.join("default.xex"), b"x").expect("xex");
+        assert_eq!(
+            cached_launch_target(&root, 9).expect("xex target"),
+            dir.join("default.xex")
+        );
+        // Only the marker: no game file, no target.
+        fs::create_dir_all(root.join("10")).expect("empty dir");
+        fs::write(root.join("10/.last_used"), b"1").expect("marker");
+        assert_eq!(cached_launch_target(&root, 10), None);
+        assert_eq!(cached_launch_target(&root, 404), None);
     }
 
     #[test]

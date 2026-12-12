@@ -78,7 +78,10 @@ test("picker legend says LB/RB Browse (same action as the arrows), never Switch 
 });
 
 test("legends use SVG pad glyphs for controller buttons, text keys stay for the keyboard (#79 slice 1)", () => {
-  for (const label of ["A", "B", "X", "Y"]) {
+  // X left this list when X became the keyboard twin of the pad
+  // X button in the library legend (#105): its keycap is a real
+  // keyboard hint now, like Enter/Esc/R below.
+  for (const label of ["A", "B", "Y"]) {
     assert.ok(html.includes(`class="pad-svg"`) && html.includes(`aria-label="${label}"`), `${label} pad glyph`);
   }
   // A/B pad buttons have no keyboard keycaps (Enter/Esc serve);
@@ -89,7 +92,7 @@ test("legends use SVG pad glyphs for controller buttons, text keys stay for the 
   }
   assert.ok(html.includes('class="pad-svg shoulder"'), "shoulder pill glyphs");
   // Keyboard alternatives remain visible next to the pad glyphs.
-  for (const key of ["<kbd>Enter</kbd>", "<kbd>Esc</kbd>", "<kbd>R</kbd>", "<kbd>Backspace</kbd>", "<kbd>Menu</kbd>"]) {
+  for (const key of ["<kbd>Enter</kbd>", "<kbd>Esc</kbd>", "<kbd>R</kbd>", "<kbd>Backspace</kbd>", "<kbd>Menu</kbd>", "<kbd>X</kbd>"]) {
     assert.ok(html.includes(key), `${key} keyboard hint kept`);
   }
   // Y still refreshes in this slice: the legend must not promise
@@ -128,9 +131,8 @@ test("library legend is live and promises only existing bindings (#79 slice 2)",
   assert.ok(lib.includes('aria-label="Cross"'), "library legend uses the adaptive glyphs");
   assert.ok(lib.includes("> Downloads</span>") || lib.includes(" Downloads</span>"), "Y Downloads wording (#104)");
   assert.ok(lib.includes("<kbd>R</kbd> Refresh"), "library legend keeps R Refresh (#104)");
-  for (const promised of ["Options"]) {
-    assert.ok(!lib.includes(">" + promised + "<") && !lib.includes(" " + promised + "</span>"), `no ${promised} promise before its slice`);
-  }
+  // Both formerly-promised bindings are real now (#104 Y, #105 X),
+  // so the no-promise loop is gone entirely.
   assert.ok(js.includes('mine ? "Downloading" : failed ? "Try again"'), "A label follows job/failure state");
   assert.ok(js.includes('here ? "Play" : "Download"'), "A label follows local/server state");
   assert.ok(js.includes('box-chip "'), "cover chips built in renderShelf");
@@ -321,5 +323,59 @@ test("Downloads screen is wired: Y opens, R only refreshes, actions ride the mov
   assert.ok(js.includes('event.key === "r" || event.key === "R"'), "keyboard R still refreshes");
   // The launch view stays modal over Downloads too.
   assert.ok(js.includes("RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)") && js.includes("void openDownloads();"), "openDownloads guards on the launch view");
+});
+
+test("game options sheet (X): rows, disabled remove, read-only saves, no delete anywhere (#105)", () => {
+  const sheet = html.slice(html.indexOf('id="options-sheet"'), html.indexOf('<script src="nav.js">'));
+  assert.ok(sheet.includes('role="dialog" aria-modal="true"'), "sheet is a modal dialog");
+  assert.ok(sheet.includes('id="opt-play"') && sheet.includes('id="opt-saves"') && sheet.includes('id="opt-info"'), "Play/Saves/Information rows exist");
+  assert.ok(sheet.includes('id="opt-saves-count"'), "Saves row carries the count slot");
+  // Remove from this device is present but disabled, with its note.
+  assert.ok(/<button id="opt-remove"[^>]*disabled/.test(sheet), "remove row is disabled");
+  assert.ok(sheet.includes("Not available yet"), "plain not-available note on remove");
+  // Nothing in the sheet deletes: no Delete/Delete-save control at all.
+  assert.ok(!sheet.includes("Delete"), "no delete wording or button in the sheet");
+  assert.ok(sheet.includes("read-only"), "saves view says read-only");
+  assert.ok(sheet.includes('id="saves-list"') && sheet.includes('id="saves-empty"'), "saves list + empty state");
+  // Library legend gained the real X Options binding.
+  const lib = html.slice(html.indexOf('id="screen-library"'), html.indexOf('id="notice"'));
+  assert.ok(lib.includes('aria-label="X"') && lib.includes("> Options</span>"), "library legend X Options item");
+  assert.ok(lib.includes("<kbd>X</kbd>"), "keyboard X hint");
+  // Wiring: keyboard X and pad button 2 open it; the sheet is modal
+  // for direction/activate/back and Tab; counts come from the
+  // read-only Rust list and land on the facts line after Size.
+  assert.ok(js.includes('openOptionsForFocused()'), "open entry point wired");
+  assert.ok(js.includes("padPrevButtons, pad.buttons, 2)"), "pad X (button 2) wired");
+  assert.ok(js.includes('invoke("list_game_saves", { gameId: game.id })'), "read-only Rust list call");
+  assert.ok(js.includes('case "list_game_saves"'), "preview mock serves the same command");
+  assert.ok(js.includes("if (optionsOpen) { moveOptionsFocus(dir); return; }"), "direction enters the sheet");
+  assert.ok(js.includes("trapDialog(event, optionsFocusable())"), "Tab traps in the sheet");
+  assert.ok(js.includes('here && saveCounts[game.id] > 0 ? ["Saves", RetroNav.saveCountText(saveCounts[game.id])] : null'), "facts line shows the count only when known and local");
+  assert.ok(js.includes("RetroNav.gameInformationRows(game, {"), "information rows go through the tested helper");
+  assert.ok(css.includes(".options-panel"), "sheet panel styling");
+  assert.ok(css.includes(".option-row:disabled"), "disabled remove styling");
+  assert.ok(css.includes("body:has(#options-sheet:not([hidden])) .library-legend"), "library legend hides under the sheet");
+});
+
+test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", () => {
+  // X means cancel/clear on the Downloads screen: the pad branch
+  // for that sits before the options branch and owns button 2
+  // while Downloads is open; the options opener also refuses
+  // while Downloads is open (keyboard X included).
+  const dlX = js.indexOf('downloadsOpen && RetroNav.edgePressed(padPrevButtons, pad.buttons, 2)');
+  const optX = js.indexOf("openOptionsForFocused();\n    }\n    // Y opens Downloads");
+  assert.ok(dlX >= 0 && optX > dlX, "pad X: Downloads cancel/clear branch comes first");
+  assert.ok(js.includes("!downloadsOpen) {\n      openOptionsForFocused();"), "pad X options branch excludes the Downloads screen");
+  const openOpt = js.slice(js.indexOf("function openOptionsForFocused()"), js.indexOf("function closeOptionsSheet()"));
+  assert.ok(openOpt.includes("downloadsOpen"), "openOptionsForFocused refuses over Downloads");
+  // Y opens Downloads, never over the options sheet: the open
+  // guard and the pad condition both exclude an open sheet, and
+  // pad Y still never refreshes (#104: R is the only refresh).
+  const openDl = js.slice(js.indexOf("async function openDownloads()"), js.indexOf("function closeDownloads()"));
+  assert.ok(openDl.includes("optionsOpen"), "openDownloads refuses over the options sheet");
+  assert.ok(js.includes("!downloadsOpen && !optionsOpen) {\n      void openDownloads();"), "pad Y excludes the open sheet");
+  assert.ok(!/buttons, 3\)[^\n]*\n\s*refreshGames\(\)/.test(js), "pad Y does not refresh");
+  // Save sizes read in KB/MB, not raw bytes (#105 QA Low).
+  assert.ok(js.includes('if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";'), "formatSize has the KB tier");
 });
 
