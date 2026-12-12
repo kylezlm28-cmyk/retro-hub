@@ -1765,7 +1765,11 @@ function syncLetterLegend() {
 }
 
 function openLetterSheet() {
-  if (letterSheetOpen || busy || playing || noticeActive || cacheOpen || osk.open) return;
+  // The modal launch view (#94) blocks this sheet too: it stays up
+  // through the steps (playing) and the failure phase (not playing),
+  // and this sheet would otherwise cover it (z-index 50 over 40).
+  if (letterSheetOpen || busy || playing || noticeActive || cacheOpen || osk.open
+    || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (currentScreen !== "library" || !RetroNav.letterIndexVisible(currentGames.length)) return;
   const present = new Set(RetroNav.presentLetters(currentGames));
   letterEnabled = RetroNav.LETTER_KEYS.map((k) => present.has(k));

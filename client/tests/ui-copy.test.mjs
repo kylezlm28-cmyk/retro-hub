@@ -234,6 +234,10 @@ test("the launch view is modal: Tab traps or is ignored, pad Menu and openMenu c
   // Defense in depth: openMenu itself refuses while the view is up.
   const openMenuAt = js.indexOf("function openMenu(");
   assert.ok(js.indexOf("settingsBlockedByLaunch", openMenuAt) > openMenuAt, "openMenu refuses under the launch view");
+  // The letter sheet (#95 merged after #94) must not open over the
+  // failure view either (L key / LT-RT pad buttons reach it there).
+  const letterAt = js.indexOf("function openLetterSheet()");
+  assert.ok(letterAt >= 0 && js.indexOf("settingsBlockedByLaunch", letterAt) > letterAt, "letter sheet refuses under the launch view");
   // The view announces itself as a modal dialog.
   assert.ok(html.includes('id="launch-view" role="dialog" aria-modal="true"'), "launch view is a modal dialog");
 });
