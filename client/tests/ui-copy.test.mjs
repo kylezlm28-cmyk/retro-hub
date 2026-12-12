@@ -460,4 +460,21 @@ test("save-conflict dialog blocks Play and rides the central movers (#6 slice 2)
   assert.ok(js.includes('String(e).includes("save conflict cancelled")'), "play() recognises the cancel marker");
   assert.ok(js.includes("hideLaunchView();"), "cancel hides the launch view instead of showing failure");
   assert.ok(js.includes("was not started. Both saves are kept."), "cancel status line is plain");
+  // The dialog closes only after the pick reached Rust: closing
+  // first would strand Play if the invoke rejects.
+  const choose = js.slice(
+    js.indexOf("async function chooseSaveConflict"),
+    js.indexOf("saveConflictRows.forEach"),
+  );
+  assert.ok(choose.length > 0, "chooseSaveConflict found");
+  assert.ok(
+    choose.indexOf('await invoke("resolve_save_conflict"') <
+      choose.lastIndexOf("closeSaveConflict();"),
+    "close happens after the awaited pick, not before",
+  );
+  assert.ok(choose.includes("saveConflictAnswering = false;"), "a failed pick re-arms the dialog");
+  // Kept-copy wording matches where each copy really lives: the
+  // other PC's on the server, this PC's in the local backups.
+  assert.ok(html.includes("an unpicked save from the other PC stays on the server"), "kept-copy wording");
+  assert.ok(!html.includes("stays on the server and in this PC's backups"), "old both-places wording gone");
 });

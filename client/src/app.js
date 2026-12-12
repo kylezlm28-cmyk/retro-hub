@@ -2642,6 +2642,9 @@ setDirty(false);
 // uploads nothing and does not launch. The copy not chosen is
 // kept (server version / local backups), enforced in Rust.
 let saveConflictOpen = false;
+// One pick in flight at a time: while its invoke is pending the
+// dialog stays up, so a second press cannot answer twice.
+let saveConflictAnswering = false;
 
 function saveConflictFocusable() {
   return saveConflictRows;
@@ -2677,19 +2680,27 @@ function openSaveConflict(prompt) {
 function closeSaveConflict() {
   if (!saveConflictOpen) return;
   saveConflictOpen = false;
+  saveConflictAnswering = false;
   saveConflictEl.hidden = true;
   if (saveConflictEl.contains(document.activeElement)) document.activeElement.blur();
 }
 
 async function chooseSaveConflict(choice) {
-  if (!saveConflictOpen) return;
+  if (!saveConflictOpen || saveConflictAnswering) return;
   playUiSound(choice === "cancel" ? "back" : "confirm");
-  closeSaveConflict();
+  saveConflictAnswering = true;
   try {
     await invoke("resolve_save_conflict", { choice });
   } catch (e) {
+    // The pick never reached the waiting prepare: keep the
+    // dialog open so the player can pick again or cancel,
+    // instead of leaving Play blocked behind a closed dialog.
+    saveConflictAnswering = false;
     setStatus("Could not send your save choice: " + e);
+    return;
   }
+  // Close only once the choice actually reached Rust.
+  closeSaveConflict();
 }
 
 saveConflictRows.forEach((btn) => {

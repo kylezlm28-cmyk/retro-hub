@@ -183,12 +183,30 @@ pub fn resolve_conflict(choice: ConflictChoice) -> Result<(), String> {
         .map_err(|_| "save conflict already answered".to_string())
 }
 
+/// How long Play waits for a conflict pick before resolving as
+/// Cancel. The dialog normally answers in seconds, but if the
+/// frontend listener never registered (or the dialog is lost),
+/// Play must not hang forever behind it: cancelling writes and
+/// uploads nothing and launches nothing, so timing out is the
+/// safe outcome.
+const CONFLICT_ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+
+async fn await_conflict_choice(
+    rx: tokio::sync::oneshot::Receiver<ConflictChoice>,
+    timeout: Duration,
+) -> ConflictChoice {
+    match tokio::time::timeout(timeout, rx).await {
+        Ok(Ok(choice)) => choice,
+        // Sender dropped (dialog gone, app exiting) or timeout:
+        // resolve as Cancel.
+        _ => ConflictChoice::Cancel,
+    }
+}
+
 async fn ask_conflict(app: &AppHandle, prompt: &SaveConflictPrompt) -> ConflictChoice {
     let rx = register_pending_conflict();
     let _ = app.emit("save-conflict", prompt.clone());
-    // A dropped dialog (window closed, app exiting) resolves as
-    // Cancel: Play stops, nothing is written or launched.
-    rx.await.unwrap_or(ConflictChoice::Cancel)
+    await_conflict_choice(rx, CONFLICT_ANSWER_TIMEOUT).await
 }
 
 /// The last server version this install synced with, persisted
@@ -597,6 +615,27 @@ fn backup_local(
     copied
 }
 
+/// Back up this PC's save files and check the copy is complete:
+/// every candidate file that exists locally must have been
+/// copied. The remote save may only replace the local files
+/// after this passes (issue #6 slice 2 review); a failed or
+/// short backup stops the remote apply, because overwriting
+/// would lose the only copy of this PC's progress. No local
+/// files means nothing can be lost, so it passes.
+fn backup_complete(
+    backup_root: &Path,
+    game_id: i64,
+    machine_id: &str,
+    retroarch_dir: &Path,
+    target: &Path,
+) -> bool {
+    let expected = candidate_files(retroarch_dir, target)
+        .iter()
+        .filter(|(_, path)| path.is_file())
+        .count();
+    backup_local(backup_root, game_id, machine_id, retroarch_dir, target) >= expected
+}
+
 fn dir_total_bytes(dir: &Path) -> u64 {
     let mut total = 0u64;
     if let Ok(entries) = fs::read_dir(dir) {
@@ -957,7 +996,20 @@ pub async fn prepare(
                     Ok(pending)
                 }
                 ResolvedSide::Remote => {
-                    backup_local(backup_root, game_id, &machine_id, retroarch_dir, target);
+                    // The local copy is the only preservation of
+                    // this PC's progress once the remote files
+                    // land, so a failed/short backup stops here:
+                    // nothing is downloaded or applied, and the
+                    // game plays with this PC's save (uploaded on
+                    // close like the other failure fallbacks).
+                    if !backup_complete(backup_root, game_id, &machine_id, retroarch_dir, target) {
+                        emit_notice(
+                            app,
+                            &format!("Could not back up this PC's save for {title}. Playing with this PC's save."),
+                        );
+                        pending.force_upload = true;
+                        return Ok(pending);
+                    }
                     emit_notice(
                         app,
                         &format!("{title} was played on two PCs. Both saves are kept; using the other PC's save."),
@@ -1636,6 +1688,87 @@ mod tests {
         assert_eq!(
             fs::read(ra.join("saves/game.srm")).expect("orig"),
             b"keep-me"
+        );
+    }
+
+    /// Issue #6 slice 2 review: the remote save may only replace
+    /// the local files when the backup of this PC's save is
+    /// complete. A backup root that cannot be written copies
+    /// nothing, which must read as incomplete (the prepare path
+    /// then stops instead of applying the remote save); a full
+    /// copy of every local file reads as complete, and no local
+    /// files at all is trivially complete.
+    #[test]
+    fn backup_complete_gates_the_remote_apply_on_a_full_copy() {
+        let tmp = Tmp::new("backup-gate");
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::create_dir_all(ra.join("states")).expect("states dir");
+        fs::write(ra.join("saves/game.srm"), b"local-srm").expect("srm");
+        fs::write(ra.join("states/game.state"), b"local-state").expect("state");
+        let target = Path::new("game.sfc");
+        // Complete: both files copied.
+        assert!(backup_complete(
+            &tmp.0.join("backups"),
+            7,
+            "mach-x",
+            &ra,
+            target
+        ));
+        // Short/failed: the backup root is a regular file, so no
+        // copy can land (0 of 2) and the gate must refuse.
+        let root_file = tmp.0.join("backups-is-a-file");
+        fs::write(&root_file, b"not a dir").expect("root file");
+        assert!(
+            !backup_complete(&root_file, 7, "mach-x", &ra, target),
+            "a backup that copies fewer files than exist locally must not pass"
+        );
+        // The local files themselves are untouched either way.
+        assert_eq!(
+            fs::read(ra.join("saves/game.srm")).expect("srm after"),
+            b"local-srm"
+        );
+        assert_eq!(
+            fs::read(ra.join("states/game.state")).expect("state after"),
+            b"local-state"
+        );
+        // Nothing local to lose: trivially complete.
+        let empty_ra = tmp.0.join("retroarch-empty");
+        fs::create_dir_all(&empty_ra).expect("empty ra");
+        assert!(backup_complete(
+            &tmp.0.join("backups2"),
+            7,
+            "mach-x",
+            &empty_ra,
+            target
+        ));
+    }
+
+    /// Issue #6 slice 2 review: Play waits on the conflict
+    /// answer with a timeout, so a dialog that never answers
+    /// (listener never registered, dialog lost) resolves as
+    /// Cancel instead of blocking Play forever; a real answer
+    /// still arrives unchanged.
+    #[tokio::test]
+    async fn conflict_choice_times_out_to_cancel_and_delivers_answers() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<ConflictChoice>();
+        tx.send(ConflictChoice::Remote).expect("answer");
+        assert_eq!(
+            await_conflict_choice(rx, Duration::from_secs(60)).await,
+            ConflictChoice::Remote
+        );
+        let (_tx, rx) = tokio::sync::oneshot::channel::<ConflictChoice>();
+        assert_eq!(
+            await_conflict_choice(rx, Duration::from_millis(10)).await,
+            ConflictChoice::Cancel,
+            "an unanswered prompt times out to Cancel"
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel::<ConflictChoice>();
+        drop(tx);
+        assert_eq!(
+            await_conflict_choice(rx, Duration::from_secs(60)).await,
+            ConflictChoice::Cancel,
+            "a dropped sender resolves as Cancel"
         );
     }
 }
