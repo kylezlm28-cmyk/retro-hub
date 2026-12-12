@@ -220,6 +220,41 @@
     return unlocked === true && normalizeUiSoundSettings(raw).uiSoundsOn;
   }
 
+  // Local user picker (#79 slice 8): profiles are name+color
+  // pairs kept on this PC only. Normalization drops anything
+  // that is not a usable name (trimmed, capped like the profile
+  // name) and keeps the color inside the caller's palette.
+  function normalizeUsers(raw, colorCount) {
+    const list = Array.isArray(raw) ? raw : [];
+    const out = [];
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue;
+      const name = String(entry.name || "").trim().slice(0, 16);
+      if (!name) continue;
+      let color = Math.trunc(Number(entry.color));
+      if (!Number.isFinite(color) || color < 0) color = 0;
+      if (colorCount > 0) color %= colorCount;
+      out.push({ name, color });
+    }
+    return out;
+  }
+
+  function clampedUserIndex(index, count) {
+    const value = Math.trunc(Number(index));
+    if (!Number.isFinite(value) || count <= 0) return 0;
+    return Math.max(0, Math.min(count - 1, value));
+  }
+
+  // Append one user; null when the name is empty or that exact
+  // name+color pair already exists. Returns a new list.
+  function withUserAdded(list, name, color, colorCount) {
+    const users = normalizeUsers(list, colorCount);
+    const added = normalizeUsers([{ name, color }], colorCount)[0];
+    if (!added) return null;
+    if (users.some((u) => u.name === added.name && u.color === added.color)) return null;
+    return [...users, added];
+  }
+
   // Wording for the library states the user can act on in Settings
   // (not paired, pairing rejected, pairing unavailable). Returns
   // null for states app.js already phrases itself (unreachable,
@@ -586,6 +621,9 @@
     uiSoundSpec,
     normalizeUiSoundSettings,
     uiSoundAllowed,
+    normalizeUsers,
+    clampedUserIndex,
+    withUserAdded,
     loadErrorCopy,
     LAUNCH_STEPS,
     launchStepFor,

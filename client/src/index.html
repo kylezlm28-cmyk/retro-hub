@@ -225,6 +225,7 @@
               <header class="pane-head"><h3 id="panel-profile">Profile</h3><span class="status-chip">On this PC</span></header>
               <div class="menu-rows">
                 <button type="button" class="menu-row" data-edit="profile-input" data-help="Use up to 16 characters."><span>Display name</span><span class="row-value" data-value="profile-input"></span></button>
+                <button type="button" class="menu-row" id="switch-user" data-help="Choose who is playing on this PC."><span>Switch user</span><span class="row-value" id="switch-user-value"></span></button>
               </div>
               <div class="menu-rows sound-rows">
                 <button type="button" class="menu-row" id="music-toggle" data-help="Background music in each console room."><span>Music</span><span class="row-value" data-value="music-on"></span></button>
@@ -397,6 +398,38 @@
           <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Cancel</span>
         </footer>
       </div>
+    </div>
+    <!-- User picker (#79 slice 8): local profiles only (name +
+         color on this PC). Nothing here is sent to the server;
+         picking a user only changes the profile shown here. -->
+    <div id="user-picker-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="user-picker-title" hidden>
+      <div class="options-panel dialog-panel">
+        <div id="user-picker-list-view">
+          <h2 id="user-picker-title">Who is playing?</h2>
+          <p class="options-sub">Everyone here shares the games and saves on this PC. Users live only on this PC.</p>
+          <div id="user-picker-rows" class="options-rows"></div>
+          <div class="options-rows">
+            <button id="user-picker-add" class="option-row" type="button"><span>Add user</span></button>
+          </div>
+        </div>
+        <div id="user-picker-add-view" hidden>
+          <h2 id="user-picker-add-title">Add user</h2>
+          <p class="options-sub">Name and color, only on this PC.</p>
+          <div class="options-rows">
+            <button id="user-picker-name-edit" class="option-row" type="button"><span>Name</span><span id="user-picker-name-value" class="option-count"></span></button>
+          </div>
+          <div class="option-line"><span id="user-picker-color-label">Color</span><div id="user-picker-colors" role="group" aria-labelledby="user-picker-color-label"></div></div>
+          <div class="options-rows">
+            <button id="user-picker-create" class="option-row" type="button"><span>Add user</span></button>
+            <button id="user-picker-add-back" class="option-row" type="button"><span>Back</span></button>
+          </div>
+        </div>
+        <footer class="console-legend" aria-label="Controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        </footer>
+      </div>
+      <input id="user-picker-name" type="text" data-label="User name" maxlength="16" hidden />
     </div>
         <script src="nav.js"></script>
     <script src="app.js" defer></script>

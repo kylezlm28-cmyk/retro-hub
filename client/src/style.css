@@ -1811,6 +1811,16 @@ body:has(#downloads-dialog:not([hidden])) .library-legend { visibility: hidden; 
 .option-count { color: var(--menu-muted); font-size: calc(28 * var(--u)); }
 .option-row:focus .option-count { color: inherit; }
 .option-note { margin: calc(14 * var(--u)) 0 0; color: var(--menu-muted); font-size: calc(24 * var(--u)); }
+/* User picker (#79 slice 8): initial disc in the user's color. */
+.option-row .user-name { flex: 1; }
+.user-initial {
+  flex: none; width: calc(56 * var(--u)); height: calc(56 * var(--u));
+  display: grid; place-items: center; border-radius: 50%;
+  background: var(--user-color); color: #fff;
+  font-size: calc(28 * var(--u)); font-weight: 700;
+}
+#user-picker-colors { display: flex; gap: calc(16 * var(--u)); margin: 0; }
+#user-picker-add-view .option-line { margin: calc(18 * var(--u)) 0; }
 #options-saves-view .option-row, #options-info-view .option-row { margin-top: calc(18 * var(--u)); }
 .save-row {
   display: flex; align-items: center; gap: calc(18 * var(--u));
