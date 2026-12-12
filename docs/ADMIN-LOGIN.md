@@ -123,11 +123,14 @@ this change):
    then confirm with `tailscale serve status` that the HTTPS
    name proxies to `127.0.0.1:3012`.
 4. From a tailnet device, open
-   `https://homeserver.tail2d81db.ts.net/` (no port needed) and
+   `https://homeserver.tail2d81db.ts.net/admin` (no port
+   needed; the bare `https://` root is not the admin page) and
    sign in. The sign-in cookie is marked `Secure` (browser sends
-   it only over HTTPS) — the server trusts the "arrived over
-   HTTPS" note only when it comes from the loopback proxy path,
-   and a LAN device forging that note does not get the flag.
+   it only over HTTPS). The server trusts the "arrived over
+   HTTPS" note when it comes from a proxy on this machine. The
+   home LAN proxy counts as "on this machine" too, so a LAN
+   device could forge that note — but that only makes its own
+   cookie stricter, never anyone else's looser.
 
 **Never use `tailscale funnel`.** Funnel publishes the port to
 the whole internet; Serve keeps it inside the tailnet. That is
