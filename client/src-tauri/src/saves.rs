@@ -1123,7 +1123,15 @@ pub fn spawn_close_watcher(app: AppHandle, pid: u32, pending: PendingUpload) {
             }
             last = current;
         }
-        tauri::async_runtime::block_on(finish_upload(&app, &pending, &last));
+        // Hold the game-change lock across the upload itself
+        // (#128 QA Low): the update installer's non-blocking
+        // try_lock then refuses instead of exiting mid-upload.
+        // The settle loop above runs unlocked on purpose: until
+        // the lock is taken, no save bytes have moved yet.
+        tauri::async_runtime::block_on(async {
+            let _guard = crate::downloads::lock_game_changes().await;
+            finish_upload(&app, &pending, &last).await
+        });
     });
 }
 

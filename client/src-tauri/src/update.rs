@@ -743,14 +743,18 @@ fn canonical_update_file(path: &str) -> Result<PathBuf, String> {
 
 /// Streaming SHA-256 of one file, lowercase hex (the form the
 /// release checksums and `DownloadedUpdate.sha256` carry).
+/// Test-only since `install` hashes through its held handle.
+#[cfg(test)]
 fn hash_file(path: &Path) -> Result<String, String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)
-        .map_err(|e| format!("cannot read the downloaded installer: {e}"))?;
+    let mut file = open_shared_read(path)?;
+    hash_reader(&mut file)
+}
+
+fn hash_reader<R: std::io::Read>(reader: &mut R) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = file
+        let n = reader
             .read(&mut buf)
             .map_err(|e| format!("cannot read the downloaded installer: {e}"))?;
         if n == 0 {
@@ -763,6 +767,30 @@ fn hash_file(path: &Path) -> Result<String, String> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
+}
+
+/// Open the installer for reading with `FILE_SHARE_READ` on
+/// Windows (#128 QA Low): other processes may read the file but
+/// cannot write to or replace it while the handle is open, which
+/// closes the gap between hashing the file and spawning it.
+/// The caller keeps the handle until after the spawn.
+fn open_shared_read(path: &Path) -> Result<std::fs::File, String> {
+    let opened = {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_SHARE_READ (0x0000_0001): share read, deny write/delete.
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0x0000_0001)
+                .open(path)
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::File::open(path)
+        }
+    };
+    opened.map_err(|e| format!("cannot read the downloaded installer: {e}"))
 }
 
 /// Slice 2 (issue #35): start the exact downloaded installer after
@@ -788,7 +816,11 @@ pub fn install(path: &str, expected_sha256: &str) -> Result<(), String> {
     if expected.is_empty() {
         return Err("refusing to install without the verified checksum".to_string());
     }
-    let actual = hash_file(&canonical)?;
+    // Hash through the shared-read handle and keep it open until
+    // after the spawn, so the bytes that were verified are the
+    // bytes that start (#128 QA Low, hash-to-spawn TOCTOU).
+    let mut held = open_shared_read(&canonical)?;
+    let actual = hash_reader(&mut held)?;
     if !actual.eq_ignore_ascii_case(expected) {
         return Err(
             "installer checksum no longer matches the verified download; not starting it"
@@ -800,6 +832,7 @@ pub fn install(path: &str, expected_sha256: &str) -> Result<(), String> {
         std::process::Command::new(&canonical)
             .spawn()
             .map_err(|e| format!("cannot start the installer: {e}"))?;
+        drop(held);
         Ok(())
     }
     #[cfg(not(windows))]
