@@ -120,10 +120,12 @@ async function mockInvoke(cmd, args) {
     case "list_games":
       return MOCK_GAMES.map((g) => ({ ...g }));
     case "list_game_saves": {
-      // Preview samples (issue #105): RetroArch systems carry two
-      // fake local saves; everything else has none on this device.
+      // Preview samples (issue #105): cached RetroArch games carry
+      // two fake local saves. An uncached game has none, exactly
+      // like the real command (no cached target, no saves; #108).
       const game = MOCK_GAMES.find((g) => g.id === args.gameId);
-      if (!game || (game.system_id !== "snes" && game.system_id !== "gba")) return [];
+      if (!game || game.cached !== true
+        || (game.system_id !== "snes" && game.system_id !== "gba")) return [];
       const now = Math.floor(Date.now() / 1000);
       return [
         { name: game.title + ".srm", sizeBytes: 32768, mtimeUnix: now - 86400 },
@@ -1165,6 +1167,7 @@ async function refreshGames() {
 // field's value; nothing is saved until "Save settings".
 
 const oskEl = document.getElementById("osk");
+const oskSpaceHintEl = document.getElementById("osk-space-hint");
 const oskLabelEl = document.getElementById("osk-label");
 const oskValueEl = document.getElementById("osk-value");
 const oskKeysEl = document.getElementById("osk-keys");
@@ -1265,6 +1268,11 @@ function openOsk(input, trigger) {
   osk.text = input.value || "";
   osk.shift = false;
   osk.rows = oskLayout(input);
+  // Issue #81/#108: the Space keycap types a space in text fields
+  // only; digits/code fields strip it, so the hint hides there.
+  if (oskSpaceHintEl) {
+    oskSpaceHintEl.hidden = input.type === "number" || input.dataset.osk === "code";
+  }
   osk.row = 0;
   osk.col = 0;
   oskLabelEl.textContent = input.dataset.label;
@@ -1402,7 +1410,19 @@ function applyScreen(name) {
     if (menuMode === "profile") focusFirstRow();
     else activeCategory().focus();
   }
-  if (home && from === "settings" && menuOrigin && !menuOrigin.hidden) menuOrigin.focus();
+  if (home && from === "settings") {
+    if (menuOrigin && !menuOrigin.hidden) {
+      menuOrigin.focus();
+    } else {
+      // Issue #108: Settings opened from the shelf (Tab) has no
+      // top-bar origin, and the blur above left focus on body.
+      // Land on the focused box, like the letter sheet does.
+      const list = name === "library" ? gamesList : systemsList;
+      const idx = name === "library" ? focusedIndex : sysIndex;
+      const box = list.children[RetroNav.clampIndex(idx, list.children.length)];
+      if (box) box.focus({ preventScroll: true });
+    }
+  }
 }
 
 // How one screen replaces another. The old one leaves in 160 ms, the
@@ -1418,6 +1438,10 @@ const ARRIVE = {
   deeper: "0 28px", back: "0 -20px", next: "48px 0", prev: "-48px 0",
 };
 let busy = false;
+// Issue #108: a second Esc/B pressed during a screen transition
+// used to be dropped by the busy guard in goBack. Queue one back
+// step and replay it when the transition ends instead.
+let pendingBack = false;
 function navigate(name, how, prepare) {
   const fromEl = screens[currentScreen];
   const run = () => {
@@ -1429,11 +1453,18 @@ function navigate(name, how, prepare) {
     return;
   }
   busy = true;
+  const endTransition = () => {
+    busy = false;
+    if (pendingBack) {
+      pendingBack = false;
+      goBack();
+    }
+  };
+  const fail = () => { endTransition(); };
   const out = motion(fromEl, [
     { opacity: 1, translate: "0 0" },
     { opacity: 0, translate: LEAVE[how] },
   ], 160, EASE_IN, { fill: "forwards" });
-  const fail = () => { busy = false; };
   out.finished.then(() => {
     run();
     out.cancel();
@@ -1443,8 +1474,8 @@ function navigate(name, how, prepare) {
       { opacity: 1, translate: "0 0" },
     ], 320, EASE_OUT);
     enterAnimation(name, true);
-    arrive.finished.then(() => { busy = false; }, fail);
-  }).catch(() => { fail(); run(); });
+    arrive.finished.then(() => { endTransition(); }, fail);
+  }).catch(() => { run(); endTransition(); });
 }
 
 // The things inside a screen that has just opened rise one by one.
@@ -1983,6 +2014,8 @@ let downloadsOpen = false;
 let downloadsJobs = [];
 let downloadsFocusIdx = 0;
 let downloadsOrigin = null;
+let downloadsLastRefreshAt = 0;
+let downloadsRefreshTimer = null;
 const DOWNLOAD_ICONS = {
   waiting: "◷", downloading: "↓", paused: "❚❚", cancelled: "✕", done: "✓", failed: "!",
 };
@@ -2053,7 +2086,27 @@ function renderDownloads() {
   }
 }
 
+// Progress events arrive per megabyte (issue #108): refresh the
+// open Downloads screen at most once per throttle window, with
+// one trailing refresh so the final state still lands.
+function scheduleDownloadsRefresh() {
+  const now = Date.now();
+  if (RetroNav.downloadRefreshDue(downloadsLastRefreshAt, now)) {
+    downloadsLastRefreshAt = now;
+    void refreshDownloads();
+    return;
+  }
+  if (downloadsRefreshTimer !== null) return;
+  downloadsRefreshTimer = setTimeout(() => {
+    downloadsRefreshTimer = null;
+    if (!downloadsOpen) return;
+    downloadsLastRefreshAt = Date.now();
+    void refreshDownloads();
+  }, RetroNav.DOWNLOAD_REFRESH_MS);
+}
+
 async function refreshDownloads() {
+  downloadsLastRefreshAt = Date.now();
   try {
     downloadsJobs = (await invoke("list_downloads")) || [];
     downloadsErrorEl.hidden = true;
@@ -2083,18 +2136,27 @@ function closeDownloads() {
   if (!downloadsOpen) return;
   downloadsOpen = false;
   downloadsEl.hidden = true;
-  const origin = downloadsOrigin;
-  downloadsOrigin = null;
-  if (origin && document.contains(origin) && !origin.closest("[hidden]")) {
-    origin.focus({ preventScroll: true });
-    return;
+  if (downloadsRefreshTimer !== null) {
+    clearTimeout(downloadsRefreshTimer);
+    downloadsRefreshTimer = null;
   }
-  // Focus restore, letter-sheet style: back to the focused
-  // shelf item / system tile instead of stranding on body.
+  // Focus restore, letter-sheet style (issue #108): back to the
+  // focused shelf item / system tile. The recorded origin is
+  // often body itself (arrow-key play never moves DOM focus to
+  // the box), and focusing body would strand Esc/B there.
   const homeList = currentScreen === "library" ? gamesList : systemsList;
   const homeIdx = currentScreen === "library" ? focusedIndex : sysIndex;
   const box = homeList.children[RetroNav.clampIndex(homeIdx, homeList.children.length)];
-  if (box) box.focus({ preventScroll: true });
+  if (box) {
+    box.focus({ preventScroll: true });
+    downloadsOrigin = null;
+    return;
+  }
+  const origin = downloadsOrigin;
+  downloadsOrigin = null;
+  if (origin && origin !== document.body && document.contains(origin) && !origin.closest("[hidden]")) {
+    origin.focus({ preventScroll: true });
+  }
 }
 
 async function downloadsAction(kind) {
@@ -2440,6 +2502,10 @@ installXeniaBtn.addEventListener("click", () => runMenuAction(installXeniaBtn, a
 // checksums in Rust, then leave running the installer to the user.
 function renderUpdateStatus(status) {
   if (!status) return;
+  // Manual download fallback for a failed check (issue #35, #108):
+  // shown as plain text, because the client has no URL opener and
+  // adding one would need a new capability (out of scope here).
+  const RELEASES_URL = "https://github.com/kylezlm28-cmyk/retro-hub/releases";
   if (status.currentVersion) updateCurrentEl.textContent = status.currentVersion;
   if (status.state === "available" && status.candidate) {
     updateCandidate = status.candidate;
@@ -2447,6 +2513,12 @@ function renderUpdateStatus(status) {
     const notes = (status.candidate.notes || "").trim();
     updateNotesEl.textContent = notes;
     updateNotesEl.hidden = !notes;
+    // Issue #108: a stale download error (or progress bar) from an
+    // earlier try must not stay under the newly found version.
+    updateDetailEl.textContent = "";
+    updateDetailEl.hidden = true;
+    updateProgressEl.value = 0;
+    updateProgressEl.hidden = true;
     updateDownloadBtn.hidden = false;
     updateBtn.hidden = false;
     updateBtn.dataset.state = "available";
@@ -2470,8 +2542,10 @@ function renderUpdateStatus(status) {
     updateStateEl.textContent = "Couldn't check";
     updateNotesEl.textContent = "";
     updateNotesEl.hidden = true;
-    updateDetailEl.textContent = "";
-    updateDetailEl.hidden = true;
+    // Not a dead end (issue #35 fallback): the manual download
+    // address as plain text the user can copy into a browser.
+    updateDetailEl.textContent = "Download manually: " + RELEASES_URL;
+    updateDetailEl.hidden = false;
     updateProgressEl.value = 0;
     updateProgressEl.hidden = true;
     updateDownloadBtn.hidden = true;
@@ -2640,7 +2714,9 @@ function goBack() {
   // show there is no cancel command, so B does nothing.
   if (launchFailureOpen) { playUiSound("back"); dismissLaunchFailure(); return; }
   if (!launchViewEl.hidden) return;
-  if (busy) return;
+  // Mid-transition (issue #108): queue this back step for the
+  // end of the animation instead of losing a fast second Esc/B.
+  if (busy) { pendingBack = true; return; }
   // Issue #102 Low 2: Esc on a notice dismisses it (and still
   // takes the one step back from library to systems) instead
   // of navigating away with the notice left visible.
@@ -3127,9 +3203,9 @@ if (listen) {
 
   listen("download-progress", (event) => {
     const p = event.payload;
-    // Keep an open Downloads screen live (#104); the launch
-    // view below still owns the shelf progress state.
-    if (downloadsOpen) void refreshDownloads();
+    // Keep an open Downloads screen live (#104), throttled
+    // (#108); the launch view below still owns the shelf state.
+    if (downloadsOpen) scheduleDownloadsRefresh();
     if (!job || p.gameId !== job.id || !(p.totalBytes > 0)) return;
     const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
     setJob(pct, pct < 100

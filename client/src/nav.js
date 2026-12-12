@@ -464,6 +464,18 @@
     return null;
   }
 
+  // Downloads re-render throttle (issue #108): progress events
+  // arrive per megabyte, so the screen re-renders at most once
+  // per DOWNLOAD_REFRESH_MS (plus one trailing refresh, owned by
+  // app.js). Pure in its timestamps so the tests pin the edge.
+  const DOWNLOAD_REFRESH_MS = 250;
+
+  function downloadRefreshDue(lastMs, nowMs) {
+    if (typeof lastMs !== "number" || !Number.isFinite(lastMs) || lastMs <= 0) return true;
+    if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) return true;
+    return Math.max(0, nowMs - lastMs) >= DOWNLOAD_REFRESH_MS;
+  }
+
   // "2 downloading · 1 waiting" summary line; "" when nothing
   // is queued or active (finished entries do not count).
   function downloadSummary(jobs) {
@@ -586,6 +598,8 @@
     downloadStateLabel,
     downloadActionFor,
     downloadSummary,
+    DOWNLOAD_REFRESH_MS,
+    downloadRefreshDue,
   };
 
   if (typeof module !== "undefined" && module.exports) {
