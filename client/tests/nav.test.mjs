@@ -606,3 +606,56 @@ test("downloads refresh throttle: due at the window edge, not inside it (#108)",
   assert.equal(RetroNav.downloadRefreshDue(1000, 9000), true, "well past the window is due");
   assert.equal(RetroNav.downloadRefreshDue(1000, 500), false, "clock skew backwards is not due");
 });
+
+test("local user list normalization keeps only name+color pairs (#79 slice 8)", () => {
+  assert.deepEqual(RetroNav.normalizeUsers(null, 6), []);
+  assert.deepEqual(RetroNav.normalizeUsers("junk", 6), []);
+  assert.deepEqual(
+    RetroNav.normalizeUsers([
+      { name: "  Maria  ", color: 2 },
+      { name: "", color: 1 },
+      { name: "NoColor" },
+      { name: "Wrap", color: 8 },
+      { name: "Bad", color: -3 },
+      { name: "Float", color: 1.9 },
+      "junk",
+      null,
+      { color: 3 },
+    ], 6),
+    [
+      { name: "Maria", color: 2 },
+      { name: "NoColor", color: 0 },
+      { name: "Wrap", color: 2 },
+      { name: "Bad", color: 0 },
+      { name: "Float", color: 1 },
+    ],
+  );
+  assert.equal(
+    RetroNav.normalizeUsers([{ name: "averyveryverylongname", color: 0 }], 6)[0].name.length,
+    16,
+    "names cap at the profile's 16 chars",
+  );
+  assert.equal(RetroNav.clampedUserIndex(0, 3), 0);
+  assert.equal(RetroNav.clampedUserIndex(2, 3), 2);
+  assert.equal(RetroNav.clampedUserIndex(9, 3), 2, "past the end clamps to the last user");
+  assert.equal(RetroNav.clampedUserIndex(-1, 3), 0);
+  assert.equal(RetroNav.clampedUserIndex("x", 3), 0);
+  assert.equal(RetroNav.clampedUserIndex(1, 0), 0, "empty list has index 0 by convention");
+});
+
+test("adding a user appends name+color only and refuses duplicates (#79 slice 8)", () => {
+  const start = [{ name: "Player 1", color: 0 }];
+  assert.deepEqual(
+    RetroNav.withUserAdded(start, "  Maria ", 3, 6),
+    [{ name: "Player 1", color: 0 }, { name: "Maria", color: 3 }],
+  );
+  assert.deepEqual(start, [{ name: "Player 1", color: 0 }], "input list is not mutated");
+  assert.equal(RetroNav.withUserAdded(start, "Player 1", 0, 6), null, "exact duplicate refused");
+  assert.deepEqual(
+    RetroNav.withUserAdded(start, "Player 1", 1, 6),
+    [{ name: "Player 1", color: 0 }, { name: "Player 1", color: 1 }],
+    "same name in another color is a different profile",
+  );
+  assert.equal(RetroNav.withUserAdded(start, "   ", 1, 6), null, "empty name refused");
+  assert.equal(RetroNav.withUserAdded(start, "", 1, 6), null);
+});

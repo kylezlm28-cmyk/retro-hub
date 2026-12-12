@@ -1587,6 +1587,8 @@ function drawProfile() {
   const storedName = savedProfile.name || "Player 1";
   setAvatar(profileBtn.querySelector(".menu-avatar"), savedProfile);
   field("profile-name").textContent = storedName;
+  const switchValue = field("switch-user-value");
+  if (switchValue) switchValue.textContent = storedName;
   profileBtn.setAttribute("aria-label", "Profile: " + storedName);
   menu.querySelectorAll(".menu-avatar").forEach(el => setAvatar(el, draftProfile));
   menu.querySelectorAll("[data-profile-preview-name]").forEach(el => { el.textContent = profileInput.value.trim() || "Player 1"; });
@@ -1619,6 +1621,205 @@ function makeOptions(group, name, choices, glyph) {
     });
     group.append(btn);
   });
+}
+
+// ---- Local user picker (#79 slice 8) ----
+// Profiles are name+color pairs kept on this PC only (local
+// storage: retro-hub.users / retro-hub.current-user, seeded
+// from the existing profile). Nothing here is sent to the
+// server, no permission or library attaches to a user, and
+// picking one only changes savedProfile's name/color — the
+// values the top bar already shows. The stored profile stays
+// the source of truth for the current user; the picker list
+// mirrors it at the current index and Profile saves sync back.
+const userPickerEl = field("user-picker-dialog");
+const userPickerListViewEl = field("user-picker-list-view");
+const userPickerAddViewEl = field("user-picker-add-view");
+const userPickerRowsEl = field("user-picker-rows");
+const userPickerAddBtn = field("user-picker-add");
+const userPickerNameEditBtn = field("user-picker-name-edit");
+const userPickerNameValueEl = field("user-picker-name-value");
+const userPickerNameInput = field("user-picker-name");
+const userPickerColorsEl = field("user-picker-colors");
+const userPickerCreateBtn = field("user-picker-create");
+const userPickerAddBackBtn = field("user-picker-add-back");
+const switchUserBtn = field("switch-user");
+const storedUserList = RetroNav.normalizeUsers(readStore("retro-hub.users", []), colors.length);
+const hadCurrentUser = readStore("retro-hub.current-user", null) !== null;
+const userList = storedUserList.length ? storedUserList
+  : [{ name: savedProfile.name || "Player 1", color: savedProfile.color || 0 }];
+let currentUserIndex = RetroNav.clampedUserIndex(readStore("retro-hub.current-user", 0), userList.length);
+userList[currentUserIndex] = { name: savedProfile.name || "Player 1", color: savedProfile.color || 0 };
+let userPickerOpen = false;
+let userPickerView = "list";
+let pickerColor = 0;
+let userPickerReturnEl = null;
+
+function persistUsers() {
+  writeStore("retro-hub.users", userList);
+  writeStore("retro-hub.current-user", currentUserIndex);
+}
+persistUsers();
+
+function applyCurrentUser() {
+  const user = userList[currentUserIndex];
+  savedProfile.name = user.name;
+  savedProfile.color = user.color;
+  draftProfile.name = user.name;
+  draftProfile.color = user.color;
+  profileInput.value = user.name;
+  writeStore("retro-hub.profile", savedProfile);
+  persistUsers();
+  drawProfile();
+  syncRows();
+}
+
+function renderUserPicker() {
+  userPickerRowsEl.replaceChildren();
+  userList.forEach((user, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "option-row";
+    btn.dataset.userIndex = String(i);
+    const disc = document.createElement("span");
+    disc.className = "user-initial";
+    disc.setAttribute("aria-hidden", "true");
+    disc.style.setProperty("--user-color", (colors[user.color] || colors[0])[1]);
+    disc.textContent = RetroNav.initials(user.name);
+    const name = document.createElement("span");
+    name.className = "user-name";
+    name.textContent = user.name;
+    const meta = document.createElement("span");
+    meta.className = "option-count";
+    meta.textContent = i === currentUserIndex ? "Current" : colors[user.color][0];
+    btn.append(disc, name, meta);
+    btn.addEventListener("click", () => chooseUser(i));
+    userPickerRowsEl.append(btn);
+  });
+}
+
+function userPickerFocusable() {
+  if (userPickerView === "add") {
+    return [userPickerNameEditBtn, ...userPickerColorsEl.querySelectorAll("button"), userPickerCreateBtn, userPickerAddBackBtn];
+  }
+  return [...userPickerRowsEl.querySelectorAll("button"), userPickerAddBtn];
+}
+
+function moveUserPickerFocus(dir) {
+  playUiSound("move");
+  const items = userPickerFocusable();
+  const next = RetroNav.menuRowAfter(items.indexOf(document.activeElement), dir, items.length);
+  if (next >= 0) items[next].focus();
+}
+
+function showUserPickerView(view) {
+  userPickerView = view;
+  userPickerListViewEl.hidden = view !== "list";
+  userPickerAddViewEl.hidden = view !== "add";
+}
+
+function openUserPicker(returnEl) {
+  if (userPickerOpen) return;
+  // A modal owns Esc/B now: drop any back step queued during a
+  // screen transition (#108), or its replay would close this
+  // dialog unasked.
+  pendingBack = false;
+  userPickerReturnEl = returnEl || null;
+  renderUserPicker();
+  showUserPickerView("list");
+  userPickerEl.hidden = false;
+  userPickerOpen = true;
+  const current = userPickerRowsEl.querySelector('[data-user-index="' + currentUserIndex + '"]')
+    || userPickerRowsEl.firstElementChild;
+  (current || userPickerAddBtn).focus();
+}
+
+function closeUserPicker() {
+  if (!userPickerOpen) return;
+  userPickerOpen = false;
+  userPickerEl.hidden = true;
+  const back = userPickerReturnEl;
+  userPickerReturnEl = null;
+  if (back && document.contains(back)) back.focus();
+}
+
+function backUserPicker() {
+  playUiSound("back");
+  if (userPickerView === "add") {
+    showUserPickerView("list");
+    userPickerAddBtn.focus();
+    return;
+  }
+  closeUserPicker();
+}
+
+function chooseUser(index) {
+  playUiSound("confirm");
+  currentUserIndex = index;
+  applyCurrentUser();
+  closeUserPicker();
+}
+
+function markPickerColor() {
+  userPickerColorsEl.querySelectorAll("[data-picker-color]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", Number(btn.dataset.pickerColor) === pickerColor ? "true" : "false");
+  });
+}
+
+colors.forEach(([label, color], i) => {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "color-choice";
+  btn.dataset.pickerColor = String(i);
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute("aria-pressed", "false");
+  const swatch = document.createElement("span");
+  swatch.style.setProperty("--choice-color", color);
+  swatch.setAttribute("aria-hidden", "true");
+  btn.append(swatch);
+  btn.addEventListener("click", () => {
+    pickerColor = i;
+    markPickerColor();
+  });
+  userPickerColorsEl.append(btn);
+});
+
+function syncPickerNameValue() {
+  userPickerNameValueEl.textContent = userPickerNameInput.value.trim();
+}
+
+userPickerNameInput.addEventListener("input", syncPickerNameValue);
+userPickerNameEditBtn.addEventListener("click", () => openOsk(userPickerNameInput, userPickerNameEditBtn));
+userPickerAddBtn.addEventListener("click", () => {
+  playUiSound("confirm");
+  pickerColor = (currentUserIndex + 1) % colors.length;
+  markPickerColor();
+  userPickerNameInput.value = "";
+  syncPickerNameValue();
+  showUserPickerView("add");
+  userPickerNameEditBtn.focus();
+});
+userPickerAddBackBtn.addEventListener("click", backUserPicker);
+userPickerCreateBtn.addEventListener("click", () => {
+  const next = RetroNav.withUserAdded(userList, userPickerNameInput.value, pickerColor, colors.length);
+  if (!next) {
+    playUiSound("back");
+    userPickerNameValueEl.textContent = userPickerNameInput.value.trim() ? "Already added" : "Name needed";
+    userPickerNameEditBtn.focus();
+    return;
+  }
+  userList.splice(0, userList.length, ...next);
+  chooseUser(userList.length - 1);
+});
+switchUserBtn.addEventListener("click", () => openUserPicker(switchUserBtn));
+
+function maybeShowUserPickerAtStartup() {
+  // Later runs go straight to the picker (last user remembered
+  // from a previous run); the first run keeps today's pairing
+  // flow untouched, and a notice screen (unpaired/unreachable)
+  // is never covered by the picker.
+  if (!hadCurrentUser || userPickerOpen || noticeActive) return;
+  openUserPicker(null);
 }
 
 // ---- Background music (issue #28) ----
@@ -2425,6 +2626,9 @@ function saveSettings(event) {
     draftProfile.name = profileInput.value.trim().slice(0, 16) || "Player 1";
     Object.assign(savedProfile, draftProfile);
     writeStore("retro-hub.profile", savedProfile);
+    // The profile edit is this user's entry in the picker list.
+    userList[currentUserIndex] = { name: savedProfile.name, color: savedProfile.color };
+    persistUsers();
     syncMusic();
     syncRows();
     const hasOtherDrafts = menuMode === "profile" && hasConfigDraft();
@@ -2741,6 +2945,7 @@ saveConflictRows.forEach((btn) => {
 
 function handleDirection(dir) {
   if (saveConflictOpen) { moveSaveConflictFocus(dir); return; }
+  if (userPickerOpen) { moveUserPickerFocus(dir); return; }
   if (downloadsOpen) { moveDownloadsFocus(dir); return; }
   if (optionsOpen) { moveOptionsFocus(dir); return; }
   if (letterSheetOpen) { moveLetterFocus(dir); return; }
@@ -2793,6 +2998,11 @@ function activateFocused() {
     if (el && el.tagName === "BUTTON") el.click();
     return;
   }
+  if (userPickerOpen) {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    return;
+  }
   if (downloadsOpen) { void downloadsAction("primary"); return; }
   // Row handlers play their own sounds (also the mouse path),
   // like jumpToLetter below.
@@ -2832,6 +3042,7 @@ function goBack() {
   // B on the conflict dialog is its Cancel row: nothing is
   // written or uploaded and the game does not launch.
   if (saveConflictOpen) { void chooseSaveConflict("cancel"); return; }
+  if (userPickerOpen) { backUserPicker(); return; }
   if (downloadsOpen) { playUiSound("back"); closeDownloads(); return; }
   if (optionsOpen) { playUiSound("back"); optionsStepBack(); return; }
   if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }
@@ -2977,6 +3188,27 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if (userPickerOpen) {
+    // Modal user picker (#79 slice 8): arrows move, Enter
+    // clicks the focused row, Esc/B steps back (add view ->
+    // list, list -> closed keeping the current user), Tab
+    // traps. Everything else is swallowed underneath.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveUserPickerFocus(dirs[event.key]);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const el = document.activeElement;
+      if (el && el.tagName === "BUTTON") el.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      backUserPicker();
+    } else if (event.key === "Tab") {
+      trapDialog(event, userPickerFocusable());
+    }
+    return;
+  }
   if (optionsOpen) {
     // Modal options sheet (issue #105): arrows move between rows,
     // Enter clicks the focused row (Space keeps the native button
@@ -3092,7 +3324,7 @@ document.addEventListener("mousedown", () => noteInput("mouse"));
 let wheelAt = 0;
 document.addEventListener("wheel", (event) => {
   noteInput("mouse");
-  if (osk.open || cacheOpen || downloadsOpen || saveConflictOpen || !isHome(currentScreen) || busy || playing) return;
+  if (osk.open || cacheOpen || downloadsOpen || saveConflictOpen || userPickerOpen || !isHome(currentScreen) || busy || playing) return;
   if (Math.abs(event.deltaY) < 4) return;
   const now = Date.now();
   if (now - wheelAt < 250) return;
@@ -3153,24 +3385,24 @@ function pollGamepad() {
     // Y opens Downloads on both home screens (#104); R (keyboard
     // only) is now the only refresh key. Y must not open
     // Downloads over the options sheet either (#105 QA).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
       void openDownloads();
     }
     // LB / RB: the previous / next system. Inside a library that
     // switches shelf (#30: on the systems screen it moves the focus,
     // wrapping like the D-pad, so the legend can show it there too).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
       if (currentScreen === "library") switchSystem(-1);
       else if (currentScreen === "systems") handleDirection("left");
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
       if (currentScreen === "library") switchSystem(1);
       else if (currentScreen === "systems") handleDirection("right");
     }
     if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
       openLetterSheet();
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
       if (cacheOpen) closeCache();
       // Modal launch view (#94 QA): Menu/Start must not open Settings
       // underneath it while the steps run or the failure waits.
@@ -3431,7 +3663,7 @@ applyScreen("systems");
 refreshHintMode();
 if (navigator.getGamepads) pollGamepad();
 loadConfig().then(() => {
-  if (paired) refreshGames();
+  if (paired) refreshGames().then(() => maybeShowUserPickerAtStartup());
   checkForUpdateAtStartup();
 });
 

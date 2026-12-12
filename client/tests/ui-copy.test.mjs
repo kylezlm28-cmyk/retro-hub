@@ -373,7 +373,7 @@ test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", 
   // pad Y still never refreshes (#104: R is the only refresh).
   const openDl = js.slice(js.indexOf("async function openDownloads()"), js.indexOf("function closeDownloads()"));
   assert.ok(openDl.includes("optionsOpen"), "openDownloads refuses over the options sheet");
-  assert.ok(js.includes("!downloadsOpen && !optionsOpen && !saveConflictOpen) {\n      void openDownloads();"), "pad Y excludes the open sheet and the save-conflict dialog (#6 slice 2)");
+  assert.ok(js.includes("!downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {\n      void openDownloads();"), "pad Y excludes the open sheet, the save-conflict dialog and the user picker (#6 slice 2, #79 slice 8)");
   assert.ok(!/buttons, 3\)[^\n]*\n\s*refreshGames\(\)/.test(js), "pad Y does not refresh");
   // Save sizes read in KB/MB, not raw bytes (#105 QA Low).
   assert.ok(js.includes('if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";'), "formatSize has the KB tier");
@@ -511,4 +511,25 @@ test("Game Boy and Game Boy Color on the selection screen, typeset fallback (#11
   const controllers = js.slice(js.indexOf("const CONTROLLERS = {"), js.indexOf("function stageFallback"));
   assert.ok(!controllers.includes("controllers/gb.png") && !controllers.includes("controllers/gbc.png"), "no GB/GBC cutout shipped");
   assert.ok(controllers.includes("controllers/gba.png"), "existing cutouts untouched");
+});
+
+test("local user picker: name+color on this PC only, nothing sent to the server (#79 slice 8)", () => {
+  assert.ok(html.includes('id="user-picker-dialog"'), "picker dialog exists");
+  assert.ok(html.includes("Who is playing?"), "picker title");
+  assert.ok(html.includes("Users live only on this PC."), "local-only wording");
+  assert.ok(html.includes('id="switch-user"'), "Switch user row in the profile pane");
+  assert.ok(js.includes('field("switch-user")'), "switch user is wired");
+  assert.ok(js.includes('readStore("retro-hub.users"'), "users persist in local storage");
+  assert.ok(js.includes('readStore("retro-hub.current-user"'), "last user is remembered locally");
+  assert.ok(js.includes("RetroNav.normalizeUsers"), "stored users are normalized before use");
+  assert.ok(js.includes("RetroNav.withUserAdded"), "add-user goes through the pure helper");
+  assert.ok(js.includes("!hadCurrentUser || userPickerOpen || noticeActive"), "startup picker only on later runs, never over a notice");
+  assert.ok(js.includes("if (userPickerOpen) { backUserPicker(); return; }"), "Esc/B steps back out of the picker");
+  assert.ok(js.includes("if (userPickerOpen) { moveUserPickerFocus(dir); return; }"), "arrows move through the central mover");
+  assert.ok(js.includes("pendingBack = false;"), "opening the picker drops a queued transition back step");
+  // Picking a user only rewrites the local profile store: no
+  // invoke anywhere in the picker block may reach the server.
+  const picker = js.slice(js.indexOf("// ---- Local user picker"), js.indexOf("// ---- Background music"));
+  assert.ok(picker.length > 0, "picker block found");
+  assert.ok(!picker.includes("invoke("), "picker never calls the backend");
 });
