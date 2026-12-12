@@ -119,6 +119,17 @@ async function mockInvoke(cmd, args) {
       return { ...mockConfig };
     case "list_games":
       return MOCK_GAMES.map((g) => ({ ...g }));
+    case "list_game_saves": {
+      // Preview samples (issue #105): RetroArch systems carry two
+      // fake local saves; everything else has none on this device.
+      const game = MOCK_GAMES.find((g) => g.id === args.gameId);
+      if (!game || (game.system_id !== "snes" && game.system_id !== "gba")) return [];
+      const now = Math.floor(Date.now() / 1000);
+      return [
+        { name: game.title + ".srm", sizeBytes: 32768, mtimeUnix: now - 86400 },
+        { name: game.title + ".state.auto", sizeBytes: 1048576, mtimeUnix: now - 172800 },
+      ];
+    }
     case "install_xenia":
       for (let p = 0; p <= 100; p += 25) {
         mockEmit("xenia-progress", { downloadedBytes: (4975811 * p) / 100, totalBytes: 4975811 });
@@ -237,6 +248,25 @@ const downloadsListEl = document.getElementById("downloads-list");
 const downloadsSubEl = document.getElementById("downloads-sub");
 const downloadsEmptyEl = document.getElementById("downloads-empty");
 const downloadsErrorEl = document.getElementById("downloads-error");
+const optionsSheetEl = document.getElementById("options-sheet");
+const optionsMenuViewEl = document.getElementById("options-menu-view");
+const optionsSavesViewEl = document.getElementById("options-saves-view");
+const optionsInfoViewEl = document.getElementById("options-info-view");
+const optionsTitleEl = document.getElementById("options-title");
+const optionsSubEl = document.getElementById("options-sub");
+const optPlayBtn = document.getElementById("opt-play");
+const optPlayLabelEl = document.getElementById("opt-play-label");
+const optSavesBtn = document.getElementById("opt-saves");
+const optSavesCountEl = document.getElementById("opt-saves-count");
+const optInfoBtn = document.getElementById("opt-info");
+const savesSubEl = document.getElementById("saves-sub");
+const savesListEl = document.getElementById("saves-list");
+const savesEmptyEl = document.getElementById("saves-empty");
+const savesBackBtn = document.getElementById("saves-back");
+const infoSubEl = document.getElementById("info-sub");
+const infoDescriptionEl = document.getElementById("info-description");
+const infoRowsEl = document.getElementById("info-rows");
+const infoBackBtn = document.getElementById("info-back");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
@@ -563,6 +593,7 @@ function systemName(id) {
 function formatSize(bytes) {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + " GB";
   if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + " MB";
+  if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";
   return bytes + " B";
 }
 
@@ -598,17 +629,21 @@ function writeStore(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* not saved */ }
 }
 const lastPlayed = readStore("retro-hub.played", {});
+// Local save lists/counts fetched read-only (issue #105), filled
+// by ensureSavesLoaded below; numbers only ever come from the
+// Rust list, never guessed here.
+const saveLists = {};
+const saveCounts = {};
+const savesLoading = new Set();
 
 function playedText(game) {
   const at = lastPlayed[game.id] || game.last_played_unix;
   if (!at) return "Never";
-  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const when = new Date(at * 1000);
-  const days = Math.round((day(new Date()) - day(when)) / 86400000);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  if (days < 30) return days + " days ago";
-  return when.toLocaleDateString("en", { month: "short", year: "numeric" });
+  return RetroNav.relativeDayText(at);
+}
+
+function saveDateText(unix) {
+  return unix ? RetroNav.relativeDayText(unix) : "";
 }
 
 // Type size of a typeset cover, in design pixels: the longest word fits
@@ -1005,6 +1040,10 @@ function factsOf(game) {
     ["Developer", game.developer],
     ["Last played", playedText(game)],
     [here ? "On this PC" : game.cached === false ? "To download" : "Size", size],
+    // Save count right after the size (issue #105): only for a
+    // game on this device, and only once its count is known and
+    // above zero. Unknown or zero stays absent, never guessed.
+    here && saveCounts[game.id] > 0 ? ["Saves", RetroNav.saveCountText(saveCounts[game.id])] : null,
   ].filter((fact) => fact && fact[1]);
 }
 
@@ -1017,6 +1056,10 @@ function renderFacts(game) {
 let jobWasShown = false;
 function renderPlayState(animate) {
   const game = currentGames[focusedIndex];
+  // Local save count for the facts line (issue #105): fetch once
+  // per on-device game; the promise re-renders the facts when it
+  // lands. Server-only games never ask (no local saves to count).
+  if (game && (game.cached === true || game.id === startedId)) ensureSavesLoaded(game);
   const mine = !!job && !!game && job.id === game.id;
   const failed = !job && !!playError && !!game && playError.id === game.id;
   detailText.textContent = failed ? playError.text : (game && game.description) || "";
@@ -1066,7 +1109,7 @@ function renderPlayState(animate) {
 let lastList = "";
 let lastRefresh = 0;
 async function refreshQuietly() {
-  if (playing || !paired || !currentGames.length || Date.now() - lastRefresh < 30000) return;
+  if (playing || optionsOpen || !paired || !currentGames.length || Date.now() - lastRefresh < 30000) return;
   lastRefresh = Date.now();
   try {
     const games = await invoke("list_games", { system: null });
@@ -1320,6 +1363,7 @@ const isHome = (name) => name === "systems" || name === "library";
 // Puts a screen on the page at once (no animation).
 function applyScreen(name) {
   closeOsk();
+  closeOptionsSheet();
   closeLetterSheet();
   closeDownloads();
   const from = currentScreen;
@@ -1759,6 +1803,7 @@ function openMenu(mode = "settings") {
   // The launch view is modal while it is up (#94 QA): no screen may
   // open underneath it, whatever input asked (Tab, pad Menu, click).
   if (RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
+  if (optionsOpen) return;
   if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement : null;
   // Music drafts start from the saved values each time the menu opens.
   draftProfile.musicOn = savedProfile.musicOn;
@@ -1871,7 +1916,7 @@ function openLetterSheet() {
   // The modal launch view (#94) blocks this sheet too: it stays up
   // through the steps (playing) and the failure phase (not playing),
   // and this sheet would otherwise cover it (z-index 50 over 40).
-  if (letterSheetOpen || downloadsOpen || busy || playing || noticeActive || cacheOpen || osk.open
+  if (letterSheetOpen || downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open
     || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (currentScreen !== "library" || !RetroNav.letterIndexVisible(currentGames.length)) return;
   const present = new Set(RetroNav.presentLetters(currentGames));
@@ -2020,7 +2065,7 @@ async function refreshDownloads() {
 }
 
 async function openDownloads() {
-  if (downloadsOpen || busy || playing || noticeActive || cacheOpen || osk.open
+  if (downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open
     || letterSheetOpen || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (!isHome(currentScreen)) return;
   downloadsOrigin = document.activeElement;
@@ -2078,6 +2123,176 @@ function moveDownloadsFocus(dir) {
   const row = downloadsListEl.children[downloadsFocusIdx];
   if (row) row.focus();
 }
+
+// Game options sheet (issue #105, #79 slices 5+6 safe part): X on
+// the focused game opens Play/Download, Saves (read-only), and
+// Information. Remove from this device is shown disabled with a
+// plain note. Nothing here deletes or modifies anything: the
+// only backend call is the read-only list_game_saves metadata
+// list, and there is no delete control in any view.
+let optionsOpen = false;
+let optionsView = "menu";
+let optionsGame = null;
+let optionsReturnEl = null;
+
+function ensureSavesLoaded(game) {
+  if (!game || saveLists[game.id] !== undefined || savesLoading.has(game.id)) {
+    return Promise.resolve(saveLists[game.id] || null);
+  }
+  savesLoading.add(game.id);
+  return invoke("list_game_saves", { gameId: game.id }).then((list) => {
+    const arr = Array.isArray(list) ? list : [];
+    saveLists[game.id] = arr;
+    saveCounts[game.id] = arr.length;
+    savesLoading.delete(game.id);
+    if (optionsOpen && optionsGame && optionsGame.id === game.id) {
+      updateOptionsSavesCount();
+      if (optionsView === "saves") renderSavesList(optionsGame);
+      if (optionsView === "info") renderInfoView(optionsGame);
+    }
+    if (currentGames[focusedIndex] && currentGames[focusedIndex].id === game.id) renderFacts(game);
+    return arr;
+  }).catch(() => {
+    // Unknown stays unknown: no count shown, empty list view.
+    savesLoading.delete(game.id);
+    return null;
+  });
+}
+
+function optionsFocusable() {
+  if (optionsView === "saves") return [savesBackBtn];
+  if (optionsView === "info") return [infoBackBtn];
+  // The disabled Remove row is not focusable.
+  return [optPlayBtn, optSavesBtn, optInfoBtn];
+}
+
+function moveOptionsFocus(dir) {
+  playUiSound("move");
+  const items = optionsFocusable();
+  const next = RetroNav.menuRowAfter(items.indexOf(document.activeElement), dir, items.length);
+  if (next >= 0) items[next].focus();
+}
+
+function showOptionsView(view) {
+  optionsView = view;
+  optionsMenuViewEl.hidden = view !== "menu";
+  optionsSavesViewEl.hidden = view !== "saves";
+  optionsInfoViewEl.hidden = view !== "info";
+}
+
+function updateOptionsSavesCount() {
+  const list = optionsGame ? saveLists[optionsGame.id] : undefined;
+  optSavesCountEl.textContent = list === undefined ? "" : String(list.length);
+}
+
+function openOptionsForFocused() {
+  const game = currentGames[focusedIndex];
+  if (!game || currentScreen !== "library" || busy || playing || noticeActive
+    || cacheOpen || osk.open || letterSheetOpen || optionsOpen || downloadsOpen
+    || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
+  optionsGame = game;
+  optionsTitleEl.textContent = game.title;
+  optionsSubEl.textContent = systemName(game.system_id) + " · " + formatSize(game.size_bytes);
+  const here = game.cached === true || game.id === startedId;
+  optPlayLabelEl.textContent = here ? "Play" : "Download";
+  updateOptionsSavesCount();
+  showOptionsView("menu");
+  optionsSheetEl.hidden = false;
+  optionsOpen = true;
+  optPlayBtn.focus();
+  ensureSavesLoaded(game);
+}
+
+function closeOptionsSheet() {
+  if (!optionsOpen) return;
+  optionsOpen = false;
+  optionsSheetEl.hidden = true;
+  optionsGame = null;
+  const box = gamesList.children[RetroNav.clampIndex(focusedIndex, currentGames.length)];
+  if (box) box.focus({ preventScroll: true });
+}
+
+function optionsStepBack() {
+  if (optionsView !== "menu") {
+    showOptionsView("menu");
+    (optionsReturnEl || optPlayBtn).focus();
+    return;
+  }
+  closeOptionsSheet();
+}
+
+function renderSavesList(game) {
+  const list = (game && saveLists[game.id]) || [];
+  savesSubEl.textContent = game.title + " · " + RetroNav.saveCountText(list.length);
+  savesListEl.replaceChildren();
+  list.forEach((save, i) => {
+    const row = document.createElement("div");
+    row.className = "save-row";
+    const icon = document.createElement("span");
+    icon.className = "save-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 3v5h7V3M8 21v-6h8v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+    const main = document.createElement("span");
+    main.className = "save-main";
+    const name = document.createElement("span");
+    name.className = "save-name";
+    name.textContent = save.name;
+    const meta = document.createElement("span");
+    meta.className = "save-meta";
+    meta.textContent = [saveDateText(save.mtimeUnix), save.sizeBytes ? formatSize(save.sizeBytes) : ""]
+      .filter(Boolean).join(" · ");
+    main.append(name, meta);
+    row.append(icon, main);
+    if (i === 0) {
+      const latest = document.createElement("span");
+      latest.className = "save-latest";
+      latest.textContent = "Latest";
+      row.appendChild(latest);
+    }
+    savesListEl.appendChild(row);
+  });
+  savesEmptyEl.hidden = list.length > 0;
+}
+
+function renderInfoView(game) {
+  infoSubEl.textContent = game.title;
+  infoDescriptionEl.textContent = game.description || "";
+  infoDescriptionEl.hidden = !game.description;
+  const here = game.cached === true || game.id === startedId ? true : game.cached === false ? false : null;
+  fillFacts(infoRowsEl, RetroNav.gameInformationRows(game, {
+    systemName: systemName(game.system_id),
+    sizeText: game.size_bytes ? formatSize(game.size_bytes) : null,
+    here,
+    lastPlayedText: playedText(game),
+    savesText: saveCounts[game.id] > 0 ? RetroNav.saveCountText(saveCounts[game.id]) : null,
+  }));
+}
+
+optPlayBtn.addEventListener("click", () => {
+  const game = optionsGame;
+  closeOptionsSheet();
+  if (game) play(game.id, game.title);
+});
+optSavesBtn.addEventListener("click", () => {
+  if (!optionsGame) return;
+  playUiSound("confirm");
+  optionsReturnEl = optSavesBtn;
+  showOptionsView("saves");
+  renderSavesList(optionsGame);
+  savesBackBtn.focus();
+  ensureSavesLoaded(optionsGame);
+});
+optInfoBtn.addEventListener("click", () => {
+  if (!optionsGame) return;
+  playUiSound("confirm");
+  optionsReturnEl = optInfoBtn;
+  showOptionsView("info");
+  renderInfoView(optionsGame);
+  infoBackBtn.focus();
+  ensureSavesLoaded(optionsGame);
+});
+savesBackBtn.addEventListener("click", () => { playUiSound("back"); optionsStepBack(); });
+infoBackBtn.addEventListener("click", () => { playUiSound("back"); optionsStepBack(); });
 
 function openCache() {
   const current = cacheOptions.find(btn => btn.dataset.limit === field("cache-limit").value) || cacheOptions.at(-1);
@@ -2333,6 +2548,7 @@ setDirty(false);
 
 function handleDirection(dir) {
   if (downloadsOpen) { moveDownloadsFocus(dir); return; }
+  if (optionsOpen) { moveOptionsFocus(dir); return; }
   if (letterSheetOpen) { moveLetterFocus(dir); return; }
   if (cacheOpen) { moveCache(dir); return; }
   if (osk.open) {
@@ -2379,6 +2595,13 @@ function handleDirection(dir) {
 
 function activateFocused() {
   if (downloadsOpen) { void downloadsAction("primary"); return; }
+  // Row handlers play their own sounds (also the mouse path),
+  // like jumpToLetter below.
+  if (optionsOpen) {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    return;
+  }
   // jumpToLetter plays the confirm click itself (also the mouse path).
   if (letterSheetOpen) { jumpToLetter(letterFocusIdx); return; }
   if (cacheOpen) { playUiSound("confirm"); document.activeElement.click(); return; }
@@ -2408,6 +2631,7 @@ function activateFocused() {
 // they were opened; on the systems screen there is nothing further out.
 function goBack() {
   if (downloadsOpen) { playUiSound("back"); closeDownloads(); return; }
+  if (optionsOpen) { playUiSound("back"); optionsStepBack(); return; }
   if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }
   if (cacheOpen) { playUiSound("back"); closeCache(); return; }
   if (osk.open) { playUiSound("back"); closeOsk(); return; }
@@ -2441,6 +2665,7 @@ function goBack() {
 
 // A / Enter on the focused item: open the system, or start the game.
 function playCurrent() {
+  if (optionsOpen) return;
   if (launchFailureOpen) {
     playUiSound("confirm");
     (document.activeElement === launchBackBtn ? launchBackBtn : launchRetryBtn).click();
@@ -2528,6 +2753,28 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if (optionsOpen) {
+    // Modal options sheet (issue #105): arrows move between rows,
+    // Enter clicks the focused row (Space keeps the native button
+    // activation on keyup), Esc/B steps back, Tab traps. Every
+    // other key is swallowed so nothing acts underneath.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveOptionsFocus(dirs[event.key]);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const el = document.activeElement;
+      if (el && el.tagName === "BUTTON") el.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      playUiSound("back");
+      optionsStepBack();
+    } else if (event.key === "Tab") {
+      trapDialog(event, optionsFocusable());
+    }
+    return;
+  }
   // Modal launch view (#94 QA): Tab must not slip past it into
   // Settings underneath. Trap it between the failure view's two
   // buttons; while the steps run there is nothing to focus, so
@@ -2587,6 +2834,9 @@ document.addEventListener("keydown", (event) => {
   } else if (event.key === "y" || event.key === "Y") {
     // Y opens Downloads (#104); R is now the only refresh key.
     void openDownloads();
+  } else if ((event.key === "x" || event.key === "X") && currentScreen === "library") {
+    event.preventDefault();
+    openOptionsForFocused();
   } else if (event.key === "r" || event.key === "R") {
     if (!playing) refreshGames();
   }
@@ -2665,30 +2915,38 @@ function pollGamepad() {
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3)) oskAction("shift");
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) closeOsk(true);
   } else {
-    // X on the Downloads screen: cancel or clear (#104).
+    // X on the Downloads screen: cancel or clear (#104). This
+    // branch owns button 2 while Downloads is open, so the
+    // options sheet below must stay closed there (#105 QA).
     if (downloadsOpen && RetroNav.edgePressed(padPrevButtons, pad.buttons, 2)) {
       void downloadsAction("secondary");
     }
+    // X opens the focused game's options sheet (issue #105),
+    // never over the Downloads screen or the letter sheet.
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen) {
+      openOptionsForFocused();
+    }
     // Y opens Downloads on both home screens (#104); R (keyboard
-    // only) is now the only refresh key.
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen) {
+    // only) is now the only refresh key. Y must not open
+    // Downloads over the options sheet either (#105 QA).
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
       void openDownloads();
     }
     // LB / RB: the previous / next system. Inside a library that
     // switches shelf (#30: on the systems screen it moves the focus,
     // wrapping like the D-pad, so the legend can show it there too).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
       if (currentScreen === "library") switchSystem(-1);
       else if (currentScreen === "systems") handleDirection("left");
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
       if (currentScreen === "library") switchSystem(1);
       else if (currentScreen === "systems") handleDirection("right");
     }
-    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen) {
+    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
       openLetterSheet();
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
       if (cacheOpen) closeCache();
       // Modal launch view (#94 QA): Menu/Start must not open Settings
       // underneath it while the steps run or the failure waits.
@@ -2827,6 +3085,10 @@ async function play(gameId, title) {
     const result = await invoke("play_game", { gameId });
     hideLaunchView();
     startedId = gameId;
+    // A session may have written saves: drop the stale count so
+    // the next facts render refetches it (issue #105).
+    delete saveLists[gameId];
+    delete saveCounts[gameId];
     lastPlayed[gameId] = Math.floor(Date.now() / 1000);
     systemsDirty = true;
     writeStore("retro-hub.played", lastPlayed);

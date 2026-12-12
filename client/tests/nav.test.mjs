@@ -470,6 +470,86 @@ test("ui sound specs are short, quiet and distinct per kind (#98)", () => {
   assert.notEqual(RetroNav.uiSoundSpec("move")[0].freq, 1);
 });
 
+test("relativeDayText words the day boundaries (#105)", () => {
+  const now = new Date(2026, 11, 12, 15, 0, 0).getTime(); // local afternoon
+  const at = (y, m, d, h = 9) => Math.floor(new Date(y, m, d, h).getTime() / 1000);
+  assert.equal(RetroNav.relativeDayText(at(2026, 11, 12), now), "Today");
+  assert.equal(RetroNav.relativeDayText(at(2026, 11, 11, 23), now), "Yesterday");
+  assert.equal(RetroNav.relativeDayText(at(2026, 11, 10), now), "2 days ago");
+  assert.equal(RetroNav.relativeDayText(at(2026, 10, 20), now), "22 days ago");
+  assert.equal(RetroNav.relativeDayText(at(2026, 10, 12), now), "Nov 2026");
+  assert.equal(RetroNav.relativeDayText(at(2025, 0, 3), now), "Jan 2025");
+});
+
+test("saveCountText singular, plural and unknown (#105)", () => {
+  assert.equal(RetroNav.saveCountText(1), "1 save");
+  assert.equal(RetroNav.saveCountText(0), "0 saves");
+  assert.equal(RetroNav.saveCountText(5), "5 saves");
+  assert.equal(RetroNav.saveCountText(undefined), null, "unknown stays absent");
+  assert.equal(RetroNav.saveCountText(null), null);
+  assert.equal(RetroNav.saveCountText(NaN), null);
+  assert.equal(RetroNav.saveCountText(-1), null);
+});
+
+test("menuRowAfter steps and clamps like the cache dialog (#105)", () => {
+  assert.equal(RetroNav.menuRowAfter(0, "down", 3), 1);
+  assert.equal(RetroNav.menuRowAfter(1, "right", 3), 2);
+  assert.equal(RetroNav.menuRowAfter(2, "down", 3), 2, "clamped at the end, no wrap");
+  assert.equal(RetroNav.menuRowAfter(0, "up", 3), 0);
+  assert.equal(RetroNav.menuRowAfter(2, "left", 3), 1);
+  assert.equal(RetroNav.menuRowAfter(-1, "down", 3), 1, "no focus clamps to row 0, then steps like moveCache");
+  assert.equal(RetroNav.menuRowAfter(0, "down", 0), -1);
+});
+
+test("gameInformationRows shows only fields the client has (#105)", () => {
+  const full = RetroNav.gameInformationRows(
+    { genre: "Shooter", year: 2007, developer: "Bungie", hash_state: "done", sha256: "ab12cd" },
+    { systemName: "Xbox 360", sizeText: "6.8 GB", here: true, lastPlayedText: "2 days ago", savesText: "3 saves" },
+  );
+  assert.deepEqual(full, [
+    ["System", "Xbox 360"],
+    ["Size", "6.8 GB"],
+    ["Status", "On this device"],
+    ["Hash", "Checked on server"],
+    ["Genre", "Shooter"],
+    ["Released", "2007"],
+    ["Developer", "Bungie"],
+    ["Last played", "2 days ago"],
+    ["Saves", "3 saves"],
+  ]);
+  // Server-only game: status flips, deferred hash is honest, and
+  // every missing field (metadata, saves, size) does not appear.
+  const sparse = RetroNav.gameInformationRows(
+    { hash_state: "deferred" },
+    { systemName: "SNES", here: false },
+  );
+  assert.deepEqual(sparse, [
+    ["System", "SNES"],
+    ["Status", "On the server"],
+    ["Hash", "Not checked yet"],
+  ]);
+  // Unknowns stay absent: no cached knowledge, no hash state,
+  // no saves text -> no Status/Hash/Saves rows at all.
+  const bare = RetroNav.gameInformationRows({}, {});
+  assert.deepEqual(bare, []);
+  const unknownHash = RetroNav.gameInformationRows({ hash_state: "something-else" }, { here: null });
+  assert.deepEqual(unknownHash, [], "unrecognized hash state is not invented into words");
+  // QA (#105): hash_state done with NO sha256 stored must not
+  // claim "Checked on server" — it reads as not checked yet,
+  // and a blank sha256 string counts as no hash too.
+  const doneNoHash = RetroNav.gameInformationRows(
+    { hash_state: "done", sha256: null },
+    { systemName: "SNES", here: true },
+  );
+  assert.deepEqual(doneNoHash, [
+    ["System", "SNES"],
+    ["Status", "On this device"],
+    ["Hash", "Not checked yet"],
+  ]);
+  const doneBlankHash = RetroNav.gameInformationRows({ hash_state: "done", sha256: "  " }, {});
+  assert.deepEqual(doneBlankHash, [["Hash", "Not checked yet"]]);
+});
+
 test("ui sound settings round-trip through the profile store shape (#98)", () => {
   const saved = RetroNav.normalizeUiSoundSettings({ uiSoundsOn: false });
   const restored = RetroNav.normalizeUiSoundSettings(JSON.parse(JSON.stringify(saved)));

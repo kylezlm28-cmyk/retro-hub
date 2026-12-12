@@ -196,6 +196,34 @@ async fn list_games(
     library::list_games_for_ui(&cfg, system.as_deref(), &root).await
 }
 
+/// Read-only local saves for one game (issue #105): the files
+/// RetroArch wrote beside its executable for this game's cached
+/// ROM (name, size, date), newest first. Metadata only: nothing
+/// is read into memory beyond stat calls, created, written or
+/// deleted, and no network call is made. A game with no local
+/// RetroArch saves (not downloaded yet, no RetroArch install, or
+/// an emulator without save sync) simply returns an empty list.
+#[tauri::command]
+async fn list_game_saves(
+    app: AppHandle,
+    game_id: i64,
+) -> Result<Vec<saves::LocalSaveFile>, String> {
+    let cfg = load_config(&app)?;
+    let root = cache_root(&app, &cfg)?;
+    let emu_root = emulators_root(&app)?;
+    let Some(exe) = launch::find_retroarch(&emu_root) else {
+        return Ok(Vec::new());
+    };
+    let retroarch_dir = exe
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let Some(target) = saves::cached_launch_target(&root, game_id) else {
+        return Ok(Vec::new());
+    };
+    Ok(saves::local_saves_for(&retroarch_dir, &target))
+}
+
 /// First-run pairing (issue #5 part 3): exchange the one-time code
 /// printed by the server for its token and store that token plus
 /// the server URL. The token itself never leaves this process.
@@ -526,6 +554,7 @@ fn main() {
             get_config,
             save_config,
             list_games,
+            list_game_saves,
             play_game,
             list_downloads,
             pause_download,

@@ -476,7 +476,73 @@
     return parts.join(" · ");
   }
 
+  // Relative day words shared by "Last played" (app.js) and the
+  // read-only saves list dates (issue #105): Today / Yesterday /
+  // "N days ago" within a month, else "Mon YYYY". Pure in its
+  // `nowMs` so the tests pin the boundaries without a clock.
+  function relativeDayText(atUnix, nowMs) {
+    const now = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+    const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const when = new Date(atUnix * 1000);
+    const days = Math.round((day(new Date(now)) - day(when)) / 86400000);
+    if (days <= 0) return "Today";
+    if (days === 1) return "Yesterday";
+    if (days < 30) return days + " days ago";
+    return when.toLocaleDateString("en", { month: "short", year: "numeric" });
+  }
+
+  // Save count wording for the options sheet row and the library
+  // facts line (issue #105): singular at exactly 1, null when the
+  // count is not known (unknown data stays absent, never "0").
+  function saveCountText(count) {
+    if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return null;
+    return count === 1 ? "1 save" : count + " saves";
+  }
+
+  // Vertical menu rows (the game options sheet, issue #105):
+  // up/left step back, down/right step forward, clamped at both
+  // ends like the cache dialog. Pure so the sheet focus is tested.
+  function menuRowAfter(index, dir, count) {
+    if (count <= 0) return -1;
+    const delta = dir === "left" || dir === "up" ? -1 : 1;
+    return clampIndex(clampIndex(index, count) + delta, count);
+  }
+
+  // Information rows for the options sheet (issue #105): only
+  // fields the client already has, and a field with no data does
+  // not appear. `opts` carries the app-computed display values
+  // (system name, formatted size, where the game lives, last
+  // played words, save count text); `game` carries the raw
+  // optional fields. Pure, so the node tests pin every omission.
+  function gameInformationRows(game, opts) {
+    const g = game || {};
+    const o = opts || {};
+    // "Checked on server" only when the server actually stored a
+    // hash for this game: hash_state done with no sha256 (hash
+    // computed but not kept) must not claim a check (#105 QA).
+    const hashText = g.hash_state === "done" && typeof g.sha256 === "string" && g.sha256.trim()
+      ? "Checked on server"
+      : g.hash_state === "done" || g.hash_state === "deferred" ? "Not checked yet" : null;
+    const status = o.here === true ? "On this device" : o.here === false ? "On the server" : null;
+    return [
+      ["System", o.systemName],
+      ["Size", o.sizeText],
+      ["Status", status],
+      ["Hash", hashText],
+      ["Genre", g.genre],
+      ["Released", g.year],
+      ["Developer", g.developer],
+      ["Last played", o.lastPlayedText],
+      ["Saves", o.savesText],
+    ].filter((row) => row[1] !== null && row[1] !== undefined && row[1] !== "")
+      .map(([label, value]) => [label, String(value)]);
+  }
+
   const RetroNav = {
+    relativeDayText,
+    saveCountText,
+    menuRowAfter,
+    gameInformationRows,
     padLayout,
     hintMode,
     LETTER_KEYS,

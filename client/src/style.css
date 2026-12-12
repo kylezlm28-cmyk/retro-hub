@@ -1793,6 +1793,44 @@ body:has(#letter-sheet:not([hidden])) .library-legend { visibility: hidden; }
 .downloads-error { margin: calc(14 * var(--u)) 0 0; color: #ffb9a8; font-size: calc(26 * var(--u)); }
 body:has(#downloads-dialog:not([hidden])) .stage-legend,
 body:has(#downloads-dialog:not([hidden])) .library-legend { visibility: hidden; }
+/* Game options sheet (issue #105): narrow panel, full-width rows.
+   The Remove row stays dimmed and disabled (not available yet). */
+.options-panel { width: calc(840 * var(--u)); }
+.options-panel h2 { margin: 0; font-size: calc(44 * var(--u)); }
+.options-sub { margin: calc(8 * var(--u)) 0 calc(20 * var(--u)); color: var(--menu-muted); font-size: calc(28 * var(--u)); }
+.options-rows { display: grid; gap: calc(10 * var(--u)); }
+.option-row {
+  display: flex; align-items: center; justify-content: space-between; gap: calc(16 * var(--u));
+  min-height: calc(76 * var(--u)); padding: calc(10 * var(--u)) calc(22 * var(--u));
+  border: 1px solid transparent; border-radius: calc(14 * var(--u));
+  background: transparent; color: #fff; text-align: left;
+  font-size: calc(32 * var(--u)); cursor: pointer;
+}
+.option-row:focus { background: var(--menu-focus); color: var(--menu-focus-ink); outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 3); }
+.option-row:disabled { color: rgb(255 255 255 / .46); cursor: default; }
+.option-count { color: var(--menu-muted); font-size: calc(28 * var(--u)); }
+.option-row:focus .option-count { color: inherit; }
+.option-note { margin: calc(14 * var(--u)) 0 0; color: var(--menu-muted); font-size: calc(24 * var(--u)); }
+#options-saves-view .option-row, #options-info-view .option-row { margin-top: calc(18 * var(--u)); }
+.save-row {
+  display: flex; align-items: center; gap: calc(18 * var(--u));
+  padding: calc(16 * var(--u)) calc(20 * var(--u));
+  border: 1px solid var(--menu-edge); border-radius: calc(14 * var(--u));
+  background: var(--menu-room); margin-bottom: calc(10 * var(--u));
+}
+.save-row .save-icon { flex: none; width: calc(56 * var(--u)); height: calc(56 * var(--u)); display: grid; place-items: center; border-radius: 50%; background: rgb(255 255 255 / .08); }
+.save-row .save-icon svg { width: calc(28 * var(--u)); height: calc(28 * var(--u)); }
+.save-row .save-main { flex: 1; min-width: 0; }
+.save-row .save-name { display: block; font-size: calc(30 * var(--u)); font-weight: 700; overflow-wrap: anywhere; }
+.save-row .save-meta { display: block; margin-top: calc(4 * var(--u)); color: var(--menu-muted); font-size: calc(25 * var(--u)); }
+.save-row .save-latest { flex: none; color: var(--menu-muted); font-size: calc(25 * var(--u)); font-weight: 700; }
+.saves-empty { color: var(--menu-muted); font-size: calc(28 * var(--u)); }
+.info-description { margin: 0 0 calc(18 * var(--u)); color: var(--ink-2); font-size: calc(27 * var(--u)); line-height: 1.45; }
+/* The library facts strip is one wide row; inside the narrower
+   panel the same rows wrap into two columns instead. */
+#info-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(16 * var(--u)) calc(28 * var(--u)); height: auto; margin-top: calc(6 * var(--u)); }
+#info-rows dd { white-space: normal; overflow-wrap: anywhere; }
+body:has(#options-sheet:not([hidden])) .library-legend { visibility: hidden; }
 .cache-options [aria-current="true"]:not(:focus) { box-shadow: inset 0 0 0 calc(2 * var(--u)) var(--menu-muted); }
 
 #topbar .top-btn:focus,
@@ -1812,7 +1850,7 @@ button.menu-row:focus,
 button.menu-row:focus .row-value { color: #344940; }
 @media (forced-colors: active) {
   #topbar .top-btn:focus, .category:focus, button.menu-row:focus, .menu-action:focus,
-  .avatar-choice:focus, .color-choice:focus, #osk .osk-key:focus, .letter-key:focus, .download-row:focus { outline: 2px solid Highlight; }
+  .avatar-choice:focus, .color-choice:focus, #osk .osk-key:focus, .letter-key:focus, .download-row:focus, .option-row:focus { outline: 2px solid Highlight; }
 }
 /* R7b selection lighting and information. The R5 menu is outside this scope. */
 .bg-layer.stage {
