@@ -139,6 +139,22 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
+    // Manual cover override (issue #7 cover slice): which image
+    // file (under the manual-covers dir) is this game's applied
+    // cover. Only the pointer lives here; deleting the row (or
+    // the game) makes the original provider cover show again.
+    // ROM files and saves are never touched by this table.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS game_cover_overrides (
+             game_id INTEGER PRIMARY KEY,
+             ext TEXT NOT NULL,
+             mime TEXT NOT NULL,
+             size_bytes INTEGER NOT NULL,
+             updated_unix INTEGER NOT NULL
+         )",
+    )
+    .execute(pool)
+    .await?;
     // Databases created before those columns existed: add them
     // in place (duplicate-column errors mean already migrated).
     for alter in [
@@ -333,6 +349,13 @@ pub async fn apply_scan(
             .bind(rel_path)
             .execute(&mut *tx)
             .await?;
+            sqlx::query(
+                "DELETE FROM game_cover_overrides \
+                 WHERE game_id = (SELECT id FROM games WHERE rel_path = ?)",
+            )
+            .bind(rel_path)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query("DELETE FROM games WHERE rel_path = ?")
                 .bind(rel_path)
                 .execute(&mut *tx)
@@ -434,6 +457,76 @@ pub async fn upsert_override(pool: &SqlitePool, o: &MetadataOverride) -> Result<
 
 pub async fn delete_override(pool: &SqlitePool, game_id: i64) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM game_metadata_overrides WHERE game_id = ?")
+        .bind(game_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// One game's applied manual cover (issue #7 cover slice): the
+/// image file name is `<game_id>.<ext>` under the manual-covers
+/// dir, chosen by the server from the sniffed upload type.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct CoverOverride {
+    pub game_id: i64,
+    pub ext: String,
+    pub mime: String,
+    pub size_bytes: i64,
+    pub updated_unix: i64,
+}
+
+pub async fn load_cover_override(
+    pool: &SqlitePool,
+    game_id: i64,
+) -> Result<Option<CoverOverride>, sqlx::Error> {
+    sqlx::query_as::<_, CoverOverride>(
+        "SELECT game_id, ext, mime, size_bytes, updated_unix \
+         FROM game_cover_overrides WHERE game_id = ?",
+    )
+    .bind(game_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub(crate) async fn load_all_cover_overrides(
+    pool: &SqlitePool,
+) -> Result<HashMap<i64, CoverOverride>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, CoverOverride>(
+        "SELECT game_id, ext, mime, size_bytes, updated_unix FROM game_cover_overrides",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|o| (o.game_id, o)).collect())
+}
+
+/// Upsert one game's cover pointer (already validated by the
+/// caller: ext/mime come from sniffing the uploaded bytes).
+pub async fn upsert_cover_override(
+    pool: &SqlitePool,
+    o: &CoverOverride,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO game_cover_overrides
+             (game_id, ext, mime, size_bytes, updated_unix)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(game_id) DO UPDATE SET
+             ext = excluded.ext,
+             mime = excluded.mime,
+             size_bytes = excluded.size_bytes,
+             updated_unix = excluded.updated_unix",
+    )
+    .bind(o.game_id)
+    .bind(&o.ext)
+    .bind(&o.mime)
+    .bind(o.size_bytes)
+    .bind(o.updated_unix)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_cover_override(pool: &SqlitePool, game_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM game_cover_overrides WHERE game_id = ?")
         .bind(game_id)
         .execute(pool)
         .await?;

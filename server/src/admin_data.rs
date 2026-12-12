@@ -111,6 +111,7 @@ pub(crate) fn detail_extras(
     keyless_row: Option<&CacheRow>,
     online_entry: Option<&crate::metadata::MetadataEntry>,
     manual: Option<&crate::db::MetadataOverride>,
+    manual_cover_present: bool,
 ) -> (FieldProvenance, Verification, Vec<MediaItem>) {
     let sidecar = state.metadata.get(&game.rel_path);
     let keyless_source = keyless_row.map(|row| row.source.clone());
@@ -155,7 +156,9 @@ pub(crate) fn detail_extras(
             keyless_row.is_some_and(|r| r.description.is_some()),
             online_entry.is_some_and(|e| e.description.is_some()),
         ),
-        cover: if sidecar.is_some_and(|e| e.cover.is_some()) {
+        cover: if manual_cover_present {
+            Some("manual".to_string())
+        } else if sidecar.is_some_and(|e| e.cover.is_some()) {
             Some("sidecar".to_string())
         } else if keyless_row.is_some_and(|r| state.keyless.cover_file_ok(r)) {
             keyless_source.clone()
@@ -172,7 +175,8 @@ pub(crate) fn detail_extras(
     // Media reports only files that really resolve on disk now:
     // a sidecar cover entry whose file is gone is not present,
     // and neither is a keyless cover evicted from the store.
-    let cover_present = state.metadata.image_path(&game.rel_path, "cover").is_some()
+    let cover_present = manual_cover_present
+        || state.metadata.image_path(&game.rel_path, "cover").is_some()
         || keyless_row.is_some_and(|r| state.keyless.cover_file_ok(r));
     let art_present = state.metadata.image_path(&game.rel_path, "art").is_some();
     let media = vec![
@@ -525,6 +529,233 @@ pub async fn delete_metadata_override(
     override_response(&state, id).await
 }
 
+// --- Applied manual covers (issue #7 cover slice) ---
+//
+// An admin-chosen image per game, stored as `<game_id>.<ext>`
+// under the manual-covers dir (sibling of the keyless cache, so
+// cache eviction can never remove it) and pointed to by
+// `game_cover_overrides`. It wins over sidecar/provider covers
+// at read time; removing it restores the original cover exactly
+// as if it had never been applied. ROM files and saves are
+// never touched. Writes sit behind the admin session guard
+// (route layer in main.rs) plus the double-submit CSRF check.
+
+/// What the panel needs to show the cover controls' state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CoverOverrideResponse {
+    pub game_id: i64,
+    /// A manual cover file really resolves right now.
+    pub manual: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_unix: Option<i64>,
+}
+
+/// Validate one uploaded cover: non-empty, within the served
+/// image cap, magic bytes of a PNG/JPEG/WebP, and a declared
+/// Content-Type (when sent) matching those bytes. Pure so the
+/// rules are unit-testable without a router.
+fn validate_cover_upload(
+    bytes: &[u8],
+    content_type: Option<&str>,
+) -> Result<(&'static str, &'static str), String> {
+    if bytes.is_empty() {
+        return Err("cover image is empty".to_string());
+    }
+    if bytes.len() as u64 > crate::metadata::MAX_IMAGE_BYTES {
+        return Err(format!(
+            "cover image is too large (max {} bytes)",
+            crate::metadata::MAX_IMAGE_BYTES
+        ));
+    }
+    let Some((ext, mime)) = crate::keyless::sniff_image(bytes) else {
+        return Err("cover must be a PNG, JPEG, or WebP image".to_string());
+    };
+    if let Some(declared) = content_type {
+        let declared = declared
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let matches = declared == mime || (mime == "image/jpeg" && declared == "image/jpg");
+        if !declared.is_empty() && !matches {
+            return Err("content type does not match the image bytes".to_string());
+        }
+    }
+    Ok((ext, mime))
+}
+
+/// Write the manual cover file (tmp + rename, like the keyless
+/// store) and drop this game's other-extension files.
+fn write_cover_file(
+    dir: &std::path::Path,
+    game_id: i64,
+    ext: &str,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let file_name = crate::metadata::manual_cover_file_name(game_id, ext)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad ext"))?;
+    let tmp = dir.join(format!("{file_name}.tmp"));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, dir.join(&file_name))?;
+    for other in crate::metadata::MANUAL_COVER_EXTS {
+        if other != ext {
+            if let Some(name) = crate::metadata::manual_cover_file_name(game_id, other) {
+                let _ = std::fs::remove_file(dir.join(name));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_cover_files(dir: &std::path::Path, game_id: i64) {
+    for ext in crate::metadata::MANUAL_COVER_EXTS {
+        if let Some(name) = crate::metadata::manual_cover_file_name(game_id, ext) {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+    }
+}
+
+async fn cover_game_exists(state: &AppState, id: i64) -> Result<(), axum::response::Response> {
+    let exists = crate::db::get_game_raw(&state.pool, id)
+        .await
+        .map_err(|e| {
+            eprintln!("cover override load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?
+        .is_some();
+    if exists {
+        Ok(())
+    } else {
+        Err(err_response(
+            axum::http::StatusCode::NOT_FOUND,
+            "game not found",
+        ))
+    }
+}
+
+async fn cover_response(
+    state: &AppState,
+    id: i64,
+) -> Result<Json<CoverOverrideResponse>, axum::response::Response> {
+    let row = crate::db::load_cover_override(&state.pool, id)
+        .await
+        .map_err(|e| {
+            eprintln!("cover override load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    // `manual` reports what the user actually sees: the pointer
+    // counts only when its file really resolves.
+    let resolved = row
+        .as_ref()
+        .filter(|r| crate::metadata::resolve_manual_cover(&state.manual_covers_dir, r).is_some());
+    Ok(Json(CoverOverrideResponse {
+        game_id: id,
+        manual: resolved.is_some(),
+        mime: resolved.map(|r| r.mime.clone()),
+        size_bytes: resolved.map(|r| r.size_bytes),
+        updated_unix: resolved.map(|r| r.updated_unix),
+    }))
+}
+
+/// `GET /admin/api/games/{id}/cover` — whether an applied manual
+/// cover is in effect for this game.
+pub async fn get_cover_override(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<CoverOverrideResponse>, axum::response::Response> {
+    cover_game_exists(&state, id).await?;
+    cover_response(&state, id).await
+}
+
+/// `PUT /admin/api/games/{id}/cover` — apply an uploaded image
+/// (raw body, PNG/JPEG/WebP, capped at the served-image limit)
+/// as this game's cover. Session + CSRF required.
+pub async fn put_cover_override(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Extension(sess): Extension<crate::admin_auth::SessionInfo>,
+    AxumPath(id): AxumPath<i64>,
+    body: axum::body::Bytes,
+) -> Result<Json<CoverOverrideResponse>, axum::response::Response> {
+    crate::admin_auth::require_write_csrf(&headers, &sess)?;
+    cover_game_exists(&state, id).await?;
+    let declared = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let (ext, mime) = validate_cover_upload(&body, declared)
+        .map_err(|e| err_response(axum::http::StatusCode::BAD_REQUEST, &e))?;
+    let size_bytes = body.len() as i64;
+    let dir = state.manual_covers_dir.clone();
+    tokio::task::spawn_blocking(move || write_cover_file(&dir, id, ext, &body))
+        .await
+        .map_err(|e| {
+            eprintln!("cover write task failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?
+        .map_err(|e| {
+            eprintln!("cover write failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "could not store the cover image",
+            )
+        })?;
+    let row = crate::db::CoverOverride {
+        game_id: id,
+        ext: ext.to_string(),
+        mime: mime.to_string(),
+        size_bytes,
+        updated_unix: now_unix(),
+    };
+    if let Err(e) = crate::db::upsert_cover_override(&state.pool, &row).await {
+        eprintln!("cover override write failed: {e}");
+        remove_cover_files(&state.manual_covers_dir, id);
+        return Err(err_response(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error",
+        ));
+    }
+    cover_response(&state, id).await
+}
+
+/// `DELETE /admin/api/games/{id}/cover` — remove the applied
+/// manual cover, restoring the original provider/sidecar cover.
+/// Session + CSRF required.
+pub async fn delete_cover_override(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Extension(sess): Extension<crate::admin_auth::SessionInfo>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<CoverOverrideResponse>, axum::response::Response> {
+    crate::admin_auth::require_write_csrf(&headers, &sess)?;
+    cover_game_exists(&state, id).await?;
+    crate::db::delete_cover_override(&state.pool, id)
+        .await
+        .map_err(|e| {
+            eprintln!("cover override delete failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    remove_cover_files(&state.manual_covers_dir, id);
+    cover_response(&state, id).await
+}
+
 /// Classify a save file name. Distinguishable only by filename:
 /// RetroArch battery saves are `.srm`, save states are
 /// `.state` / `.state.auto`; everything else is `other`. Nothing
@@ -798,6 +1029,7 @@ mod tests {
             keyless: std::sync::Arc::new(keyless),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         })
     }
 
@@ -1373,5 +1605,51 @@ mod tests {
             super::override_is_empty(&empty),
             "all-empty is the delete case"
         );
+    }
+
+    #[test]
+    fn validate_cover_upload_sniffs_type_and_bounds_size() {
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        let jpg = b"\xff\xd8\xff\xe0rest";
+        let webp = b"RIFF\x04\x00\x00\x00WEBPrest";
+        assert_eq!(
+            super::validate_cover_upload(png, Some("image/png")),
+            Ok(("png", "image/png"))
+        );
+        assert_eq!(
+            super::validate_cover_upload(jpg, Some("image/jpeg")),
+            Ok(("jpg", "image/jpeg"))
+        );
+        assert_eq!(
+            super::validate_cover_upload(jpg, Some("image/jpg")),
+            Ok(("jpg", "image/jpeg")),
+            "nonstandard jpg alias accepted"
+        );
+        assert_eq!(
+            super::validate_cover_upload(webp, Some("image/webp; charset=binary")),
+            Ok(("webp", "image/webp")),
+            "parameters on the declared type are ignored"
+        );
+        assert_eq!(
+            super::validate_cover_upload(png, None),
+            Ok(("png", "image/png")),
+            "no declared type: the sniffed bytes alone decide"
+        );
+        // SVG/GIF/text are not in the sniff allow-list.
+        for bad in [
+            &b"<svg xmlns='x'></svg>"[..],
+            &b"GIF89arest"[..],
+            &b"<html>nope</html>"[..],
+            &b""[..],
+        ] {
+            assert!(super::validate_cover_upload(bad, Some("image/png")).is_err());
+        }
+        // Declared type must match the actual bytes.
+        assert!(super::validate_cover_upload(png, Some("image/jpeg")).is_err());
+        assert!(super::validate_cover_upload(png, Some("application/octet-stream")).is_err());
+        // Size cap: one byte over the served-image limit fails.
+        let mut over = b"\x89PNG\r\n\x1a\n".to_vec();
+        over.resize(crate::metadata::MAX_IMAGE_BYTES as usize + 1, 0);
+        assert!(super::validate_cover_upload(&over, Some("image/png")).is_err());
     }
 }

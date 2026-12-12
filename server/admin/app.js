@@ -108,6 +108,14 @@ function topbar(active) {
     '</nav><button type="button" id="logout-btn" class="logoutbtn">' + esc(t("nav.logout")) + "</button></header>";
 }
 
+// Cache-bust for cover images after an apply/remove (issue #7):
+// the server version marker changes with the file, and this
+// per-session stamp covers the listed-game object too.
+const COVER_BUST = new Map();
+function coverImgSrc(game) {
+  const v = COVER_BUST.get(game.id) || game.cover_version;
+  return "/admin/games/" + game.id + "/image/cover" + (v ? "?v=" + encodeURIComponent(v) : "");
+}
 function coverSlot(game, detail) {
   const s = sysById()[game.system_id] || { id: game.system_id, name: game.system_id };
   const m = metaOf(s);
@@ -117,7 +125,7 @@ function coverSlot(game, detail) {
   // grid listings without a detail fall back to game.cover.
   if (Logic.mediaPresent(detail, "cover", game)) {
     return '<div class="art hascover' + hueClass(s) + '" aria-hidden="true">' +
-      '<img class="coverimg" alt="" src="/admin/games/' + esc(game.id) + '/image/cover"></div>';
+      '<img class="coverimg" alt="" src="' + esc(coverImgSrc(game)) + '"></div>';
   }
   // V4 no-cover slot (issue #84): system code (+ year when the
   // server reports one), the title, and an honest "No cover"
@@ -331,6 +339,52 @@ function applyOverrideData(id, data) {
     g.description = data.effective.description;
   }
 }
+// Applied manual covers (issue #7): per-game manual state,
+// loaded with the Metadata tab and written behind session +
+// CSRF like the metadata override above.
+const COVER = new Map();
+const COVER_INFLIGHT = new Set();
+function ensureCover(id) {
+  if (COVER.has(id) || COVER_INFLIGHT.has(id)) return;
+  COVER_INFLIGHT.add(id);
+  fetch("/admin/api/games/" + id + "/cover")
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error("cover " + r.status))))
+    .then((d) => { COVER.set(id, d); })
+    .catch(() => { COVER.set(id, null); })
+    .finally(() => {
+      COVER_INFLIGHT.delete(id);
+      const { p } = parse();
+      if (p[0] === "game" && Number(p[1]) === id) render();
+    });
+}
+function coverWrite(id, method, body, contentType) {
+  const headers = { "x-admin-csrf": csrfToken() };
+  if (contentType) headers["content-type"] = contentType;
+  return fetch("/admin/api/games/" + id + "/cover", {
+    method, headers, body: body === undefined ? undefined : body,
+  }).then((r) => (r.ok ? r.json() : Promise.reject(new Error("cover write " + r.status))));
+}
+function applyCoverData(id, data) {
+  COVER.set(id, data);
+  COVER_BUST.set(id, String(Date.now()));
+  DETAIL.delete(id);
+  DETAIL_FAILED.delete(id);
+}
+function coverControlsHTML(game) {
+  const cov = COVER.get(game.id);
+  if (cov === undefined) {
+    ensureCover(game.id);
+    return '<p class="hint">' + esc(t("meta.editLoading")) + "</p>";
+  }
+  if (!cov) return '<p class="hint">' + esc(t("cover.failed")) + "</p>";
+  return (cov.manual ? '<p class="hint">' + chipText(t("cover.manualNow")) + "</p>" : "") +
+    '<p class="hint">' + esc(t("cover.hint")) + "</p>" +
+    '<div class="cover-apply-row">' +
+    '<input type="file" id="cover-file" accept="image/png,image/jpeg,image/webp">' +
+    '<button type="button" class="btn pri" id="cover-apply" data-game-id="' + game.id + '">' + esc(t("cover.apply")) + "</button>" +
+    '<button type="button" class="btn" id="cover-remove" data-game-id="' + game.id + '"' + (cov.manual ? "" : " disabled") + ">" + esc(t("cover.remove")) + "</button>" +
+    "</div>";
+}
 function overrideEditHTML(game) {
   const ov = OVERRIDE.get(game.id);
   if (ov === undefined) {
@@ -400,7 +454,7 @@ function overviewBody(game, detail) {
   rows.push(kvRow("game.size", chipText(I18n.formatSize(game.size_bytes, LANG))));
   const desc = game.description ? '<p class="desc">' + esc(game.description) + "</p>" : "";
   const art = Logic.mediaPresent(detail, "art", game)
-    ? '<figure class="bounded-art"><img alt="" src="/admin/games/' + esc(game.id) + '/image/art"><figcaption>' +
+    ? '<figure class="bounded-art"><img alt="" src="/admin/games/' + esc(game.id) + '/image/art' + (game.art_version ? "?v=" + encodeURIComponent(game.art_version) : "") + '"><figcaption>' +
       esc(t("game.backgroundArt")) + "</figcaption></figure>"
     : "";
   const media = detail ? '<h2 class="secttl">' + esc(t("meta.media")) + "</h2>" + mediaItemsHTML(detail) : "";
@@ -493,6 +547,7 @@ function metadataBody(game, detail) {
     srcCard("No-Intro / Redump DAT", isDat) +
     srcCard("libretro-thumbnails", thumbs) +
     '</div><p class="hint">' + esc(t("meta.sourcesHint")) + "</p></section>" +
+    "<section><h2>" + esc(t("cover.sectionTitle")) + "</h2>" + coverControlsHTML(game) + "</section>" +
     "<section><h2>" + esc(t("meta.editTitle")) + "</h2>" + overrideEditHTML(game) + "</section>" +
     "</div>";
 }
@@ -760,6 +815,33 @@ document.addEventListener("click", (e) => {
       render();
       toast(t("meta.restored"));
     }).catch(() => toast(t("meta.restoreFailed")));
+    return;
+  }
+  if (e.target.closest && e.target.closest("#cover-remove")) {
+    const id = Number(e.target.closest("#cover-remove").dataset.gameId);
+    coverWrite(id, "DELETE", undefined, null).then((data) => {
+      applyCoverData(id, data);
+      render();
+      toast(t("cover.removed"));
+    }).catch(() => toast(t("cover.failed")));
+    return;
+  }
+  if (e.target.closest && e.target.closest("#cover-apply")) {
+    const id = Number(e.target.closest("#cover-apply").dataset.gameId);
+    const input = $("#cover-file");
+    const file = input && input.files && input.files[0];
+    if (!file) { toast(t("cover.noFile")); return; }
+    if (!/^(image\/png|image\/jpeg|image\/webp)$/.test(file.type || "") || file.size > 4 * 1024 * 1024) {
+      toast(t("cover.failed"));
+      return;
+    }
+    file.arrayBuffer().then((buf) =>
+      coverWrite(id, "PUT", buf, file.type || null),
+    ).then((data) => {
+      applyCoverData(id, data);
+      render();
+      toast(t("cover.applied"));
+    }).catch(() => toast(t("cover.failed")));
     return;
   }
   if (e.target.closest && e.target.closest("[data-tablink]")) pendingPanelFocus = true;

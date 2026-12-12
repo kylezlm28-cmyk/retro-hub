@@ -329,3 +329,31 @@ test("GB/GBC admin entries: short codes and hues, no shipped photo yet (#119)", 
   assert.ok(css.includes(".hue-nds { --h: 4; }"), "NDS hue");
   assert.ok(!app.includes("nds: true"), "NDS has no shipped photo");
 });
+
+test("manual cover controls: strings in both languages, upload + remove wired (#7)", () => {
+  for (const lang of ["en", "pt-BR"]) {
+    const { t } = I18n.createTranslator(lang);
+    for (const key of ["cover.sectionTitle", "cover.hint", "cover.apply", "cover.remove", "cover.manualNow", "cover.applied", "cover.removed", "cover.failed", "cover.noFile"]) {
+      assert.notEqual(t(key), key, `${lang} has ${key}`);
+      assert.ok(t(key).trim().length > 0, `${lang}.${key} is not empty`);
+    }
+  }
+  assert.equal(I18n.createTranslator("en").t("cover.apply"), "Apply cover");
+  assert.equal(I18n.createTranslator("pt-BR").t("cover.apply"), "Aplicar capa");
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const app = readFileSync(join(dir, "..", "app.js"), "utf8");
+  // The Metadata tab carries the cover section and controls,
+  // and writes go to the session+CSRF cover endpoint.
+  assert.ok(app.includes("coverControlsHTML(game)"), "cover controls render in the Metadata tab");
+  assert.ok(app.includes('"/admin/api/games/" + id + "/cover"'), "cover endpoint used");
+  assert.ok(app.includes('id="cover-file"'), "file input present");
+  assert.ok(app.includes('id="cover-apply"'), "apply button present");
+  assert.ok(app.includes('id="cover-remove"'), "remove button present");
+  assert.ok(app.includes('accept="image/png,image/jpeg,image/webp"'), "picker limited to the sniffable types");
+  assert.ok(app.includes('coverWrite(id, "PUT"'), "apply writes with PUT");
+  assert.ok(app.includes('coverWrite(id, "DELETE"'), "remove writes with DELETE");
+  assert.ok(app.includes('"x-admin-csrf": csrfToken()') || app.includes('"x-admin-csrf"'), "writes carry the CSRF token");
+  // Applied/removed covers bust the cached tile image.
+  assert.ok(app.includes("COVER_BUST.set(id"), "apply/remove busts the image cache");
+  assert.ok(app.includes("coverImgSrc(game)"), "tiles use the bustable source");
+});

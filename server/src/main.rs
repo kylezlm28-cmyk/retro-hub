@@ -51,6 +51,11 @@ struct AppState {
     /// Admin login state (issue #118, S6): Host allowlist,
     /// global login backoff, Argon2 concurrency cap.
     admin: std::sync::Arc<admin_auth::AdminAuthState>,
+    /// Applied manual covers (issue #7 cover slice): admin-chosen
+    /// images under the metadata dir, one `<game_id>.<ext>` file
+    /// per game, pointed to by `game_cover_overrides`. Sibling of
+    /// the keyless cover cache so its eviction never removes them.
+    manual_covers_dir: PathBuf,
 }
 
 impl AppState {
@@ -132,6 +137,11 @@ async fn list_games(
     let overrides = db::load_all_overrides(&state.pool)
         .await
         .unwrap_or_default();
+    // Applied manual covers (issue #7) win over every provider
+    // cover above, same as the metadata overrides win on text.
+    let cover_overrides = db::load_all_cover_overrides(&state.pool)
+        .await
+        .unwrap_or_default();
     let mut warm_items: Vec<(String, String)> = Vec::new();
     for game in &mut games {
         state.metadata.apply_to(game);
@@ -139,6 +149,9 @@ async fn list_games(
         state.online.apply_cached(game);
         if let Some(o) = overrides.get(&game.id) {
             db::apply_override(game, o);
+        }
+        if let Some(c) = cover_overrides.get(&game.id) {
+            metadata::apply_manual_cover(game, &state.manual_covers_dir, c);
         }
         if state.online.needs_warm(game) {
             warm_items.push((game.rel_path.clone(), game.title.clone()));
@@ -207,6 +220,20 @@ async fn game_detail(
     if let Some(o) = &manual_override {
         db::apply_override(game, o);
     }
+    // Applied manual cover (issue #7) wins over provider covers
+    // and is reported as its own provenance source below.
+    let manual_cover = db::load_cover_override(&state.pool, game.id)
+        .await
+        .map_err(|e| {
+            eprintln!("game detail cover override query failed: {e}");
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error".to_string(),
+            )
+        })?;
+    let manual_cover_present = manual_cover
+        .as_ref()
+        .is_some_and(|c| metadata::apply_manual_cover(game, &state.manual_covers_dir, c));
     // Additive read-only extras (issue #85): provenance mirrors
     // the merge order above; verification and media report only
     // what the server really holds.
@@ -220,6 +247,7 @@ async fn game_detail(
         keyless_row,
         online_entry.as_ref(),
         manual_override.as_ref(),
+        manual_cover_present,
     );
     let files = download::detail_files(&state, game);
     Ok(Json(admin_data::GameDetailResponse {
@@ -292,6 +320,19 @@ fn app_with_surface(state: AppState, surface: AdminSurface) -> Router {
                 .put(admin_data::put_metadata_override)
                 .delete(admin_data::delete_metadata_override)
                 .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
+        // Applied manual covers (issue #7 cover slice): same
+        // session guard + in-handler CSRF; the raw image body is
+        // capped at the served-image limit (the handler also
+        // sniffs type and re-checks size, so the cap is a backstop).
+        .route(
+            "/admin/api/games/{id}/cover",
+            get(admin_data::get_cover_override)
+                .put(admin_data::put_cover_override)
+                .delete(admin_data::delete_cover_override)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    metadata::MAX_IMAGE_BYTES as usize,
+                )),
         )
         .route("/admin/api/logout", post(admin_auth::logout))
         .route(
@@ -628,6 +669,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             data_dir: data_dir.clone(),
             ..Default::default()
         }),
+        manual_covers_dir: metadata_dir.join("manual-covers"),
     };
     let main_surface = if admin_addr.is_some() {
         AdminSurface::NoAdmin
@@ -697,6 +739,7 @@ mod tests {
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         })
     }
 
@@ -717,6 +760,7 @@ mod tests {
                 keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
                 hash_locks: Default::default(),
                 admin: Default::default(),
+                manual_covers_dir: std::path::PathBuf::from("manual-covers"),
             },
             surface,
         )
@@ -950,6 +994,7 @@ mod tests {
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         });
 
         let response = app
@@ -1077,6 +1122,7 @@ mod tests {
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         });
         let response = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -1270,6 +1316,7 @@ mod tests {
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         });
 
         let (status, _, bytes) = get(app.clone(), &format!("/api/games/{}/detail", god.id)).await;
@@ -1357,6 +1404,7 @@ mod tests {
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         });
         let uri = format!("/admin/api/games/{game_id}/metadata-override");
         let cookie = "rh_admin=test-session-token";
@@ -1519,6 +1567,271 @@ mod tests {
         assert_eq!(title, "Wrong Name");
     }
 
+    /// Issue #7 cover slice: an applied manual cover needs
+    /// session + CSRF, only sniffed PNG/JPEG/WebP within the cap
+    /// is stored, it wins in list/detail/image serving, and
+    /// removing it restores the original state (no cover here).
+    /// ROM row data is never rewritten.
+    #[tokio::test]
+    async fn cover_override_write_flow_auth_csrf_and_validation() {
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        seed_admin_session(&pool).await;
+        let covers_dir = std::env::temp_dir().join(format!(
+            "retro-hub-cover-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&covers_dir);
+        let game_id: i64 = sqlx::query_scalar(
+            "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state)
+             VALUES ('snes', 'Cover Game', 'cover-write-test.sfc', 'file', 10, 0, NULL, 'deferred') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert game");
+        let app = app(AppState {
+            pool: pool.clone(),
+            root: PathBuf::from("."),
+            token: None,
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
+            admin: Default::default(),
+            manual_covers_dir: covers_dir.clone(),
+        });
+        let uri = format!("/admin/api/games/{game_id}/cover");
+        let cookie = "rh_admin=test-session-token";
+        async fn call_bytes(
+            app: Router,
+            method: &str,
+            uri: String,
+            headers: Vec<(&str, String)>,
+            body: Vec<u8>,
+        ) -> (StatusCode, Vec<u8>) {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("host", "127.0.0.1");
+            for (k, v) in &headers {
+                req = req.header(*k, v.as_str());
+            }
+            let response = app
+                .oneshot(req.body(Body::from(body)).expect("request"))
+                .await
+                .expect("response");
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body")
+                .to_vec();
+            (status, bytes)
+        }
+        let authed = |ct: &str| {
+            vec![
+                ("cookie", cookie.to_string()),
+                ("x-admin-csrf", "test-csrf".to_string()),
+                ("content-type", ct.to_string()),
+            ]
+        };
+        let png: Vec<u8> = {
+            let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+            v.extend_from_slice(b"fake-png-payload");
+            v
+        };
+        let jpeg: Vec<u8> = {
+            let mut v = b"\xff\xd8\xff\xe0".to_vec();
+            v.extend_from_slice(b"fake-jpeg-payload");
+            v
+        };
+
+        // No session: refused; session without CSRF: refused.
+        let (status, _) = call_bytes(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            vec![("content-type", "image/png".to_string())],
+            png.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = call_bytes(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            vec![
+                ("cookie", cookie.to_string()),
+                ("content-type", "image/png".to_string()),
+            ],
+            png.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(db::load_cover_override(&pool, game_id)
+            .await
+            .expect("load")
+            .is_none());
+
+        // Not an image, and a lying Content-Type: both refused,
+        // nothing stored.
+        let (status, _) = call_bytes(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed("image/png"),
+            b"<html>not an image</html>".to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = call_bytes(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed("image/jpeg"),
+            png.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Oversize body: refused by the route cap before storage.
+        let mut oversize = b"\x89PNG\r\n\x1a\n".to_vec();
+        oversize.resize(metadata::MAX_IMAGE_BYTES as usize + 1, 0);
+        let (status, _) = call_bytes(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed("image/png"),
+            oversize,
+        )
+        .await;
+        assert!(
+            status == StatusCode::PAYLOAD_TOO_LARGE || status == StatusCode::BAD_REQUEST,
+            "oversize refused, got {status}"
+        );
+        assert!(db::load_cover_override(&pool, game_id)
+            .await
+            .expect("load")
+            .is_none());
+        assert!(!covers_dir.join(format!("{game_id}.png")).exists());
+
+        // Unknown game behind the same auth: 404.
+        let (status, _) = call_bytes(
+            app.clone(),
+            "PUT",
+            "/admin/api/games/999999/cover".to_string(),
+            authed("image/png"),
+            png.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Valid apply: status reports the manual cover, the file
+        // and pointer exist, and list/detail/image all serve it.
+        let (status, bytes) = call_bytes(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed("image/png"),
+            png.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_slice(&bytes).expect("cover json");
+        assert_eq!(v["manual"], true);
+        assert_eq!(v["mime"], "image/png");
+        assert_eq!(v["size_bytes"], png.len() as u64);
+        let row = db::load_cover_override(&pool, game_id)
+            .await
+            .expect("load")
+            .expect("row stored");
+        assert_eq!(row.ext, "png");
+        assert!(covers_dir.join(format!("{game_id}.png")).exists());
+
+        let (status, _, bytes) = get(app.clone(), "/api/games").await;
+        assert_eq!(status, StatusCode::OK);
+        let games: serde_json::Value = serde_json::from_slice(&bytes).expect("list json");
+        let listed = games
+            .as_array()
+            .expect("list")
+            .iter()
+            .find(|g| g["id"] == game_id)
+            .expect("listed game");
+        assert_eq!(listed["cover"], format!("/api/games/{game_id}/image/cover"));
+        assert!(
+            listed["cover_version"].is_string(),
+            "version marker set: {listed}"
+        );
+        let (status, _, bytes) = get(app.clone(), &format!("/api/games/{game_id}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        let detail: serde_json::Value = serde_json::from_slice(&bytes).expect("detail json");
+        assert_eq!(detail["provenance"]["cover"], "manual");
+        assert_eq!(detail["media"][0]["kind"], "cover");
+        assert_eq!(detail["media"][0]["present"], true);
+        let (status, _, bytes) =
+            get(app.clone(), &format!("/admin/games/{game_id}/image/cover")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(bytes, png, "admin image serves the applied bytes");
+
+        // Replacing with a JPEG drops the PNG file.
+        let (status, _) = call_bytes(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed("image/jpeg"),
+            jpeg.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(covers_dir.join(format!("{game_id}.jpg")).exists());
+        assert!(!covers_dir.join(format!("{game_id}.png")).exists());
+
+        // DELETE without CSRF refuses; with CSRF it restores the
+        // original state: no manual cover, file and row gone,
+        // image endpoint back to 404 (no provider cover here).
+        let no_csrf = vec![("cookie", cookie.to_string())];
+        let (status, _) = call_bytes(app.clone(), "DELETE", uri.clone(), no_csrf, Vec::new()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(db::load_cover_override(&pool, game_id)
+            .await
+            .expect("load")
+            .is_some());
+        let (status, bytes) =
+            call_bytes(app.clone(), "DELETE", uri.clone(), authed(""), Vec::new()).await;
+        assert_eq!(status, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_slice(&bytes).expect("cover json");
+        assert_eq!(v["manual"], false);
+        assert!(db::load_cover_override(&pool, game_id)
+            .await
+            .expect("load")
+            .is_none());
+        assert!(!covers_dir.join(format!("{game_id}.jpg")).exists());
+        let (status, _, _) = get(app.clone(), &format!("/admin/games/{game_id}/image/cover")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, bytes) = get(app.clone(), &format!("/api/games/{game_id}/detail")).await;
+        assert_eq!(status, StatusCode::OK);
+        let detail: serde_json::Value = serde_json::from_slice(&bytes).expect("detail json");
+        assert!(
+            detail["provenance"].get("cover").is_none(),
+            "no cover source: {detail}"
+        );
+        assert_eq!(detail["media"][0]["present"], false);
+
+        // The games row itself was never rewritten.
+        let title: String = sqlx::query_scalar("SELECT title FROM games WHERE id = ?")
+            .bind(game_id)
+            .fetch_one(&pool)
+            .await
+            .expect("title row");
+        assert_eq!(title, "Cover Game");
+        let _ = std::fs::remove_dir_all(&covers_dir);
+    }
+
     /// S4 (issue #38): a keyless cache row fills listing fields
     /// and its cover file serves through the capped image
     /// endpoints — token-gated for the paired client, open
@@ -1570,6 +1883,7 @@ mod tests {
             keyless: std::sync::Arc::new(matcher),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         });
 
         let (status, _, bytes) = get(app.clone(), "/api/games").await;
@@ -1687,6 +2001,7 @@ mod tests {
             keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         });
 
         let (status, _, bytes) = get(app.clone(), "/api/systems").await;

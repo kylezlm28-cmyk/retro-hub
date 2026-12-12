@@ -52,6 +52,8 @@ svg { width: 20px; height: 20px; flex: none; }
 .meta-edit-field input { line-height: 44px; }
 .meta-edit textarea { width: 100%; min-height: 96px; padding: 12px; background: var(--panel); border: 1px solid var(--ctl); border-radius: var(--r-in); color: var(--ink); resize: vertical; font: inherit; }
 .meta-edit-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.cover-apply-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.cover-apply-row input[type="file"] { max-width: 100%; color: var(--ink2, inherit); }
 .field .clr { width: 36px; display: grid; place-items: center; color: var(--ink3); border-radius: 6px; }
 .seg { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--ctl); border-radius: 999px; background: var(--panel); }
 .seg button { height: 32px; min-width: 38px; padding: 0 14px; border-radius: 999px; color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; transition: background-color .12s, color .12s; }
