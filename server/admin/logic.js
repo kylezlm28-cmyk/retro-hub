@@ -102,6 +102,83 @@
     return "none";
   }
 
+  // Provider status display (issue #92, from /api/admin/providers):
+  // an unwired or disabled provider is always "off", never shown
+  // as working. Only enabled+keyed distinguishes keyed-on.
+  function providerDisplay(p) {
+    const status = String((p && p.status) || "");
+    if (!p || !p.enabled) {
+      return { state: /not wired/i.test(status) ? "not-wired" : "off", keyed: Boolean(p && p.keyed) };
+    }
+    return { state: p.keyed ? "on-keyed" : "on", keyed: Boolean(p.keyed) };
+  }
+
+  // Verification (issue #92 + #90 item 2): the server's
+  // verification object is authoritative when present. A sha256
+  // is only ever returned for rendering when the state is
+  // verified; a stale stored hash under "unverified" yields null.
+  // Without a verification object, fall back to hashStatus(game).
+  function verifiedSha256(game, verification) {
+    const shaOf = (o) => (o && typeof o.sha256 === "string" && o.sha256.trim() ? o.sha256 : null);
+    if (verification && typeof verification === "object") {
+      if (verification.state !== "verified") return null;
+      return shaOf(verification) || shaOf(game);
+    }
+    return hashStatus(game) === "verified" ? shaOf(game) : null;
+  }
+  function verificationState(game, verification) {
+    if (verification && typeof verification === "object") {
+      return verifiedSha256(game, verification) ? "verified" : "unverified";
+    }
+    const st = hashStatus(game);
+    return st === "verified" ? "verified" : st;
+  }
+
+  // Media presence (issue #92 Low 2): detail.media is
+  // authoritative when present (a deleted sidecar file reports
+  // present:false even though game.cover is still set).
+  // Without a media entry, fall back to the game field.
+  function mediaPresent(detail, kind, game) {
+    const list = detail && Array.isArray(detail.media) ? detail.media : null;
+    if (list) {
+      const item = list.find((m) => m && m.kind === kind);
+      if (item) return Boolean(item.present);
+    }
+    if (!game) return false;
+    return kind === "cover" ? Boolean(game.cover) : kind === "art" ? Boolean(game.art) : false;
+  }
+
+  // Client-side search over /api/games (issue #92): title,
+  // system name/id, genre and developer when the server
+  // reports them. `systems` may be a list or an id->system map.
+  function searchGames(games, query, systems) {
+    const w = String(query || "").trim().toLowerCase();
+    const list = (games || []).slice();
+    if (!w) return list;
+    const byId = {};
+    if (Array.isArray(systems)) for (const s of systems) if (s && s.id) byId[s.id] = s;
+    else if (systems && typeof systems === "object") Object.assign(byId, systems);
+    return list.filter((g) => {
+      const s = byId[g.system_id] || {};
+      const hay = [g.title, g.system_id, s.name, s.id, g.genre, g.developer]
+        .map((v) => String(v == null ? "" : v).toLowerCase())
+        .join(" ");
+      return hay.includes(w);
+    });
+  }
+
+  // Most recently modified games by the real modified_unix
+  // file-time field (issue #92 Home). Games with no timestamp
+  // (0/missing) are omitted, never ranked as recent.
+  function recentGames(games, limit) {
+    const n = Math.max(0, Number(limit) || 0);
+    return (games || [])
+      .filter((g) => Number(g && g.modified_unix) > 0)
+      .slice()
+      .sort((a, b) => Number(b.modified_unix) - Number(a.modified_unix) || String(a.title).localeCompare(String(b.title)))
+      .slice(0, n);
+  }
+
   // Roving-tabindex helper for the tab strips (issue #84):
   // Arrow keys move and wrap, Home/End jump to the ends, any
   // other key leaves the active tab where it is.
@@ -136,6 +213,12 @@
     sortGames,
     sortSummaries,
     hashStatus,
+    providerDisplay,
+    verifiedSha256,
+    verificationState,
+    mediaPresent,
+    searchGames,
+    recentGames,
     nextTabIndex,
   };
 
