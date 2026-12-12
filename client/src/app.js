@@ -277,6 +277,10 @@ const systemNameEl = document.getElementById("system-name");
 const infoEl = document.getElementById("info");
 const detailText = document.getElementById("detail-text");
 const factsEl = document.getElementById("facts");
+const detailWhereEl = document.getElementById("detail-where");
+const detailWhereTextEl = document.getElementById("detail-where-text");
+const detailWhereDeviceEl = document.getElementById("detail-where-device");
+const detailWhereServerEl = document.getElementById("detail-where-server");
 const jobEl = document.getElementById("job");
 const jobText = document.getElementById("job-text");
 const jobFill = document.querySelector("#job-bar span");
@@ -286,7 +290,13 @@ const noticeTextEl = document.getElementById("notice-text");
 const noticeBtn = document.getElementById("notice-btn");
 const clockEl = document.getElementById("clock");
 const profileBtn = document.getElementById("profile-btn");
-const settingsBtn = document.getElementById("settings-btn");
+const quickProfileEl = document.getElementById("quick-profile");
+const quickProfileNameEl = document.getElementById("quick-profile-name");
+const quickServerStatusEl = document.getElementById("quick-server-status");
+const quickActions = [...quickProfileEl.querySelectorAll("[data-profile-action]")];
+const serverStatusEl = document.getElementById("server-status");
+const serverStatusLabelEl = document.getElementById("server-status-label");
+const sysArrowsEl = document.getElementById("sys-arrows");
 const backBtn = document.getElementById("back-btn");
 const detailTitle = document.getElementById("detail-title");
 const libraryActionEl = document.getElementById("library-action");
@@ -545,7 +555,10 @@ const STAGE_ROOMS = {
   gamecube: ["#2e1240", "#b48ad4"],
 };
 function setBackdrop(rgb, art, kind, word, stageLight) {
-  const color = "rgb(" + (kind === "menu" || kind === "stage" ? rgb : roomColor(rgb, 0.19)).join(",") + ")";
+  // No art (v3 darkened fallback, #138): a neutral dark room at
+  // 5% lightness, never the saturated tile colour wash. Real
+  // art kinds keep their brighter treatment.
+  const color = "rgb(" + (kind === "menu" ? rgb : roomColor(rgb, kind === "plain" || kind === "stage" ? 0.05 : 0.19)).join(",") + ")";
   const shade = roomColor(rgb, 0.05).join(",");
   const key = color + (art || "") + kind + (word || "") + (stageLight || "");
   if (key === bgKey) return;
@@ -754,7 +767,7 @@ function faceSize(title) {
 function boxFace(game) {
   const face = document.createElement("div");
   face.className = "box-face";
-  face.style.backgroundColor = tileColor(game);
+  // Neutral grey typeset cover (v3 round 5): no per-game colour.
   face.style.setProperty("--fs", faceSize(game.title));
   const system = document.createElement("span");
   system.className = "box-system";
@@ -849,6 +862,7 @@ function renderSystems() {
     });
     systemsList.appendChild(item);
   });
+  if (sysArrowsEl) sysArrowsEl.hidden = systems.length <= 1;
   // A dot per system up to 8; more than that, a counter.
   sysDots.replaceChildren();
   if (systems.length > 1 && systems.length <= 9) {
@@ -859,6 +873,15 @@ function renderSystems() {
 function countText(n) {
   return n + (n === 1 ? " game" : " games");
 }
+
+// Stage chevrons (v3 picker): mouse users step between consoles
+// without touching the neighbours themselves.
+document.querySelectorAll(".stage-arrow").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (busy) return;
+    selectSystem(sysIndex + (btn.dataset.direction === "right" ? 1 : -1), true);
+  });
+});
 
 function systemCount(sys) {
   const here = sys.games.filter((g) => g.cached === true || g.id === startedId).length;
@@ -901,22 +924,38 @@ function placeRow(list, index, w, scroll) {
   return scroll;
 }
 
-// Stage geometry in design pixels: the neighbors sit 660 to the side at
-// 46% size (the next ones stay further out and hidden).
-const STAGE_STEP = 660;
-const STAGE_SIDE = 0.5;
-function placeStage(list, index, instant) {
+// Stage geometry (v3 prototype): neighbours sit 610 to the side
+// at 43% size. Slots wrap around the ends of the list, so a
+// neighbour shows on each side even at the first/last system
+// (with two systems the other one shows once, on one side).
+const STAGE_STEP = 610;
+const STAGE_SIDE = 0.43;
+function placeStage(list, index, instant, direction) {
+  const items = Array.from(list.children);
+  const stepDir = direction === -1 ? -1 : 1;
   if (instant) list.classList.add("placing");
-  Array.from(list.children).forEach((item, i) => {
-    const d = i - index;
-    const near = Math.abs(d) === 1;
-    const x = d === 0 ? 0 : Math.sign(d) * (STAGE_STEP + (Math.abs(d) - 1) * 220);
-    const scale = d === 0 ? 1 : near ? STAGE_SIDE : 0.3;
+  items.forEach((item, i) => {
+    const ahead = items.length ? (i - index + items.length) % items.length : 0;
+    const behind = ahead - items.length;
+    const slot = ahead === 0 ? 0 : ahead === -behind ? -stepDir * ahead : ahead < -behind ? ahead : behind;
+    const distance = Math.abs(slot);
+    // An item changing flanks hops invisibly to its new side
+    // instead of sweeping across the focused console.
+    const prev = Number(item.dataset.slot || 0);
+    const hop = !instant && prev !== 0 && slot !== 0 && Math.sign(prev) !== Math.sign(slot);
+    if (hop) item.style.transition = "none";
+    const x = slot === 0 ? 0 : Math.sign(slot) * (STAGE_STEP + (distance - 1) * 220);
+    const scale = slot === 0 ? 1 : distance === 1 ? STAGE_SIDE : 0.3;
     item.style.transform = "translateX(calc(" + x + " * var(--u))) scale(" + scale + ")";
-    item.classList.toggle("focused", d === 0);
-    item.classList.toggle("side", near);
-    item.classList.toggle("far", Math.abs(d) > 1);
-    item.setAttribute("aria-selected", d === 0 ? "true" : "false");
+    item.dataset.slot = slot;
+    item.classList.toggle("focused", slot === 0);
+    item.classList.toggle("side", distance === 1);
+    item.classList.toggle("far", distance > 1);
+    item.setAttribute("aria-selected", slot === 0 ? "true" : "false");
+    if (hop) {
+      void item.offsetWidth;
+      item.style.transition = "";
+    }
   });
   if (instant) {
     void list.offsetWidth;
@@ -925,8 +964,9 @@ function placeStage(list, index, instant) {
 }
 
 function selectSystem(index, swap) {
+  const prevIndex = sysIndex;
   sysIndex = RetroNav.clampIndex(index, systems.length);
-  placeStage(systemsList, sysIndex, !swap);
+  placeStage(systemsList, sysIndex, !swap, Math.sign(sysIndex - prevIndex) || 1);
   const sys = systems[sysIndex];
   const lead = sys && sys.games[0];
   sysTitle.textContent = sys ? sysInfo(sys.id).name : "";
@@ -1095,7 +1135,7 @@ function paintBackdrop() {
     const sys = systems[sysIndex];
     if (!sys) return plain();
     const [surround, light] = STAGE_ROOMS[sys.id] || ["#182238", "#4d6388"];
-    setBackdrop(hexToRgb(surround), null, "stage", undefined, light);
+    setBackdrop(hexToRgb(surround), null, "stage", undefined, "rgb(" + roomColor(hexToRgb(light), 0.09).join(",") + ")");
   } else {
     const game = currentGames[focusedIndex];
     const coverSrc = game ? RetroNav.displayImageSrc(game.cover) : null;
@@ -1127,7 +1167,6 @@ function selectGame(index, swap) {
 
 function factsOf(game) {
   const here = game.cached === true || game.id === startedId;
-  const size = formatSize(game.size_bytes);
   return [
     // The back button already names the system once there is a choice.
     systems.length > 1 ? null : ["System", systemName(game.system_id)],
@@ -1135,16 +1174,35 @@ function factsOf(game) {
     ["Released", game.year],
     ["Developer", game.developer],
     ["Last played", playedText(game)],
-    [here ? "On this PC" : game.cached === false ? "To download" : "Size", size],
-    // Save count right after the size (issue #105): only for a
-    // game on this device, and only once its count is known and
-    // above zero. Unknown or zero stays absent, never guessed.
-    here && saveCounts[game.id] > 0 ? ["Saves", RetroNav.saveCountText(saveCounts[game.id])] : null,
+    // Size lives in the where-line when the device/server state
+    // is known (renderWhere); only an unknown state keeps a
+    // plain Size fact.
+    !here && game.cached !== false ? ["Size", formatSize(game.size_bytes)] : null,
   ].filter((fact) => fact && fact[1]);
+}
+
+// "On this device · 6.4 GB · 3 saves" (v3): monitor icon when the
+// game is on this PC, server icon when it is not. The size is
+// real; the save count appears only for an on-device game once
+// known and above zero (issue #105) — never guessed.
+function renderWhere(game) {
+  if (!game || !detailWhereEl) return;
+  const here = game.cached === true || game.id === startedId;
+  if (!here && game.cached !== false) {
+    detailWhereEl.hidden = true;
+    return;
+  }
+  const saves = here && saveCounts[game.id] > 0 ? RetroNav.saveCountText(saveCounts[game.id]) : null;
+  detailWhereTextEl.textContent =
+    (here ? "On this device" : "On the server") + " · " + formatSize(game.size_bytes) + (saves ? " · " + saves : "");
+  detailWhereDeviceEl.hidden = !here;
+  detailWhereServerEl.hidden = here;
+  detailWhereEl.hidden = false;
 }
 
 function renderFacts(game) {
   fillFacts(factsEl, game ? factsOf(game) : []);
+  renderWhere(game);
 }
 
 // Everything that depends on the running job, for the focused game and
@@ -1170,6 +1228,7 @@ function renderPlayState(animate) {
   }
   jobEl.hidden = !mine;
   factsEl.hidden = mine;
+  if (mine && detailWhereEl) detailWhereEl.hidden = true;
   if (mine) {
     jobText.textContent = job.text;
     // Waiting for the first bytes: a sweep. Verifying: a full, breathing bar.
@@ -1216,14 +1275,45 @@ async function refreshQuietly() {
 }
 
 // Resolves true when the library loaded (also when it is empty).
+// Server indicator (v3 top bar): driven only by real refresh
+// outcomes — checking until the first answer, online after a
+// successful list, offline after a failed one. Never guessed.
+function syncQuickServerStatus() {
+  if (!quickServerStatusEl || !serverStatusEl) return;
+  const state = serverStatusEl.dataset.state || "checking";
+  quickServerStatusEl.dataset.state = state;
+  quickServerStatusEl.textContent =
+    state === "online" ? "Online"
+    : state === "offline" ? "Unavailable"
+    : state === "notPaired" ? "Not paired"
+    : state === "accessDenied" ? "Access denied"
+    : "Connecting…";
+}
+
+function setServerState(state) {
+  if (!serverStatusEl) return;
+  serverStatusEl.dataset.state = state;
+  serverStatusLabelEl.textContent =
+    state === "online" ? "Server connected"
+    : state === "offline" ? "Server unavailable"
+    : state === "notPaired" ? "Not paired"
+    : state === "accessDenied" ? "Access denied"
+    : "Connecting…";
+  syncQuickServerStatus();
+}
+
 async function refreshGames() {
   if (!requireTauri()) return false;
   if (!paired) {
+    // Distinct from offline (QA #139 Low): the server may be
+    // fine; this PC simply has no pairing yet.
+    setServerState("notPaired");
     renderGames([]);
     setEmptyLibrary(false);
     showNotPaired();
     return false;
   }
+  if (serverStatusEl && serverStatusEl.dataset.state !== "online") setServerState("checking");
   // Reloading a shelf with games only updates the status line;
   // with nothing on it (first load, or a known-empty library) the
   // full-screen loading state shows instead.
@@ -1246,8 +1336,13 @@ async function refreshGames() {
     }
     // Success needs no status line; the shelf is the proof.
     setStatus("");
+    setServerState("online");
     return true;
   } catch (e) {
+    // A 401/403 (unauthorized) is its own amber Access denied
+    // state, not offline (QA #139 Low); anything else that
+    // fails before an answer is offline.
+    setServerState(e && e.kind === "unauthorized" ? "accessDenied" : "offline");
     setEmptyLibrary(false);
     renderGames([]);
     showLoadError(e);
@@ -1469,6 +1564,7 @@ function applyScreen(name) {
   closeOptionsSheet();
   closeLetterSheet();
   closeDownloads();
+  closeQuickProfile(false);
   const from = currentScreen;
   if (!isHome(name) && isHome(from)) panelFrom = from;
   currentScreen = name;
@@ -1485,7 +1581,6 @@ function applyScreen(name) {
   appEl.toggleAttribute("data-in-menu", !home);
   document.getElementById("menu-back-label").textContent = panelFrom === "library" ? "Library" : "Systems";
   showTop(profileBtn, home);
-  showTop(settingsBtn, home);
   showTop(systemBtn, name === "library");
   showTop(backBtn, !home);
   setStatus("");
@@ -1601,7 +1696,7 @@ function goHome() {
 
 // The icons above the shelf. While one has the focus the shelf keeps
 // its place but loses its outline (CSS).
-const topItems = () => [systemBtn, profileBtn, updateBtn, settingsBtn].filter((b) => !b.hidden);
+const topItems = () => [systemBtn, updateBtn, profileBtn].filter((b) => !b.hidden);
 const topIndex = () => topItems().indexOf(document.activeElement);
 
 // R5 mock menus share the same library and simulated commands as the selection preview.
@@ -1656,6 +1751,8 @@ function setAvatar(el, profile) {
 function drawProfile() {
   const storedName = savedProfile.name || "Player 1";
   setAvatar(profileBtn.querySelector(".menu-avatar"), savedProfile);
+  setAvatar(quickProfileEl.querySelector(".menu-avatar"), savedProfile);
+  quickProfileNameEl.textContent = storedName;
   field("profile-name").textContent = storedName;
   const switchValue = field("switch-user-value");
   if (switchValue) switchValue.textContent = storedName;
@@ -1893,12 +1990,73 @@ userPickerCreateBtn.addEventListener("click", () => {
 });
 switchUserBtn.addEventListener("click", () => openUserPicker(switchUserBtn));
 
+// ---- Avatar quick menu (v3 rounds 5/6/10) ----
+// The round avatar opens this card instead of jumping straight
+// into Profile. Every action lands on a screen that already
+// exists: Profile/Settings/Storage/Server open the settings
+// screen on that pane, Switch user opens the picker above, and
+// Refresh library runs the same refresh as R. Nothing new is
+// sent anywhere; closing returns focus to the avatar.
+let quickOpen = false;
+
+function moveQuickFocus(dir) {
+  playUiSound("move");
+  const next = RetroNav.menuRowAfter(quickActions.indexOf(document.activeElement), dir, quickActions.length);
+  if (next >= 0) quickActions[next].focus();
+}
+
+function openQuickProfile() {
+  if (quickOpen) return;
+  if (busy || playing || optionsOpen || downloadsOpen || userPickerOpen || cacheOpen || osk.open
+    || letterSheetOpen || noticeActive || !launchViewEl.hidden || !isHome(currentScreen)) return;
+  quickOpen = true;
+  quickProfileEl.hidden = false;
+  profileBtn.setAttribute("aria-expanded", "true");
+  quickActions[0].focus();
+  rise(quickProfileEl, -8, 180);
+}
+
+function closeQuickProfile(restoreFocus = true) {
+  if (!quickOpen) return;
+  quickOpen = false;
+  quickProfileEl.hidden = true;
+  profileBtn.setAttribute("aria-expanded", "false");
+  if (restoreFocus) profileBtn.focus();
+}
+
+function quickAction(kind) {
+  playUiSound("confirm");
+  closeQuickProfile(false);
+  if (kind === "profile") openMenu("profile");
+  else if (kind === "storage") {
+    openMenu("settings");
+    setCategory("storage", false);
+    focusFirstRow();
+  } else if (kind === "server") {
+    openMenu("settings");
+    focusFirstRow();
+  } else if (kind === "switch-user") openUserPicker(profileBtn);
+  else if (kind === "refresh") { void refreshGames(); }
+  else openMenu("settings");
+}
+
+quickActions.forEach((btn) => {
+  btn.addEventListener("click", () => quickAction(btn.dataset.profileAction));
+  btn.addEventListener("mouseenter", () => btn.focus());
+});
+
+document.addEventListener("click", (event) => {
+  if (!quickOpen) return;
+  if (quickProfileEl.contains(event.target) || profileBtn.contains(event.target)) return;
+  closeQuickProfile(false);
+});
+
 function maybeShowUserPickerAtStartup() {
   // Later runs go straight to the picker (last user remembered
   // from a previous run); the first run keeps today's pairing
   // flow untouched, and a notice screen (unpaired/unreachable)
   // is never covered by the picker.
-  if (!hadCurrentUser || userPickerOpen || noticeActive) return;
+  if (!hadCurrentUser || userPickerOpen || noticeActive || quickOpen) return;
   openUserPicker(null);
 }
 
@@ -2253,7 +2411,7 @@ function openLetterSheet() {
   // The modal launch view (#94) blocks this sheet too: it stays up
   // through the steps (playing) and the failure phase (not playing),
   // and this sheet would otherwise cover it (z-index 50 over 40).
-  if (letterSheetOpen || downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open || userPickerOpen
+  if (letterSheetOpen || downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open || userPickerOpen || quickOpen
     || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (currentScreen !== "library" || !RetroNav.letterIndexVisible(currentGames.length)) return;
   const present = new Set(RetroNav.presentLetters(currentGames));
@@ -2433,7 +2591,7 @@ async function refreshDownloads() {
 
 async function openDownloads() {
   if (downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open
-    || letterSheetOpen || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
+    || letterSheetOpen || quickOpen || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (!isHome(currentScreen)) return;
   downloadsOrigin = document.activeElement;
   downloadsOpen = true;
@@ -2727,7 +2885,7 @@ function updateOptionsSavesCount() {
 function openOptionsForFocused() {
   const game = currentGames[focusedIndex];
   if (!game || currentScreen !== "library" || busy || playing || noticeActive
-    || cacheOpen || osk.open || letterSheetOpen || optionsOpen || downloadsOpen || userPickerOpen
+    || cacheOpen || osk.open || letterSheetOpen || optionsOpen || downloadsOpen || userPickerOpen || quickOpen
     || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   optionsGame = game;
   optionsTitleEl.textContent = game.title;
@@ -3371,6 +3529,7 @@ function handleDirection(dir) {
   if (removeConfirmOpen) { moveRemoveConfirmFocus(dir); return; }
   if (saveConflictOpen) { moveSaveConflictFocus(dir); return; }
   if (userPickerOpen) { moveUserPickerFocus(dir); return; }
+  if (quickOpen) { moveQuickFocus(dir); return; }
   if (downloadsOpen) { moveDownloadsFocus(dir); return; }
   if (optionsOpen) { moveOptionsFocus(dir); return; }
   if (letterSheetOpen) { moveLetterFocus(dir); return; }
@@ -3438,6 +3597,11 @@ function activateFocused() {
     if (el && el.tagName === "BUTTON") el.click();
     return;
   }
+  if (quickOpen) {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    return;
+  }
   if (downloadsOpen) { void downloadsAction("primary"); return; }
   // Row handlers play their own sounds (also the mouse path),
   // like jumpToLetter below.
@@ -3481,6 +3645,7 @@ function goBack() {
   if (removeConfirmOpen) { playUiSound("back"); closeRemoveConfirm(); return; }
   if (saveConflictOpen) { void chooseSaveConflict("cancel"); return; }
   if (userPickerOpen) { backUserPicker(); return; }
+  if (quickOpen) { playUiSound("back"); closeQuickProfile(); return; }
   if (downloadsOpen) { playUiSound("back"); closeDownloads(); return; }
   if (optionsOpen) { playUiSound("back"); optionsStepBack(); return; }
   if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }
@@ -3647,6 +3812,27 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if (quickOpen) {
+    // Avatar quick menu (v3): arrows move between actions,
+    // Enter clicks the focused action, Esc/B closes back to
+    // the avatar, Tab traps. Everything else is swallowed.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveQuickFocus(dirs[event.key]);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const el = document.activeElement;
+      if (el && el.tagName === "BUTTON") el.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      playUiSound("back");
+      closeQuickProfile();
+    } else if (event.key === "Tab") {
+      trapDialog(event, quickActions);
+    }
+    return;
+  }
   if (installConfirmOpen) {
     // Modal install confirmation (issue #35 slice 2): arrows
     // move between Later and Install now, Enter clicks the
@@ -3806,7 +3992,7 @@ document.addEventListener("mousedown", () => noteInput("mouse"));
 let wheelAt = 0;
 document.addEventListener("wheel", (event) => {
   noteInput("mouse");
-  if (osk.open || cacheOpen || downloadsOpen || saveConflictOpen || userPickerOpen || !isHome(currentScreen) || busy || playing) return;
+  if (osk.open || cacheOpen || downloadsOpen || saveConflictOpen || userPickerOpen || quickOpen || !isHome(currentScreen) || busy || playing) return;
   if (Math.abs(event.deltaY) < 4) return;
   const now = Date.now();
   if (now - wheelAt < 250) return;
@@ -3861,35 +4047,38 @@ function pollGamepad() {
     }
     // X opens the focused game's options sheet (issue #105),
     // never over the Downloads screen or the letter sheet.
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen && !userPickerOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen && !userPickerOpen && !quickOpen) {
       openOptionsForFocused();
     }
     // Y opens Downloads on both home screens (#104); R (keyboard
     // only) is now the only refresh key. Y must not open
     // Downloads over the options sheet either (#105 QA).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {
       void openDownloads();
     }
     // LB / RB: the previous / next system. Inside a library that
     // switches shelf (#30: on the systems screen it moves the focus,
     // wrapping like the D-pad, so the legend can show it there too).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {
       if (currentScreen === "library") switchSystem(-1);
       else if (currentScreen === "systems") handleDirection("left");
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {
       if (currentScreen === "library") switchSystem(1);
       else if (currentScreen === "systems") handleDirection("right");
     }
-    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !userPickerOpen) {
+    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !userPickerOpen && !quickOpen) {
       openLetterSheet();
     }
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
       if (cacheOpen) closeCache();
+      // Menu/Start toggles the avatar quick menu on the home
+      // screens (v3); Settings stays one action inside it.
+      else if (quickOpen) closeQuickProfile();
       // Modal launch view (#94 QA): Menu/Start must not open Settings
       // underneath it while the steps run or the failure waits.
       else if (RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) { /* modal launch view: Menu does nothing */ }
-      else if (isHome(currentScreen)) openSettings();
+      else if (isHome(currentScreen)) openQuickProfile();
       else goHome();
     }
   }
@@ -4133,9 +4322,12 @@ launchRetryBtn.addEventListener("click", () => {
   if (game) play(game.id, game.title);
 });
 launchBackBtn.addEventListener("click", dismissLaunchFailure);
-settingsBtn.addEventListener("click", openSettings);
 updateBtn.addEventListener("click", () => openMenu("about"));
-profileBtn.addEventListener("click", () => openMenu("profile"));
+document.getElementById("menu-refresh").addEventListener("click", () => { void refreshGames(); });
+profileBtn.addEventListener("click", () => {
+  if (quickOpen) closeQuickProfile();
+  else openQuickProfile();
+});
 backBtn.addEventListener("click", goBack);
 systemBtn.addEventListener("click", () => { if (!busy) navigate("systems", "back"); });
 window.addEventListener("focus", refreshQuietly);
