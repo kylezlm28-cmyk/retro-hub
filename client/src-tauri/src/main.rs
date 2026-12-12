@@ -670,10 +670,18 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
 
 fn main() {
     tauri::Builder::default()
-        .setup(|_app| {
+        .setup(|app| {
             // Prune stale update downloads/partials from earlier
             // runs before anything can offer them (#74 review).
             update::sweep_old_downloads();
+            // A RetroArch reinstall interrupted mid-swap parked the
+            // previous managed folder aside: merge its saves back
+            // now (#129 QA follow-up), so recovery does not depend
+            // on the next Play — including when the emulator in use
+            // is a hand-installed RetroArch, not the managed one.
+            if let Ok(root) = emulators_root(app.handle()) {
+                retroarch::restore_parked(&root);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

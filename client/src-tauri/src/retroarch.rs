@@ -455,12 +455,70 @@ fn is_empty_tree(dir: &Path) -> bool {
         .all(|e| e.path().is_dir() && is_empty_tree(&e.path()))
 }
 
+/// Whether two files have identical bytes (size first, then the
+/// SHA-256 the Xenia installer already uses).
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    match (xenia::sha256_of_file(a), xenia::sha256_of_file(b)) {
+        (Ok(ha), Ok(hb)) => ha == hb,
+        _ => false,
+    }
+}
+
+/// Prune a parked folder of files the new install already has,
+/// byte for byte (#129 QA follow-up): each reinstall otherwise
+/// leaves the whole old install (~542 MB) parked forever. Only
+/// files outside `saves/`/`states/`/`system/` and not
+/// `retroarch.cfg` are candidates, and only when the same
+/// relative path in the new install is byte-identical — anything
+/// that differs, was not shipped, or cannot be proven identical
+/// stays. Folders left empty are removed; the parked root itself
+/// is removed by the caller only when nothing remains.
+fn prune_identical(aside: &Path, final_dir: &Path) {
+    fn walk(dir: &Path, aside_root: &Path, final_dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, aside_root, final_dir);
+                let _ = std::fs::remove_dir(&path);
+                continue;
+            }
+            let Ok(rel) = path.strip_prefix(aside_root) else {
+                continue;
+            };
+            let first = rel
+                .components()
+                .next()
+                .map(|c| c.as_os_str().to_string_lossy());
+            if matches!(first.as_deref(), Some("saves" | "states" | "system"))
+                || rel == Path::new("retroarch.cfg")
+            {
+                continue;
+            }
+            let counterpart = final_dir.join(rel);
+            if counterpart.is_file() && same_bytes(&path, &counterpart) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    walk(aside, aside, final_dir);
+}
+
 /// Restore the player's files from a parked previous install into
 /// `final_dir`: `saves/`, `states/` and `system/` merged per file
 /// (the archive ships the first two empty, so a whole-folder move
 /// would lose the player's progress — #129 HIGH), and
 /// `retroarch.cfg` moved when the new install has none. The
-/// parked folder is removed only when nothing remains in it;
+/// parked folder is then pruned of files byte-identical to the
+/// new install and removed only when nothing remains in it;
 /// when in doubt it is kept, untouched (#129 MEDIUM).
 fn merge_preserved(aside: &Path, final_dir: &Path) {
     for name in PRESERVED_DIRS {
@@ -480,6 +538,7 @@ fn merge_preserved(aside: &Path, final_dir: &Path) {
         }
         let _ = std::fs::rename(&src_cfg, &dst_cfg);
     }
+    prune_identical(aside, final_dir);
     if is_empty_tree(aside) {
         let _ = std::fs::remove_dir_all(aside);
     } else {
@@ -490,10 +549,31 @@ fn merge_preserved(aside: &Path, final_dir: &Path) {
     }
 }
 
+/// Creation order encoded in a parked folder name:
+/// `.retroarch-old-<version>` is the first, `-2`, `-3`, ... follow
+/// (`unused_aside_dir` never reuses a name). A trailing all-digit
+/// component after the version is the sequence number.
+fn parked_sequence(name: &std::ffi::OsStr) -> u64 {
+    let text = name.to_string_lossy();
+    match text
+        .rsplit_once('-')
+        .and_then(|(_, tail)| tail.parse::<u64>().ok())
+    {
+        // ".retroarch-old-1.22.2" ends in the version itself, whose
+        // last dash-separated piece is not all digits.
+        Some(n) if text.contains(&format!("-{RETROARCH_VERSION}-")) => n,
+        _ => 1,
+    }
+}
+
 /// Merge any parked previous installs back into the managed
-/// folder. Runs at the start of every install (i.e. on the next
-/// Play after a crash mid-swap), so a swap interrupted between
-/// the renames still ends with the player's saves in place.
+/// folder. Runs at app startup and at the start of every install,
+/// so a swap interrupted between the renames still ends with the
+/// player's saves in place. Newest parked folder first (#129 QA
+/// follow-up): when two parked folders hold a save with the same
+/// name, the newest one's copy is the one merged in and used;
+/// the older copy stays on disk in its parked folder (pruning
+/// never touches saves/).
 pub fn restore_parked(emulators_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(emulators_dir) else {
         return;
@@ -507,11 +587,22 @@ pub fn restore_parked(emulators_dir: &Path) {
                     .is_some_and(|n| n.to_string_lossy().starts_with(".retroarch-old"))
         })
         .collect();
-    parked.sort();
+    parked.sort_by(|a, b| {
+        let (ka, kb) = (
+            a.file_name().map(parked_sequence).unwrap_or(1),
+            b.file_name().map(parked_sequence).unwrap_or(1),
+        );
+        kb.cmp(&ka)
+            .then_with(|| modified_of(b).cmp(&modified_of(a)))
+    });
     let final_dir = managed_dir(emulators_dir);
     for aside in &parked {
         merge_preserved(aside, &final_dir);
     }
+}
+
+fn modified_of(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
 }
 
 /// First unused `.retroarch-old-<version>[-n]` folder name beside
@@ -1078,6 +1169,107 @@ mod tests {
             aside_dirs(&base).is_empty(),
             "emptied parked folder removed"
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #129 QA follow-up (prune): after the merge, parked files
+    /// byte-identical to the new install are deleted so a
+    /// reinstall does not leave ~542 MB parked forever — but
+    /// files that differ, were not shipped, or live in saves/
+    /// states/ system/ or retroarch.cfg are never pruned.
+    #[test]
+    fn reinstall_prunes_only_byte_identical_parked_files() {
+        let base = tmpdir("replace-prune");
+        let final_dir = base.join("retroarch");
+        std::fs::create_dir_all(final_dir.join("assets")).expect("assets");
+        std::fs::create_dir_all(final_dir.join("saves")).expect("saves");
+        std::fs::create_dir_all(final_dir.join("system")).expect("system");
+        std::fs::write(final_dir.join("retroarch.exe"), b"same exe").expect("old exe");
+        std::fs::write(final_dir.join("assets/same.bin"), b"identical").expect("same");
+        std::fs::write(final_dir.join("assets/diff.bin"), b"old version").expect("diff");
+        std::fs::write(final_dir.join("assets/only-old.bin"), b"user file").expect("only");
+        std::fs::write(final_dir.join("saves/Game.srm"), b"progress").expect("srm");
+        std::fs::write(final_dir.join("system/bios.bin"), b"bios").expect("bios");
+        let extracted = base.join("staging/RetroArch-Win64");
+        std::fs::create_dir_all(extracted.join("assets")).expect("new assets");
+        std::fs::create_dir_all(extracted.join("system")).expect("new system");
+        std::fs::write(extracted.join("retroarch.exe"), b"same exe").expect("new exe");
+        std::fs::write(extracted.join("assets/same.bin"), b"identical").expect("new same");
+        std::fs::write(extracted.join("assets/diff.bin"), b"new version").expect("new diff");
+        // Even a byte-identical system/ file is never pruned.
+        std::fs::write(extracted.join("system/bios.bin"), b"bios").expect("new bios");
+
+        replace_managed_dir(&final_dir, &extracted).expect("replace");
+
+        assert_eq!(
+            std::fs::read(final_dir.join("saves/Game.srm")).expect("srm merged"),
+            b"progress"
+        );
+        let parked = aside_dirs(&base);
+        assert_eq!(parked.len(), 1, "parked folder kept: {parked:?}");
+        let aside = &parked[0];
+        assert!(
+            !aside.join("retroarch.exe").exists(),
+            "identical exe pruned"
+        );
+        assert!(
+            !aside.join("assets/same.bin").exists(),
+            "identical file pruned"
+        );
+        assert_eq!(
+            std::fs::read(aside.join("assets/diff.bin")).expect("diff kept"),
+            b"old version",
+            "differing file kept"
+        );
+        assert_eq!(
+            std::fs::read(aside.join("assets/only-old.bin")).expect("unshipped kept"),
+            b"user file",
+            "file not shipped by the new install kept"
+        );
+        assert!(
+            aside.join("system/bios.bin").exists(),
+            "system/ is never pruned, even when identical"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #129 QA follow-up (ordering): with two parked folders
+    /// holding a save of the same name, the newest parked folder's
+    /// save is the one merged in and used; the older copy stays
+    /// on disk in its parked folder.
+    #[test]
+    fn restore_parked_newest_save_wins_and_older_stays() {
+        let base = tmpdir("parked-order");
+        let final_dir = managed_dir(&base);
+        std::fs::create_dir_all(final_dir.join("saves")).expect("empty saves");
+        std::fs::write(final_dir.join("retroarch.exe"), b"exe").expect("exe");
+        let older = base.join(".retroarch-old-1.22.2");
+        let newer = base.join(".retroarch-old-1.22.2-2");
+        for (dir, bytes) in [(&older, b"older save" as &[u8]), (&newer, b"newer save")] {
+            std::fs::create_dir_all(dir.join("saves")).expect("parked saves");
+            std::fs::write(dir.join("saves/Game.srm"), bytes).expect("parked srm");
+        }
+        assert_eq!(
+            parked_sequence(&older.file_name().expect("name")),
+            1,
+            "base parked name is sequence 1"
+        );
+        assert_eq!(parked_sequence(&newer.file_name().expect("name")), 2);
+
+        restore_parked(&base);
+
+        assert_eq!(
+            std::fs::read(final_dir.join("saves/Game.srm")).expect("used save"),
+            b"newer save",
+            "the newest parked save is the one used"
+        );
+        assert!(older.exists(), "older parked folder kept on disk");
+        assert_eq!(
+            std::fs::read(older.join("saves/Game.srm")).expect("older srm kept"),
+            b"older save",
+            "the losing copy is preserved byte-identical"
+        );
+        assert!(!newer.exists(), "newest parked folder emptied by the merge");
         let _ = std::fs::remove_dir_all(&base);
     }
 
