@@ -224,6 +224,15 @@ async fn list_game_saves(
     Ok(saves::local_saves_for(&retroarch_dir, &target))
 }
 
+/// Answer the save-conflict dialog (issue #6, slice 2): unblocks
+/// the waiting `prepare` inside play_game with the player's pick
+/// ("local" / "remote" / "latest" / "cancel").
+#[tauri::command]
+fn resolve_save_conflict(choice: String) -> Result<(), String> {
+    let choice = saves::parse_conflict_choice(&choice)?;
+    saves::resolve_conflict(choice)
+}
+
 /// First-run pairing (issue #5 part 3): exchange the one-time code
 /// printed by the server for its token and store that token plus
 /// the server URL. The token itself never leaves this process.
@@ -514,6 +523,9 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
+        // Save sync (issue #6): a both-sides-changed conflict
+        // stops Play here until the player picks in the dialog
+        // (slice 2); cancelling answers with the marker error.
         let pending = saves::prepare(
             &app,
             &mut cfg,
@@ -524,7 +536,7 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
             &save_state_dir(&app)?,
             &save_backup_dir(&app)?,
         )
-        .await;
+        .await?;
         let profile = launch::write_retroarch_profile(&profiles)?;
         let child = launch::launch_retroarch(exe.as_path(), &system_id, &target, &profile)?;
         let pid = child.id();
@@ -555,6 +567,7 @@ fn main() {
             save_config,
             list_games,
             list_game_saves,
+            resolve_save_conflict,
             play_game,
             list_downloads,
             pause_download,
