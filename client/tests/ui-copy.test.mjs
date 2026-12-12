@@ -111,6 +111,23 @@ test("adaptive hints: PlayStation glyphs, keycaps, mouse glyph and mode wiring (
   assert.ok(css.includes(".box:hover .box-clip"), "mouse hover feedback on cards");
 });
 
+test("library legend is live and promises only existing bindings (#79 slice 2)", () => {
+  const lib = html.slice(html.indexOf('id="screen-library"'), html.indexOf('id="notice"'));
+  assert.ok(lib.includes('class="console-legend library-legend"'), "library legend footer");
+  assert.ok(lib.includes('id="library-action"'), "live A-action label element");
+  assert.ok(lib.includes("Switch console"), "LB/RB wording");
+  assert.ok(lib.includes('aria-label="Cross"'), "library legend uses the adaptive glyphs");
+  for (const promised of ["Downloads", "Options", "Letter"]) {
+    assert.ok(!lib.includes(">" + promised + "<") && !lib.includes(" " + promised + "</span>"), `no ${promised} promise before its slice`);
+  }
+  assert.ok(js.includes('mine ? "Downloading" : failed ? "Try again"'), "A label follows job/failure state");
+  assert.ok(js.includes('here ? "Play" : "Download"'), "A label follows local/server state");
+  assert.ok(js.includes('box-chip "'), "cover chips built in renderShelf");
+  assert.ok(css.includes(".box.server-only .box-chip.download"), "server-only chip style");
+  assert.ok(css.includes(".box.failed .box-chip.fail"), "failure chip style");
+  assert.ok(css.includes('body:has(#osk:not([hidden])) .library-legend'), "library legend hides under the OSK");
+});
+
 test("Round 10 presentation tokens: glyph size, OSK corners, hidden legend, Pair button, focus ring (#79 slice 1)", () => {
   assert.ok(css.includes(".console-legend svg.pad-svg { width: calc(var(--u) * 40);"), "40u pad glyphs");
   assert.ok(css.includes(".console-legend svg.pad-svg.shoulder { width: calc(var(--u) * 60); }"), "60u shoulder pills");
