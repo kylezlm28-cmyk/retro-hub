@@ -70,30 +70,35 @@ function topbar() {
     '<nav class="nav" aria-label="' + esc(t("nav.main")) + '"><a href="#/platforms" aria-current="page">' + esc(t("nav.platforms")) + "</a></nav></header>";
 }
 
-function coverSlot(game, opt = {}) {
+function coverSlot(game) {
   const s = sysById()[game.system_id] || { id: game.system_id, name: game.system_id };
   const m = metaOf(s);
-  const badge = opt.badge === false ? "" : '<span class="badge">' + esc(m.short) + "</span>";
   // S4: a matched cover is served (capped) by the server-side
-  // cache through the admin image route; unmatched games keep
-  // the neutral labelled slot.
+  // cache through the admin image route and fills the slot.
   if (game.cover) {
     return '<div class="art hascover' + hueClass(s) + '" aria-hidden="true">' +
-      '<img class="coverimg" alt="" src="/admin/games/' + esc(game.id) + '/image/cover">' + badge + "</div>";
+      '<img class="coverimg" alt="" src="/admin/games/' + esc(game.id) + '/image/cover"></div>';
   }
-  return '<div class="art' + hueClass(s) + '" aria-hidden="true">' + ico("image") + "<span>" + esc(t("cover.image")) + "</span>" + badge + "</div>";
+  // V4 no-cover slot (issue #84): system code (+ year when the
+  // server reports one), the title, and an honest "No cover"
+  // marker. Nothing is invented for missing fields.
+  const code = esc(m.short) + (game.year == null ? "" : " \u00b7 " + esc(game.year));
+  return '<div class="art' + hueClass(s) + '" aria-hidden="true">' +
+    '<span class="art-code">' + code + '</span><span class="art-title">' + esc(game.title) + "</span>" +
+    '<span class="art-foot"><span class="pillwarn">' + esc(t("cover.none")) + "</span></span></div>";
 }
 
 function gcard(game) {
+  const s = sysById()[game.system_id] || { id: game.system_id, name: game.system_id };
   // Title attribute carries the full title when the 2-line clamp
   // truncates it (S1 review finding).
   return '<a class="gc" href="#/game/' + game.id + '" data-l="' + Logic.letterOf(game.title) + '">' + coverSlot(game) +
-    '<div class="gt" title="' + esc(game.title) + '">' + esc(game.title) + "</div></a>";
+    '<div class="gt" title="' + esc(game.title) + '">' + esc(game.title) + '</div><div class="gsub">' + esc(s.name) + "</div></a>";
 }
 
 function listTable(list) {
   const dash = "\u2014";
-  return '<table class="tbl"><thead><tr><th>' + esc(t("list.game")) + '</th><th class="num">' + esc(t("list.year")) +
+  return '<div class="tblwrap"><table class="tbl"><thead><tr><th>' + esc(t("list.game")) + '</th><th class="num">' + esc(t("list.year")) +
     '</th><th>' + esc(t("list.genre")) + '</th><th class="num">' + esc(t("list.size")) + "</th></tr></thead><tbody>" +
     list.map((g) => {
       const s = sysById()[g.system_id] || { id: g.system_id, name: g.system_id };
@@ -101,7 +106,7 @@ function listTable(list) {
         '<td class="num">' + (g.year == null ? dash : esc(g.year)) + "</td>" +
         "<td>" + (g.genre ? esc(g.genre) : '<span class="mut">' + dash + "</span>") + "</td>" +
         '<td class="num">' + esc(I18n.formatSize(g.size_bytes, LANG)) + "</td></tr>";
-    }).join("") + "</tbody></table>";
+    }).join("") + "</tbody></table></div>";
 }
 
 function railHTML(list) {
@@ -141,6 +146,17 @@ function toolbar(o) {
     sortSeg + dirSeg + viewSeg + "</div>";
 }
 
+// Accessible tab strip (issue #84): real links/anchors with
+// tab roles, roving tabindex, and arrow/Home/End focus movement
+// (see the keydown handler). Items: { href, label, current, extra }.
+function tabstrip(items, ariaLabel) {
+  return '<nav class="tabs" role="tablist" aria-label="' + esc(ariaLabel) + '">' + items.map((it) =>
+    '<a role="tab" href="' + esc(it.href) + '" aria-selected="' + (it.current ? "true" : "false") + '"' +
+    ' tabindex="' + (it.current ? "0" : "-1") + '"' + (it.current ? ' aria-current="page"' : "") + ">" +
+    esc(it.label) + (it.extra || "") + "</a>",
+  ).join("") + "</nav>";
+}
+
 function tilesHTML(rows) {
   if (!rows.length) return emptyBox("platforms.emptyTitle", "platforms.emptyHint", null);
   return rows.map(({ system: s, count, attention }) => {
@@ -167,7 +183,17 @@ function pPlatforms() {
     '<div class="ptiles" id="ptiles" data-nav>' + tilesHTML(rows) + "</div></main>";
 }
 
-function pPlatform(id) {
+function settingsBody(s, all) {
+  // Read-only by design (issue #84 scope A2): only facts the
+  // server already reports, no controls that write anywhere.
+  return '<div class="col1080"><p class="hint settings-note">' + esc(t("platform.settingsHint")) + '</p><div class="kv flat">' +
+    kvRow("game.platform", esc(s.name)) +
+    kvRow("platform.games", esc(all.length)) +
+    kvRow("platform.onDisk", esc(I18n.formatSize(Logic.totalBytes(all), LANG))) +
+    "</div></div>";
+}
+
+function pPlatform(id, tab) {
   const s = sysById()[id];
   if (!s) return pNotFound();
   const m = metaOf(s);
@@ -177,13 +203,19 @@ function pPlatform(id) {
   const img = hasPhoto(s.id)
     ? '<img alt="" src="/admin/assets/' + esc(s.id) + '.png">'
     : '<span class="tile' + hueClass(s) + '">' + esc(m.short.slice(0, 4)) + "</span>";
-  const showRail = S.view === "grid" && S.sort === "name" && list.length > 0;
+  const showRail = tab !== "settings" && S.view === "grid" && S.sort === "name" && list.length > 0;
+  const tabs = tabstrip([
+    { href: "#/platform/" + esc(s.id), label: t("platform.library"), current: tab !== "settings" },
+    { href: "#/platform/" + esc(s.id) + "/settings", label: t("platform.settings"), current: tab === "settings" },
+  ], t("platform.library"));
+  const body = tab === "settings"
+    ? settingsBody(s, all)
+    : toolbar({ id: "pf", ph: "platform.filterPlaceholder", label: "platform.filterLabel", val: S.pfq }) +
+      '<div id="results">' + resultsHTML(list) + "</div>";
   return '<main class="page"><div class="phead"><div class="pimg">' + img + "</div><div><h1>" + esc(s.name) + "</h1>" +
     '<div class="stats"><div class="stat"><b>' + all.length + "</b><span>" + esc(t("platform.games")) + "</span></div>" +
     '<div class="stat"><b>' + esc(I18n.formatSize(Logic.totalBytes(all), LANG)) + "</b><span>" + esc(t("platform.onDisk")) + "</span></div></div></div></div>" +
-    '<nav class="tabs" aria-label="' + esc(t("platform.library")) + '"><a href="#/platform/' + esc(s.id) + '" aria-current="page">' + esc(t("platform.library")) + "</a></nav>" +
-    toolbar({ id: "pf", ph: "platform.filterPlaceholder", label: "platform.filterLabel", val: S.pfq }) +
-    '<div id="results">' + resultsHTML(list) + "</div>" +
+    tabs + body +
     (showRail ? railHTML(list) : "") + "</main>";
 }
 
@@ -237,20 +269,22 @@ function baseName(p) {
 }
 
 function overviewBody(game) {
-  const desc = game.description
-    ? '<p class="desc">' + esc(game.description) + "</p>"
-    : '<p class="desc">' + esc(t("game.noDescription")) + "<small>" + esc(t("game.noDescriptionHint")) + "</small></p>";
-  const genre = game.genre ? chipText(game.genre) : chipText(t("game.unknown"));
-  const released = game.year == null ? chipText("\u2014") : chipText(game.year);
-  const developer = game.developer ? chipText(game.developer) : chipText(t("game.unknown"));
-  const type = chipText(t(game.kind === "folder" ? "game.kindFolder" : "game.kindFile"));
-  return '<div class="ov">' + desc + '<div class="kv">' +
-    kvRow("game.genre", genre) +
-    kvRow("game.released", released) +
-    kvRow("game.developer", developer) +
-    kvRow("game.type", type) +
-    kvRow("game.visibleOn", chipText(t("game.notYet"))) +
-    "</div></div>";
+  // Only fields the server actually reports (issue #84):
+  // missing genre/year/developer/description are omitted,
+  // never rendered as placeholder facts.
+  const s = sysById()[game.system_id] || { name: game.system_id };
+  const rows = [kvRow("game.platform", chipText(s.name))];
+  if (game.year != null) rows.push(kvRow("game.released", chipText(game.year)));
+  if (game.genre) rows.push(kvRow("game.genre", chipText(game.genre)));
+  if (game.developer) rows.push(kvRow("game.developer", chipText(game.developer)));
+  rows.push(kvRow("game.type", chipText(t(game.kind === "folder" ? "game.kindFolder" : "game.kindFile"))));
+  rows.push(kvRow("game.size", chipText(I18n.formatSize(game.size_bytes, LANG))));
+  const desc = game.description ? '<p class="desc">' + esc(game.description) + "</p>" : "";
+  const art = game.art
+    ? '<figure class="bounded-art"><img alt="" src="/admin/games/' + esc(game.id) + '/image/art"><figcaption>' +
+      esc(t("game.backgroundArt")) + "</figcaption></figure>"
+    : "";
+  return '<div class="ov">' + desc + art + '<div class="kv">' + rows.join("") + "</div></div>";
 }
 
 function filesBody(game, detail, failed) {
@@ -280,8 +314,14 @@ function filesBody(game, detail, failed) {
   return '<div class="col1080">' + folderCard + '<div class="mt14">' + rows + "</div></div>";
 }
 
-function vchip(ok, label) {
-  return '<span class="v' + (ok ? " ok" : "") + '">' + (ok ? "\u2713 " : "") + esc(label) + "</span>";
+// Verification means the server reports a SHA-256 for this
+// game (issue #84) — a metadata-source match is provenance
+// (shown in the source cards), never verification.
+function verifyPill(game) {
+  const st = Logic.hashStatus(game);
+  if (st === "verified") return '<span class="v ok">\u2713 ' + esc(t("hash.verified")) + "</span>";
+  if (st === "deferred") return '<span class="v">' + esc(t("hash.deferred")) + "</span>";
+  return '<span class="v">' + esc(t("hash.none")) + "</span>";
 }
 function srcCard(name, linked) {
   return '<div class="srccard"><b>' + esc(name) + "</b><span>" + esc(t(linked ? "meta.linked" : "meta.notLinked")) + "</span></div>";
@@ -308,9 +348,7 @@ function metadataBody(game, detail) {
     '<span class="v">MD5 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
     '<span class="v">SHA-1 &middot; ' + esc(t("hash.notComputed")) + "</span></div></section>" +
     "<section><h2>" + esc(t("meta.verification")) + '</h2><div class="vchips">' +
-    vchip(hasheous, "Hasheous") +
-    vchip(isDat, src && isDat ? src : "No-Intro / Redump") +
-    vchip(sidecar, "sidecar") +
+    verifyPill(game) +
     '</div><p class="hint">' + esc(t("meta.verificationHint")) + "</p></section>" +
     "<section><h2>" + esc(t("meta.sources")) + '</h2><div class="srcgrid">' +
     srcCard("Hasheous", hasheous) +
@@ -327,23 +365,25 @@ function pGame(id, tab) {
   const game = (detail && detail.game) || listed;
   const s = sysById()[game.system_id] || { id: game.system_id, name: game.system_id };
   ensureDetail(id);
-  const tabs = [["", t("game.overview")], ["files", t("game.files")], ["metadata", t("game.metadata")]].map(([k, label]) =>
-    '<a href="#/game/' + game.id + (k ? "/" + k : "") + '"' + (tab === k ? ' aria-current="page"' : "") + ">" + esc(label) +
-    (k === "files" && detail ? ' <span class="bub">' + (detail.files || []).length + "</span>" : "") + "</a>",
-  ).join("");
+  const tabs = tabstrip([["", t("game.overview")], ["files", t("game.files")], ["metadata", t("game.metadata")]].map(([k, label]) => ({
+    href: "#/game/" + game.id + (k ? "/" + k : ""),
+    label,
+    current: tab === k,
+    extra: k === "files" && detail ? ' <span class="bub">' + (detail.files || []).length + "</span>" : "",
+  })), t("game.overview"));
   let body;
   if (tab === "files") body = filesBody(game, detail, DETAIL_FAILED.has(id));
   else if (tab === "metadata") body = metadataBody(game, detail);
   else body = overviewBody(game);
   const matchedLine = game.metadata_source
-    ? '<span class="matched">\u2713 ' + esc(t("game.matched")) + "</span>"
+    ? '<span class="matched">' + esc(t("game.matched")) + "</span>"
     : "";
   return '<div class="wash' + hueClass(s) + '" aria-hidden="true"><i></i><i></i></div>' +
-    '<main class="page"><div class="ghead">' + coverSlot(game, { badge: false }) +
+    '<main class="page"><div class="ghead">' + coverSlot(game) +
     "<div><h1>" + esc(game.title) + '</h1><div class="gline"><a href="#/platform/' + esc(s.id) + '">' + esc(s.name) + "</a>" + matchedLine + "</div>" +
     '<div class="gacts"><span class="pill">' + esc(t("game.source")) + " <b>" + esc(game.metadata_source || t("game.notYet")) + "</b></span>" +
-    '<span class="pill">' + esc(t("game.size")) + " <b>" + esc(I18n.formatSize(game.size_bytes, LANG)) + "</b></span></div>" +
-    '<nav class="tabs" aria-label="' + esc(t("game.overview")) + '">' + tabs + "</nav></div></div>" +
+    '<span class="pill">' + esc(t("game.size")) + " <b>" + esc(I18n.formatSize(game.size_bytes, LANG)) + "</b></span>" +
+    verifyPill(game) + "</div>" + tabs + "</div></div>" +
     '<div class="gbody">' + body + "</div></main>";
 }
 
@@ -388,7 +428,7 @@ function render() {
   else if (r === "platforms") { html = topbar() + pPlatforms(); document.title = t("title.platforms"); }
   else if (r === "platform") {
     const s = sysById()[p[1]];
-    html = s ? topbar() + pPlatform(p[1]) : pNotFound();
+    html = s ? topbar() + pPlatform(p[1], p[2] === "settings" ? "settings" : "library") : pNotFound();
     document.title = s ? s.name + " - Retro Hub" : t("title.notFound");
   } else if (r === "game") {
     const id = Number(p[1]);
@@ -518,6 +558,20 @@ document.addEventListener("keydown", (e) => {
     const f = $("[data-search]");
     if (f) { e.preventDefault(); f.focus(); }
     return;
+  }
+  // Tab strips (issue #84): arrows/Home/End move focus between
+  // tabs (roving tabindex); Enter/Space follows the focused
+  // tab link as usual.
+  const tabEl = tg.closest ? tg.closest('[role="tab"]') : null;
+  if (tabEl && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+    const list = tabEl.closest('[role="tablist"]');
+    const tabs = list ? $$('[role="tab"]', list) : [];
+    const idx = tabs.indexOf(tabEl);
+    if (idx >= 0 && tabs.length > 1) {
+      e.preventDefault();
+      tabs[Logic.nextTabIndex(idx, tabs.length, e.key)].focus();
+      return;
+    }
   }
   if (/^Arrow(Left|Right|Up|Down)$/.test(e.key) && !typing && tg.matches && tg.matches(".gc, .ptile")) {
     const set = $$(tg.matches(".gc") ? ".gc" : ".ptile");

@@ -92,6 +92,38 @@
     });
   }
 
+  // Verification status from what the server actually reports
+  // (issue #84): "verified" only when a SHA-256 is present.
+  // A deferred hash (or no hash at all) is never shown as
+  // verified, whatever metadata source matched the game.
+  function hashStatus(g) {
+    if (g && typeof g.sha256 === "string" && g.sha256.trim()) return "verified";
+    if (g && g.hash_state === "deferred") return "deferred";
+    return "none";
+  }
+
+  // Roving-tabindex helper for the tab strips (issue #84):
+  // Arrow keys move and wrap, Home/End jump to the ends, any
+  // other key leaves the active tab where it is.
+  function nextTabIndex(current, count, key) {
+    if (!count || count < 1) return 0;
+    const cur = Math.min(Math.max(Number(current) || 0, 0), count - 1);
+    switch (key) {
+      case "ArrowRight":
+      case "ArrowDown":
+        return (cur + 1) % count;
+      case "ArrowLeft":
+      case "ArrowUp":
+        return (cur - 1 + count) % count;
+      case "Home":
+        return 0;
+      case "End":
+        return count - 1;
+      default:
+        return cur;
+    }
+  }
+
   const RetroAdminLogic = {
     esc,
     sortKey,
@@ -103,6 +135,8 @@
     filterSystems,
     sortGames,
     sortSummaries,
+    hashStatus,
+    nextTabIndex,
   };
 
   if (typeof module !== "undefined" && module.exports) {

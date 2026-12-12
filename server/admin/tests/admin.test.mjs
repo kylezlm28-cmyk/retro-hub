@@ -133,6 +133,33 @@ test("attentionCount pluralizes in both languages", () => {
   assert.equal(I18n.attentionCount(3, "pt-BR"), "3 precisam de atenção");
 });
 
+test("hashStatus verifies only from a reported SHA-256 (issue #84)", () => {
+  const sha = "a".repeat(64);
+  assert.equal(Logic.hashStatus({ sha256: sha, hash_state: "done" }), "verified");
+  assert.equal(Logic.hashStatus({ sha256: sha }), "verified");
+  assert.equal(Logic.hashStatus({ sha256: null, hash_state: "deferred" }), "deferred");
+  assert.equal(Logic.hashStatus({ sha256: "", hash_state: "done" }), "none");
+  assert.equal(Logic.hashStatus({ hash_state: "done" }), "none");
+  // A matched source without a hash is never verified.
+  assert.equal(Logic.hashStatus({ metadata_source: "Hasheous" }), "none");
+  assert.equal(Logic.hashStatus(null), "none");
+  assert.equal(Logic.hashStatus(undefined), "none");
+});
+
+test("nextTabIndex wraps arrows and jumps with Home/End (issue #84)", () => {
+  assert.equal(Logic.nextTabIndex(0, 3, "ArrowRight"), 1);
+  assert.equal(Logic.nextTabIndex(2, 3, "ArrowRight"), 0, "wraps past the end");
+  assert.equal(Logic.nextTabIndex(0, 3, "ArrowLeft"), 2, "wraps before the start");
+  assert.equal(Logic.nextTabIndex(1, 3, "ArrowDown"), 2);
+  assert.equal(Logic.nextTabIndex(1, 3, "ArrowUp"), 0);
+  assert.equal(Logic.nextTabIndex(2, 3, "Home"), 0);
+  assert.equal(Logic.nextTabIndex(0, 3, "End"), 2);
+  assert.equal(Logic.nextTabIndex(1, 3, "Enter"), 1, "other keys stay put");
+  assert.equal(Logic.nextTabIndex(5, 3, "ArrowRight"), 0, "out-of-range current clamps first");
+  assert.equal(Logic.nextTabIndex(0, 0, "ArrowRight"), 0);
+  assert.equal(Logic.nextTabIndex(0, 1, "ArrowRight"), 0);
+});
+
 test("letterOf buckets titles for the letter rail", () => {
   assert.equal(Logic.letterOf("Halo-ish"), "H");
   assert.equal(Logic.letterOf("The Legend"), "L", "leading article is skipped");
