@@ -87,6 +87,22 @@ test("picker state clearing and focus keeping go through the tested helpers (#32
   assert.ok(js.includes("RetroNav.keptSystemId({ screen: currentScreen, systems, sysIndex, activeSystem })"), "renderGames uses the helper");
 });
 
+test("About pane offers a manual update check that never installs by itself (#35 slice 1)", () => {
+  const about = html.slice(html.indexOf('data-pane="about"'), html.indexOf('id="menu-help"'));
+  assert.ok(about.includes('id="update-check">Check for updates</button>'), "check button");
+  assert.ok(about.includes('id="update-download" hidden>Download update</button>'), "download starts hidden until an update exists");
+  assert.ok(about.includes('id="update-show" hidden>Show downloaded installer</button>'), "show-in-folder starts hidden");
+  assert.ok(about.includes("never installs an update by itself"), "manual-install promise in the UI text");
+  assert.ok(about.includes("test builds are unsigned"), "unsigned-build warning is visible");
+  // The page only ever asks Rust to check/download/show: no
+  // installer execution path exists in the frontend.
+  assert.ok(js.includes('invoke("check_for_update")'), "check goes through the Rust command");
+  assert.ok(js.includes('invoke("download_update"'), "download goes through the Rust command");
+  assert.ok(js.includes('invoke("show_update_file"'), "show-in-folder goes through the Rust command");
+  assert.ok(js.includes('"update-progress"'), "download progress is wired");
+  assert.ok(js.includes("checkForUpdateAtStartup"), "startup check is wired");
+});
+
 test("focus stays sensible on the empty home screen", () => {
   // Landing focus on Refresh, Down from the shelf reaches it, and
   // Up/Tab/Menu keep Settings reachable through the header.

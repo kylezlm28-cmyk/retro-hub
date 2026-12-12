@@ -118,6 +118,20 @@ async function mockInvoke(cmd, args) {
       if (args.serverUrl) mockConfig.serverUrl = args.serverUrl;
       mockConfig.hasToken = true;
       return { ...mockConfig };
+    case "check_for_update":
+      return { state: "current", currentVersion: "0.1.0", candidate: null, message: "You're on the latest version (0.1.0)" };
+    case "download_update":
+      for (let p = 0; p <= 100; p += 25) {
+        mockEmit("update-progress", { downloadedBytes: (4998615 * p) / 100, totalBytes: 4998615 });
+        await sleep(120);
+      }
+      return {
+        tag: args.tag, version: "0.1.1-test", fileName: args.installerName,
+        path: "C:\\Preview\\Temp\\retro-hub-update\\v0.1.1-test\\" + args.installerName,
+        sizeBytes: 4998615, sha256: "preview",
+      };
+    case "show_update_file":
+      return null;
     case "play_game": {
       const game = MOCK_GAMES.find((g) => g.id === args.gameId) || MOCK_GAMES[0];
       const total = game.size_bytes;
@@ -185,6 +199,18 @@ const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
 const pairBtn = document.getElementById("pair");
+const updateCurrentEl = document.getElementById("update-current-version");
+const updateStateEl = document.getElementById("update-state");
+const updateNotesEl = document.getElementById("update-notes");
+const updateProgressEl = document.getElementById("update-progress");
+const updateDetailEl = document.getElementById("update-detail");
+const updateCheckBtn = document.getElementById("update-check");
+const updateDownloadBtn = document.getElementById("update-download");
+const updateShowBtn = document.getElementById("update-show");
+// Last available update candidate + verified download (issue #35,
+// slice 1). The installer is never run by this page.
+let updateCandidate = null;
+let downloadedUpdate = null;
 const emptyHint = document.getElementById("empty-hint");
 const emptyRefreshBtn = document.getElementById("empty-refresh");
 
@@ -1804,6 +1830,86 @@ installXeniaBtn.addEventListener("click", () => runMenuAction(installXeniaBtn, a
   menuFeedback("Xenia is ready in this preview.");
 }, "Could not download Xenia. Try again.", "Downloading Xenia…"));
 
+// In-app update (issue #35, slice 1): check the pinned prerelease
+// feed, download with progress, verify against the release
+// checksums in Rust, then leave running the installer to the user.
+function renderUpdateStatus(status) {
+  if (!status) return;
+  if (status.currentVersion) updateCurrentEl.textContent = status.currentVersion;
+  if (status.state === "available" && status.candidate) {
+    updateCandidate = status.candidate;
+    updateStateEl.textContent = "Version " + status.candidate.version + " available";
+    const notes = (status.candidate.notes || "").trim();
+    updateNotesEl.textContent = notes;
+    updateNotesEl.hidden = !notes;
+    updateDownloadBtn.hidden = false;
+  } else if (status.state === "current") {
+    updateCandidate = null;
+    updateStateEl.textContent = "Up to date";
+    updateNotesEl.textContent = "";
+    updateNotesEl.hidden = true;
+    updateDownloadBtn.hidden = true;
+  } else {
+    updateCandidate = null;
+    updateStateEl.textContent = "Couldn't check";
+    updateDownloadBtn.hidden = true;
+  }
+}
+
+updateCheckBtn.addEventListener("click", () => runMenuAction(updateCheckBtn, async () => {
+  const status = await invoke("check_for_update");
+  renderUpdateStatus(status);
+  if (status.state === "unavailable") {
+    menuFeedback(status.message || "Couldn't check for updates. Try again later.", true);
+  } else {
+    menuFeedback(status.state === "available" ? "New version available." : "You're up to date.");
+  }
+}, "Couldn't check for updates. Try again later.", "Checking for updates…", true));
+
+updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBtn, async () => {
+  if (!updateCandidate) return;
+  downloadedUpdate = null;
+  updateShowBtn.hidden = true;
+  updateProgressEl.hidden = false;
+  updateProgressEl.value = 0;
+  updateDetailEl.hidden = false;
+  updateDetailEl.textContent = "Downloading…";
+  const result = await invoke("download_update", {
+    tag: updateCandidate.tag,
+    installerName: updateCandidate.installerName,
+  });
+  downloadedUpdate = result;
+  updateProgressEl.value = 100;
+  updateDetailEl.textContent =
+    "Downloaded and checksum-verified. Installer: " + result.path +
+    " — open the folder and run it yourself when you're ready.";
+  updateShowBtn.hidden = false;
+  menuFeedback("Update downloaded and verified. Nothing is installed yet.");
+}, "Could not download or verify the update. Nothing was installed.", "Downloading update…", true));
+
+updateShowBtn.addEventListener("click", () => runMenuAction(updateShowBtn, async () => {
+  if (!downloadedUpdate) return;
+  await invoke("show_update_file", { path: downloadedUpdate.path });
+  menuFeedback("Opened the folder with the verified installer.");
+}, "Could not open the folder.", "Opening folder…", true));
+
+// Silent startup check (once): fail-open, and only an available
+// update speaks up — and only when no other notice is showing.
+async function checkForUpdateAtStartup() {
+  try {
+    const status = await invoke("check_for_update");
+    renderUpdateStatus(status);
+    if (status.state === "available" && status.candidate && noticeEl.hidden) {
+      showNotice(
+        "Update available",
+        "Version " + status.candidate.version + " is ready to download in Settings.",
+        "Open Settings",
+        openSettings
+      );
+    }
+  } catch { /* offline or broken feed: open and play normally */ }
+}
+
 profileInput.value = savedProfile.name;
 makeOptions(field("profile-avatars"), "avatar", avatars, true);
 makeOptions(field("profile-colors"), "color", colors, false);
@@ -2105,6 +2211,19 @@ if (listen) {
     const text = event.payload && event.payload.message;
     if (typeof text === "string" && text) setStatus(text);
   }).catch(() => {});
+
+  listen("update-progress", (event) => {
+    const p = event.payload;
+    // The total comes from the release feed: clamp so a lying or
+    // missing total can never produce a nonsense bar (#74 review).
+    const rawPct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
+    const pct = Math.min(100, Math.max(0, rawPct));
+    updateProgressEl.hidden = false;
+    updateProgressEl.value = pct;
+    updateDetailEl.hidden = false;
+    updateDetailEl.textContent = "Downloading update, " + formatSize(p.downloadedBytes) +
+      (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "") + "…";
+  }).catch(() => {});
 }
 
 noticeBtn.addEventListener("click", playCurrent);
@@ -2131,5 +2250,6 @@ applyScreen("systems");
 if (navigator.getGamepads) pollGamepad();
 loadConfig().then(() => {
   if (paired) refreshGames();
+  checkForUpdateAtStartup();
 });
 

@@ -183,9 +183,20 @@
               <header class="pane-head"><h3 id="panel-about">About</h3><span class="status-chip">Preview</span></header>
               <div class="menu-rows">
                 <div class="menu-row read-only"><span>Client</span><span class="row-value">Retro Hub</span></div>
+                <div class="menu-row read-only"><span>App version</span><span class="row-value" id="update-current-version">…</span></div>
+                <div class="menu-row read-only"><span>Update</span><span class="row-value" id="update-state">Not checked yet</span></div>
                 <div class="menu-row read-only"><span>Mode</span><span class="row-value">Sample library</span></div>
                 <div class="menu-row read-only"><span>Input</span><span class="row-value">Controller or keyboard</span></div>
               </div>
+              <p class="pane-note" id="update-notes" hidden></p>
+              <progress id="update-progress" max="100" value="0" hidden></progress>
+              <p class="pane-note" id="update-detail" hidden></p>
+              <div class="panel-bottom">
+                <button type="button" class="menu-action" id="update-check">Check for updates</button>
+                <button type="button" class="menu-action" id="update-download" hidden>Download update</button>
+                <button type="button" class="menu-action" id="update-show" hidden>Show downloaded installer</button>
+              </div>
+              <p class="pane-note">Retro Hub never installs an update by itself. After a download passes its checksum, open the folder and run the installer yourself when you're ready. These test builds are unsigned, so Windows may show a warning.</p>
             </section>
             <p class="menu-help" id="menu-help" role="status"></p>
           </div>
