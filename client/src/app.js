@@ -1645,7 +1645,11 @@ const userPickerCreateBtn = field("user-picker-create");
 const userPickerAddBackBtn = field("user-picker-add-back");
 const switchUserBtn = field("switch-user");
 const storedUserList = RetroNav.normalizeUsers(readStore("retro-hub.users", []), colors.length);
-const hadCurrentUser = readStore("retro-hub.current-user", null) !== null;
+// Not readStore: a stored 0 (the first user) is falsy and
+// would read as missing there. Presence of the key is what
+// marks a later run, whatever index it holds.
+let hadCurrentUser = false;
+try { hadCurrentUser = localStorage.getItem("retro-hub.current-user") !== null; } catch (e) { /* storage off: no startup picker */ }
 const userList = storedUserList.length ? storedUserList
   : [{ name: savedProfile.name || "Player 1", color: savedProfile.color || 0 }];
 let currentUserIndex = RetroNav.clampedUserIndex(readStore("retro-hub.current-user", 0), userList.length);
@@ -1740,7 +1744,13 @@ function closeUserPicker() {
   userPickerEl.hidden = true;
   const back = userPickerReturnEl;
   userPickerReturnEl = null;
-  if (back && document.contains(back)) back.focus();
+  if (back && document.contains(back)) {
+    back.focus();
+    // A click's own focus step can land after this handler and
+    // steal focus back to the (now hidden) row; re-focus on the
+    // next frame so closing always lands where it opened from.
+    requestAnimationFrame(() => { if (document.contains(back)) back.focus(); });
+  }
 }
 
 function backUserPicker() {
@@ -2173,7 +2183,7 @@ function openLetterSheet() {
   // The modal launch view (#94) blocks this sheet too: it stays up
   // through the steps (playing) and the failure phase (not playing),
   // and this sheet would otherwise cover it (z-index 50 over 40).
-  if (letterSheetOpen || downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open
+  if (letterSheetOpen || downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open || userPickerOpen
     || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (currentScreen !== "library" || !RetroNav.letterIndexVisible(currentGames.length)) return;
   const present = new Set(RetroNav.presentLetters(currentGames));
@@ -2484,7 +2494,7 @@ function updateOptionsSavesCount() {
 function openOptionsForFocused() {
   const game = currentGames[focusedIndex];
   if (!game || currentScreen !== "library" || busy || playing || noticeActive
-    || cacheOpen || osk.open || letterSheetOpen || optionsOpen || downloadsOpen
+    || cacheOpen || osk.open || letterSheetOpen || optionsOpen || downloadsOpen || userPickerOpen
     || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   optionsGame = game;
   optionsTitleEl.textContent = game.title;
@@ -3379,7 +3389,7 @@ function pollGamepad() {
     }
     // X opens the focused game's options sheet (issue #105),
     // never over the Downloads screen or the letter sheet.
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen && !userPickerOpen) {
       openOptionsForFocused();
     }
     // Y opens Downloads on both home screens (#104); R (keyboard
@@ -3399,7 +3409,7 @@ function pollGamepad() {
       if (currentScreen === "library") switchSystem(1);
       else if (currentScreen === "systems") handleDirection("right");
     }
-    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
+    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !userPickerOpen) {
       openLetterSheet();
     }
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {

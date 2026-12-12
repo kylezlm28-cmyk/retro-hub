@@ -365,7 +365,7 @@ test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", 
   const dlX = js.indexOf('downloadsOpen && RetroNav.edgePressed(padPrevButtons, pad.buttons, 2)');
   const optX = js.indexOf("openOptionsForFocused();\n    }\n    // Y opens Downloads");
   assert.ok(dlX >= 0 && optX > dlX, "pad X: Downloads cancel/clear branch comes first");
-  assert.ok(js.includes("!downloadsOpen) {\n      openOptionsForFocused();"), "pad X options branch excludes the Downloads screen");
+  assert.ok(js.includes("!downloadsOpen && !userPickerOpen) {\n      openOptionsForFocused();"), "pad X options branch excludes the Downloads screen and the user picker");
   const openOpt = js.slice(js.indexOf("function openOptionsForFocused()"), js.indexOf("function closeOptionsSheet()"));
   assert.ok(openOpt.includes("downloadsOpen"), "openOptionsForFocused refuses over Downloads");
   // Y opens Downloads, never over the options sheet: the open
@@ -524,6 +524,11 @@ test("local user picker: name+color on this PC only, nothing sent to the server 
   assert.ok(js.includes("RetroNav.normalizeUsers"), "stored users are normalized before use");
   assert.ok(js.includes("RetroNav.withUserAdded"), "add-user goes through the pure helper");
   assert.ok(js.includes("!hadCurrentUser || userPickerOpen || noticeActive"), "startup picker only on later runs, never over a notice");
+  assert.ok(js.includes('localStorage.getItem("retro-hub.current-user") !== null'), "stored index 0 counts as a returning user (readStore would miss it)");
+  assert.ok(js.includes("pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !userPickerOpen"), "pad LT/RT letter sheet gated on the picker");
+  assert.ok(js.includes("padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen && !userPickerOpen"), "pad X options gated on the picker");
+  assert.ok(html.includes("Everyone here shares the games and saves on this PC"), "shared games/saves copy");
+  assert.ok(js.includes("if (document.contains(back)) back.focus();"), "closing returns focus to the opener (Switch user)");
   assert.ok(js.includes("if (userPickerOpen) { backUserPicker(); return; }"), "Esc/B steps back out of the picker");
   assert.ok(js.includes("if (userPickerOpen) { moveUserPickerFocus(dir); return; }"), "arrows move through the central mover");
   assert.ok(js.includes("pendingBack = false;"), "opening the picker drops a queued transition back step");
