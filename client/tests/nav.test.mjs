@@ -285,6 +285,60 @@ test("hintMode follows the last deliberate input, never an idle pad (#81)", () =
   assert.equal(RetroNav.hintMode({}), "keyboard");
 });
 
+test("letter index visibility threshold is 8 games (#93)", () => {
+  const games = (n) => Array.from({ length: n }, (_, i) => ({ title: "Game " + i }));
+  assert.equal(RetroNav.letterIndexVisible(0), false);
+  assert.equal(RetroNav.letterIndexVisible(7), false, "7 games hides the index");
+  assert.equal(RetroNav.letterIndexVisible(8), true, "8 games shows it");
+  assert.equal(RetroNav.letterIndexVisible(9), true);
+  assert.equal(RetroNav.letterIndexVisible(games(7).length), false);
+  assert.equal(RetroNav.letterIndexVisible(games(8).length), true);
+  assert.equal(RetroNav.LETTER_KEYS.length, 27, "A-Z plus the # bucket");
+  assert.equal(RetroNav.LETTER_KEYS[26], "#");
+});
+
+test("letterOfTitle and presentLetters bucket titles, empty letters absent (#93)", () => {
+  assert.equal(RetroNav.letterOfTitle("Halo 3"), "H");
+  assert.equal(RetroNav.letterOfTitle("  halo"), "H");
+  assert.equal(RetroNav.letterOfTitle("1942"), "#");
+  assert.equal(RetroNav.letterOfTitle(""), "#");
+  assert.equal(RetroNav.letterOfTitle(null), "#");
+  assert.equal(RetroNav.letterOfTitle("Éclair"), "#", "non A-Z initials bucket into #");
+  const games = [{ title: "Halo" }, { title: "braid" }, { title: "1942" }, { title: "Halo 2" }];
+  assert.deepEqual(RetroNav.presentLetters(games), ["B", "H", "#"], "grid order, empties omitted");
+  assert.deepEqual(RetroNav.presentLetters([]), []);
+  assert.deepEqual(RetroNav.presentLetters(null), []);
+});
+
+test("firstIndexForLetter jumps to the first game of the letter (#93)", () => {
+  const games = [{ title: "Zelda" }, { title: "Halo" }, { title: "Halo 2" }, { title: "1942" }];
+  assert.equal(RetroNav.firstIndexForLetter(games, "H"), 1);
+  assert.equal(RetroNav.firstIndexForLetter(games, "Z"), 0);
+  assert.equal(RetroNav.firstIndexForLetter(games, "#"), 3);
+  assert.equal(RetroNav.firstIndexForLetter(games, "Q"), -1, "no game, no jump");
+  assert.equal(RetroNav.firstIndexForLetter([], "A"), -1);
+});
+
+test("moveLetterGrid wraps both axes and skips disabled letters (#93)", () => {
+  const all = Array(27).fill(true);
+  assert.equal(RetroNav.moveLetterGrid(0, "right", 7, all), 1);
+  assert.equal(RetroNav.moveLetterGrid(26, "right", 7, all), 0, "right wraps last to first");
+  assert.equal(RetroNav.moveLetterGrid(0, "left", 7, all), 26, "left wraps first to last");
+  assert.equal(RetroNav.moveLetterGrid(0, "down", 7, all), 7);
+  assert.equal(RetroNav.moveLetterGrid(20, "down", 7, all), 0, "down wraps same column to the top row");
+  assert.equal(RetroNav.moveLetterGrid(26, "down", 7, all), 6, "down from # lands on G (same column)");
+  assert.equal(RetroNav.moveLetterGrid(6, "up", 7, all), 26, "up wraps same column to the last row");
+  assert.equal(RetroNav.moveLetterGrid(3, "sideways", 7, all), 3, "unknown direction stays");
+  // Disabled (dimmed, empty) letters are skipped in the step direction.
+  const onlyBH = Array(27).fill(false);
+  onlyBH[1] = true; // B
+  onlyBH[7] = true; // H
+  assert.equal(RetroNav.moveLetterGrid(1, "right", 7, onlyBH), 7, "skips C-G empties");
+  assert.equal(RetroNav.moveLetterGrid(7, "left", 7, onlyBH), 1, "skips back over empties");
+  assert.equal(RetroNav.moveLetterGrid(7, "down", 7, onlyBH), 1, "down wraps and skips to B");
+  assert.equal(RetroNav.moveLetterGrid(1, "down", 7, Array(27).fill(false)), 1, "all disabled stays put");
+});
+
 test("gamepad edge detection and stick hysteresis", () => {
   const up = (idxs) => idxs.map((i) => ({ pressed: i }));
   assert.equal(RetroNav.edgePressed(up([0]), up([0, 1]), 1), true);

@@ -265,9 +265,63 @@
     return pads.length ? padLayout(pads[0]) : "keyboard";
   }
 
+  // Letter index (issue #93, #79 slice 4): a sheet grid over
+  // A-Z plus "#" for titles not starting with a letter. Shown
+  // only at 8+ games in the open library; activating a letter
+  // jumps to the first game with that initial. Pure helpers so
+  // app.js applies exactly what the tests cover.
+  const LETTER_KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("");
+  const LETTER_MIN_GAMES = 8;
+
+  function letterOfTitle(title) {
+    const c = String(title || "").trim().charAt(0).toUpperCase();
+    return /[A-Z]/.test(c) ? c : "#";
+  }
+
+  function letterIndexVisible(count) {
+    return Number(count) >= LETTER_MIN_GAMES;
+  }
+
+  // Keys that have at least one game, in grid order. Letters
+  // absent here are the dimmed, disabled ones in the sheet.
+  function presentLetters(games) {
+    const have = new Set((games || []).map((g) => letterOfTitle(g && g.title)));
+    return LETTER_KEYS.filter((k) => have.has(k));
+  }
+
+  function firstIndexForLetter(games, letter) {
+    return (games || []).findIndex((g) => letterOfTitle(g && g.title) === letter);
+  }
+
+  // Move a grid focus index (default 7 columns, as drawn),
+  // wrapping around both axes and skipping disabled cells
+  // (`enabled` is a boolean array indexed like the keys).
+  // Unknown directions and all-disabled grids stay put.
+  function moveLetterGrid(index, dir, cols, enabled) {
+    const list = Array.isArray(enabled) ? enabled : [];
+    const count = list.length;
+    if (count <= 0 || !(cols > 0)) return index;
+    const step = dir === "right" ? 1 : dir === "left" ? -1
+      : dir === "down" ? cols : dir === "up" ? -cols : 0;
+    if (!step) return index;
+    let i = clampIndex(index, count);
+    for (let n = 0; n < count; n++) {
+      i = (((i + step) % count) + count) % count;
+      if (list[i]) return i;
+    }
+    return index;
+  }
+
   const RetroNav = {
     padLayout,
     hintMode,
+    LETTER_KEYS,
+    LETTER_MIN_GAMES,
+    letterOfTitle,
+    letterIndexVisible,
+    presentLetters,
+    firstIndexForLetter,
+    moveLetterGrid,
     clampIndex,
     move,
     tileColorIndex,

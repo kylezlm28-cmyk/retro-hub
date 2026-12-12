@@ -1565,6 +1565,22 @@ body:has(#osk:not([hidden])) .library-legend { visibility: hidden; }
 .cache-panel p { margin: 0 0 calc(27 * var(--u)); color: var(--menu-muted); font-size: calc(30 * var(--u)); }
 .cache-options { display: grid; grid-template-columns: repeat(5, auto); gap: calc(12 * var(--u)); }
 .cache-options .menu-action { text-align: center; padding-inline: calc(17 * var(--u)); }
+/* Letter index sheet (issue #93): 7-column key grid; empty
+   letters keep the Round 10 dimmed contrast (readable, not
+   opacity-faded). */
+.letter-panel { width: calc(1120 * var(--u)); }
+.letter-sub { margin: 0 0 calc(20 * var(--u)); color: var(--menu-muted); font-size: calc(28 * var(--u)); }
+.letter-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: calc(12 * var(--u)); }
+.letter-key {
+  height: calc(96 * var(--u)); padding: 0;
+  border: 1px solid var(--menu-edge); border-radius: calc(14 * var(--u));
+  background: var(--menu-room); color: #fff;
+  font-size: calc(40 * var(--u)); font-weight: 700; cursor: pointer;
+}
+.letter-key:focus { background: var(--menu-focus); color: var(--menu-focus-ink); outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 3); }
+.letter-key:disabled { color: rgb(255 255 255 / .46); background: rgb(22 26 34 / .65); border-color: transparent; cursor: default; }
+#legend-letters { cursor: pointer; }
+body:has(#letter-sheet:not([hidden])) .library-legend { visibility: hidden; }
 .cache-options [aria-current="true"]:not(:focus) { box-shadow: inset 0 0 0 calc(2 * var(--u)) var(--menu-muted); }
 
 #topbar .top-btn:focus,
@@ -1584,7 +1600,7 @@ button.menu-row:focus,
 button.menu-row:focus .row-value { color: #344940; }
 @media (forced-colors: active) {
   #topbar .top-btn:focus, .category:focus, button.menu-row:focus, .menu-action:focus,
-  .avatar-choice:focus, .color-choice:focus, #osk .osk-key:focus { outline: 2px solid Highlight; }
+  .avatar-choice:focus, .color-choice:focus, #osk .osk-key:focus, .letter-key:focus { outline: 2px solid Highlight; }
 }
 /* R7b selection lighting and information. The R5 menu is outside this scope. */
 .bg-layer.stage {

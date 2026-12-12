@@ -196,6 +196,10 @@ const settingsBtn = document.getElementById("settings-btn");
 const backBtn = document.getElementById("back-btn");
 const detailTitle = document.getElementById("detail-title");
 const libraryActionEl = document.getElementById("library-action");
+const letterSheetEl = document.getElementById("letter-sheet");
+const letterGridEl = document.getElementById("letter-grid");
+const letterSubEl = document.getElementById("letter-sub");
+const legendLettersEl = document.getElementById("legend-letters");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
@@ -881,6 +885,7 @@ function renderShelf(games) {
   // A refresh keeps the same game in focus, also when the list changed.
   const kept = games.findIndex((g) => g.id === keepId);
   selectGame(kept >= 0 ? kept : Math.max(0, focusedIndex));
+  syncLetterLegend();
 }
 
 function paintBackdrop() {
@@ -1249,6 +1254,7 @@ const isHome = (name) => name === "systems" || name === "library";
 // Puts a screen on the page at once (no animation).
 function applyScreen(name) {
   closeOsk();
+  closeLetterSheet();
   const from = currentScreen;
   if (!isHome(name) && isHome(from)) panelFrom = from;
   currentScreen = name;
@@ -1259,6 +1265,7 @@ function applyScreen(name) {
   const cleared = RetroNav.clearedForScreen({ activeSystem, currentGames }, name);
   activeSystem = cleared.activeSystem;
   currentGames = cleared.currentGames;
+  syncLetterLegend();
   Object.entries(screens).forEach(([key, el]) => { el.hidden = key !== name; });
   const home = isHome(name);
   appEl.toggleAttribute("data-in-menu", !home);
@@ -1718,6 +1725,73 @@ function trapDialog(event, items) {
   return true;
 }
 
+
+// Letter index sheet (issue #93, #79 slice 4): jump to the
+// first game of a letter in the open library. Pure decisions
+// (visibility at 8+, present letters, first index, grid moves)
+// live in RetroNav; this owns the DOM and events.
+let letterSheetOpen = false;
+let letterFocusIdx = 0;
+let letterEnabled = [];
+const LETTER_COLS = 7;
+
+function syncLetterLegend() {
+  if (legendLettersEl) {
+    legendLettersEl.hidden = !(currentScreen === "library" && RetroNav.letterIndexVisible(currentGames.length));
+  }
+}
+
+function openLetterSheet() {
+  if (letterSheetOpen || busy || playing || noticeActive || cacheOpen || osk.open) return;
+  if (currentScreen !== "library" || !RetroNav.letterIndexVisible(currentGames.length)) return;
+  const present = new Set(RetroNav.presentLetters(currentGames));
+  letterEnabled = RetroNav.LETTER_KEYS.map((k) => present.has(k));
+  letterGridEl.replaceChildren();
+  RetroNav.LETTER_KEYS.forEach((key, idx) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "letter-key";
+    b.textContent = key;
+    b.disabled = !letterEnabled[idx];
+    b.setAttribute("aria-label", key === "#"
+      ? "Jump to games not starting with a letter"
+      : "Jump to games starting with " + key);
+    b.addEventListener("click", () => { if (letterSheetOpen) jumpToLetter(idx); });
+    b.addEventListener("focus", () => { letterFocusIdx = idx; });
+    b.addEventListener("mouseenter", () => { if (!b.disabled) b.focus(); });
+    letterGridEl.appendChild(b);
+  });
+  letterSubEl.textContent = currentGames.length + " games";
+  const cur = currentGames[focusedIndex];
+  let start = cur ? RetroNav.LETTER_KEYS.indexOf(RetroNav.letterOfTitle(cur.title)) : 0;
+  if (start < 0 || !letterEnabled[start]) start = letterEnabled.indexOf(true);
+  letterFocusIdx = Math.max(0, start);
+  letterSheetEl.hidden = false;
+  letterSheetOpen = true;
+  const first = letterGridEl.children[letterFocusIdx];
+  if (first) first.focus();
+}
+
+function closeLetterSheet() {
+  if (!letterSheetOpen) return;
+  letterSheetOpen = false;
+  letterSheetEl.hidden = true;
+}
+
+function jumpToLetter(idx) {
+  const gi = RetroNav.firstIndexForLetter(currentGames, RetroNav.LETTER_KEYS[idx]);
+  closeLetterSheet();
+  if (gi >= 0) selectGame(gi, true);
+}
+
+function moveLetterFocus(dir) {
+  letterFocusIdx = RetroNav.moveLetterGrid(letterFocusIdx, dir, LETTER_COLS, letterEnabled);
+  const b = letterGridEl.children[letterFocusIdx];
+  if (b) b.focus();
+}
+
+if (legendLettersEl) legendLettersEl.addEventListener("click", () => openLetterSheet());
+
 function openCache() {
   const current = cacheOptions.find(btn => btn.dataset.limit === field("cache-limit").value) || cacheOptions.at(-1);
   cacheOptions.forEach(btn => btn.setAttribute("aria-current", btn === current ? "true" : "false"));
@@ -1959,6 +2033,7 @@ setDirty(false);
 
 
 function handleDirection(dir) {
+  if (letterSheetOpen) { moveLetterFocus(dir); return; }
   if (cacheOpen) { moveCache(dir); return; }
   if (osk.open) {
     oskMove(dir);
@@ -2001,6 +2076,7 @@ function handleDirection(dir) {
 }
 
 function activateFocused() {
+  if (letterSheetOpen) { jumpToLetter(letterFocusIdx); return; }
   if (cacheOpen) { document.activeElement.click(); return; }
   if (osk.open) {
     oskPressFocused();
@@ -2020,6 +2096,7 @@ function activateFocused() {
 // B / Esc: one step out. Library -> systems; Settings, Profile -> where
 // they were opened; on the systems screen there is nothing further out.
 function goBack() {
+  if (letterSheetOpen) { closeLetterSheet(); return; }
   if (cacheOpen) { closeCache(); return; }
   if (osk.open) { closeOsk(); return; }
   if (busy) return;
@@ -2076,6 +2153,22 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if (letterSheetOpen) {
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveLetterFocus(dirs[event.key]);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      jumpToLetter(letterFocusIdx);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeLetterSheet();
+    } else if (event.key === "Tab") {
+      trapDialog(event, [...letterGridEl.children].filter((b) => !b.disabled));
+    }
+    return;
+  }
   if (!isHome(currentScreen)) {
     const sideways = event.key === "ArrowLeft" || event.key === "ArrowRight";
     if (event.key === "Escape") {
@@ -2104,6 +2197,9 @@ document.addEventListener("keydown", (event) => {
   } else if (event.key === "Tab") {
     event.preventDefault();
     if (!busy) openSettings();
+  } else if ((event.key === "l" || event.key === "L") && currentScreen === "library") {
+    event.preventDefault();
+    openLetterSheet();
   } else if (event.key === "r" || event.key === "R") {
     if (!playing) refreshGames();
   }
@@ -2183,21 +2279,24 @@ function pollGamepad() {
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) closeOsk(true);
   } else {
     // Y refreshes on both home screens (#30), like the R key.
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen) {
       refreshGames();
     }
     // LB / RB: the previous / next system. Inside a library that
     // switches shelf (#30: on the systems screen it moves the focus,
     // wrapping like the D-pad, so the legend can show it there too).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4)) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen) {
       if (currentScreen === "library") switchSystem(-1);
       else if (currentScreen === "systems") handleDirection("left");
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5)) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen) {
       if (currentScreen === "library") switchSystem(1);
       else if (currentScreen === "systems") handleDirection("right");
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy) {
+    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen) {
+      openLetterSheet();
+    }
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen) {
       if (cacheOpen) closeCache();
       else if (isHome(currentScreen)) openSettings();
       else goHome();
