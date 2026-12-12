@@ -322,7 +322,8 @@ fn is_wanted_core(name: &str, wanted: &[&str]) -> Option<&'static str> {
     let file = parts[parts.len() - 1];
     PINNED_CORES
         .iter()
-        .find(|c| **c == file && wanted.contains(c))
+        .copied()
+        .find(|c| *c == file && wanted.contains(c))
 }
 
 /// Extract only the wanted core DLLs from the cores bundle into
