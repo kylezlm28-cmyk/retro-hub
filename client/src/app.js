@@ -1776,7 +1776,7 @@ function setInitialAvatar(el, profile) {
   // their colour (v3 round 10); the chosen avatar art stays
   // in the settings previews that use setAvatar.
   const name = (profile.name || "").trim();
-  el.textContent = (name.charAt(0) || "?").toUpperCase();
+  el.textContent = (Array.from(name)[0] || "?").toUpperCase();
   el.style.setProperty("--avatar-color", (colors[profile.color] || colors[0])[1]);
 }
 

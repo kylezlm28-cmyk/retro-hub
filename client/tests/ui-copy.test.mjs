@@ -744,3 +744,23 @@ test("v3 gap fixes: initial avatars, legend order, wide art, sliding dots (#138 
   assert.ok(css.includes("#options-saves-view #saves-back {"), "saves Back pill");
   assert.ok(css.includes("border-radius: calc(var(--u) * 38);"), "pill radius");
 });
+
+test("initial avatar keeps a leading emoji whole (#138 QA Low)", () => {
+  // charAt(0) splits a surrogate pair and shows a broken glyph;
+  // Array.from takes the first full code point instead.
+  assert.ok(js.includes("Array.from(name)[0]"), "first code point, not first code unit");
+  assert.ok(!js.includes("name.charAt(0)"), "no charAt initial");
+  const match = js.match(/function setInitialAvatar[\s\S]*?\n\}/);
+  assert.ok(match, "setInitialAvatar is extractable");
+  const setInitialAvatar = new Function("colors", match[0] + "; return setInitialAvatar;")([[null, "#f00"]]);
+  const el = () => ({ textContent: "", style: { setProperty() {} } });
+  const emoji = el();
+  setInitialAvatar(emoji, { name: "🎮Player", color: 0 });
+  assert.equal(emoji.textContent, "🎮", "emoji initial stays whole");
+  const lower = el();
+  setInitialAvatar(lower, { name: "  alice", color: 0 });
+  assert.equal(lower.textContent, "A", "letter initial uppercased after trim");
+  const empty = el();
+  setInitialAvatar(empty, { name: "", color: 0 });
+  assert.equal(empty.textContent, "?", "empty name falls back to ?");
+});
