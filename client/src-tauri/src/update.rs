@@ -1040,7 +1040,10 @@ mod tests {
     /// under the spaced name is still refused outright.
     #[tokio::test]
     async fn download_matches_space_named_sums_entry() {
-        let tag = "v0.1.3-test";
+        // Distinct tag per download test: they run in parallel and
+        // each owns its temp version folder (the redirect test
+        // owns v0.1.3-test).
+        let tag = "v0.1.5-test";
         let installer = "Retro.Hub_0.1.0_x64-setup.exe";
         let spaced = "Retro Hub_0.1.0_x64-setup.exe";
         let payload: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
