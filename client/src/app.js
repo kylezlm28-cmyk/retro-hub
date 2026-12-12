@@ -260,6 +260,10 @@ const systemNameEl = document.getElementById("system-name");
 const infoEl = document.getElementById("info");
 const detailText = document.getElementById("detail-text");
 const factsEl = document.getElementById("facts");
+const detailWhereEl = document.getElementById("detail-where");
+const detailWhereTextEl = document.getElementById("detail-where-text");
+const detailWhereDeviceEl = document.getElementById("detail-where-device");
+const detailWhereServerEl = document.getElementById("detail-where-server");
 const jobEl = document.getElementById("job");
 const jobText = document.getElementById("job-text");
 const jobFill = document.querySelector("#job-bar span");
@@ -269,7 +273,9 @@ const noticeTextEl = document.getElementById("notice-text");
 const noticeBtn = document.getElementById("notice-btn");
 const clockEl = document.getElementById("clock");
 const profileBtn = document.getElementById("profile-btn");
-const settingsBtn = document.getElementById("settings-btn");
+const serverStatusEl = document.getElementById("server-status");
+const serverStatusLabelEl = document.getElementById("server-status-label");
+const sysArrowsEl = document.getElementById("sys-arrows");
 const backBtn = document.getElementById("back-btn");
 const detailTitle = document.getElementById("detail-title");
 const libraryActionEl = document.getElementById("library-action");
@@ -717,7 +723,7 @@ function faceSize(title) {
 function boxFace(game) {
   const face = document.createElement("div");
   face.className = "box-face";
-  face.style.backgroundColor = tileColor(game);
+  // Neutral grey typeset cover (v3 round 5): no per-game colour.
   face.style.setProperty("--fs", faceSize(game.title));
   const system = document.createElement("span");
   system.className = "box-system";
@@ -812,6 +818,7 @@ function renderSystems() {
     });
     systemsList.appendChild(item);
   });
+  if (sysArrowsEl) sysArrowsEl.hidden = systems.length <= 1;
   // A dot per system up to 8; more than that, a counter.
   sysDots.replaceChildren();
   if (systems.length > 1 && systems.length <= 9) {
@@ -822,6 +829,15 @@ function renderSystems() {
 function countText(n) {
   return n + (n === 1 ? " game" : " games");
 }
+
+// Stage chevrons (v3 picker): mouse users step between consoles
+// without touching the neighbours themselves.
+document.querySelectorAll(".stage-arrow").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (busy) return;
+    selectSystem(sysIndex + (btn.dataset.direction === "right" ? 1 : -1), true);
+  });
+});
 
 function systemCount(sys) {
   const here = sys.games.filter((g) => g.cached === true || g.id === startedId).length;
@@ -1090,7 +1106,6 @@ function selectGame(index, swap) {
 
 function factsOf(game) {
   const here = game.cached === true || game.id === startedId;
-  const size = formatSize(game.size_bytes);
   return [
     // The back button already names the system once there is a choice.
     systems.length > 1 ? null : ["System", systemName(game.system_id)],
@@ -1098,16 +1113,35 @@ function factsOf(game) {
     ["Released", game.year],
     ["Developer", game.developer],
     ["Last played", playedText(game)],
-    [here ? "On this PC" : game.cached === false ? "To download" : "Size", size],
-    // Save count right after the size (issue #105): only for a
-    // game on this device, and only once its count is known and
-    // above zero. Unknown or zero stays absent, never guessed.
-    here && saveCounts[game.id] > 0 ? ["Saves", RetroNav.saveCountText(saveCounts[game.id])] : null,
+    // Size lives in the where-line when the device/server state
+    // is known (renderWhere); only an unknown state keeps a
+    // plain Size fact.
+    !here && game.cached !== false ? ["Size", formatSize(game.size_bytes)] : null,
   ].filter((fact) => fact && fact[1]);
+}
+
+// "On this device · 6.4 GB · 3 saves" (v3): monitor icon when the
+// game is on this PC, server icon when it is not. The size is
+// real; the save count appears only for an on-device game once
+// known and above zero (issue #105) — never guessed.
+function renderWhere(game) {
+  if (!game || !detailWhereEl) return;
+  const here = game.cached === true || game.id === startedId;
+  if (!here && game.cached !== false) {
+    detailWhereEl.hidden = true;
+    return;
+  }
+  const saves = here && saveCounts[game.id] > 0 ? RetroNav.saveCountText(saveCounts[game.id]) : null;
+  detailWhereTextEl.textContent =
+    (here ? "On this device" : "On the server") + " · " + formatSize(game.size_bytes) + (saves ? " · " + saves : "");
+  detailWhereDeviceEl.hidden = !here;
+  detailWhereServerEl.hidden = here;
+  detailWhereEl.hidden = false;
 }
 
 function renderFacts(game) {
   fillFacts(factsEl, game ? factsOf(game) : []);
+  renderWhere(game);
 }
 
 // Everything that depends on the running job, for the focused game and
@@ -1133,6 +1167,7 @@ function renderPlayState(animate) {
   }
   jobEl.hidden = !mine;
   factsEl.hidden = mine;
+  if (mine && detailWhereEl) detailWhereEl.hidden = true;
   if (mine) {
     jobText.textContent = job.text;
     // Waiting for the first bytes: a sweep. Verifying: a full, breathing bar.
@@ -1179,14 +1214,29 @@ async function refreshQuietly() {
 }
 
 // Resolves true when the library loaded (also when it is empty).
+// Server indicator (v3 top bar): driven only by real refresh
+// outcomes — checking until the first answer, online after a
+// successful list, offline after a failed one. Never guessed.
+function setServerState(state) {
+  if (!serverStatusEl) return;
+  serverStatusEl.dataset.state = state;
+  serverStatusLabelEl.textContent =
+    state === "online" ? "Server connected"
+    : state === "offline" ? "Server unavailable"
+    : "Connecting…";
+}
+
 async function refreshGames() {
   if (!requireTauri()) return false;
   if (!paired) {
+    setServerState("offline");
+    serverStatusLabelEl.textContent = "Not paired";
     renderGames([]);
     setEmptyLibrary(false);
     showNotPaired();
     return false;
   }
+  if (serverStatusEl && serverStatusEl.dataset.state !== "online") setServerState("checking");
   // Reloading a shelf with games only updates the status line;
   // with nothing on it (first load, or a known-empty library) the
   // full-screen loading state shows instead.
@@ -1209,8 +1259,10 @@ async function refreshGames() {
     }
     // Success needs no status line; the shelf is the proof.
     setStatus("");
+    setServerState("online");
     return true;
   } catch (e) {
+    setServerState("offline");
     setEmptyLibrary(false);
     renderGames([]);
     showLoadError(e);
@@ -1448,7 +1500,6 @@ function applyScreen(name) {
   appEl.toggleAttribute("data-in-menu", !home);
   document.getElementById("menu-back-label").textContent = panelFrom === "library" ? "Library" : "Systems";
   showTop(profileBtn, home);
-  showTop(settingsBtn, home);
   showTop(systemBtn, name === "library");
   showTop(backBtn, !home);
   setStatus("");
@@ -1564,7 +1615,7 @@ function goHome() {
 
 // The icons above the shelf. While one has the focus the shelf keeps
 // its place but loses its outline (CSS).
-const topItems = () => [systemBtn, profileBtn, updateBtn, settingsBtn].filter((b) => !b.hidden);
+const topItems = () => [systemBtn, updateBtn, profileBtn].filter((b) => !b.hidden);
 const topIndex = () => topItems().indexOf(document.activeElement);
 
 // R5 mock menus share the same library and simulated commands as the selection preview.
@@ -3933,8 +3984,8 @@ launchRetryBtn.addEventListener("click", () => {
   if (game) play(game.id, game.title);
 });
 launchBackBtn.addEventListener("click", dismissLaunchFailure);
-settingsBtn.addEventListener("click", openSettings);
 updateBtn.addEventListener("click", () => openMenu("about"));
+document.getElementById("menu-refresh").addEventListener("click", () => { void refreshGames(); });
 profileBtn.addEventListener("click", () => openMenu("profile"));
 backBtn.addEventListener("click", goBack);
 systemBtn.addEventListener("click", () => { if (!busy) navigate("systems", "back"); });
