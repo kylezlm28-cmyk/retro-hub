@@ -431,6 +431,51 @@
     return index;
   }
 
+  // Downloads screen (issue #104): job states come from the Rust
+  // registry (downloads.rs). These pure helpers decide what the
+  // screen shows and what A (primary) / X (secondary) do per
+  // state: A pauses a running download or resumes a stopped
+  // one; X cancels a live one or clears a finished entry.
+  // Cancel/clear never touch disk (Rust side enforces it too).
+  const DOWNLOAD_STATE_LABELS = {
+    waiting: "Waiting",
+    downloading: "Downloading",
+    paused: "Paused",
+    cancelled: "Cancelled",
+    done: "Done",
+    failed: "Failed",
+  };
+
+  function downloadStateLabel(state) {
+    return DOWNLOAD_STATE_LABELS[state] || null;
+  }
+
+  function downloadActionFor(state, kind) {
+    if (kind === "primary") {
+      if (state === "downloading") return "pause";
+      if (state === "paused" || state === "cancelled" || state === "failed") return "resume";
+      return null;
+    }
+    if (kind === "secondary") {
+      if (state === "waiting" || state === "downloading" || state === "paused") return "cancel";
+      if (state === "cancelled" || state === "done" || state === "failed") return "clear";
+      return null;
+    }
+    return null;
+  }
+
+  // "2 downloading · 1 waiting" summary line; "" when nothing
+  // is queued or active (finished entries do not count).
+  function downloadSummary(jobs) {
+    const counts = {};
+    for (const job of jobs || []) counts[job.state] = (counts[job.state] || 0) + 1;
+    const parts = [];
+    for (const state of ["downloading", "waiting", "paused"]) {
+      if (counts[state]) parts.push(counts[state] + " " + state);
+    }
+    return parts.join(" · ");
+  }
+
   const RetroNav = {
     padLayout,
     hintMode,
@@ -471,6 +516,10 @@
     launchTabAction,
     settingsBlockedByLaunch,
     displayImageSrc,
+    DOWNLOAD_STATE_LABELS,
+    downloadStateLabel,
+    downloadActionFor,
+    downloadSummary,
   };
 
   if (typeof module !== "undefined" && module.exports) {

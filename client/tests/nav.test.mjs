@@ -476,3 +476,42 @@ test("ui sound settings round-trip through the profile store shape (#98)", () =>
   assert.deepEqual(restored, { uiSoundsOn: false });
   assert.equal(RetroNav.uiSoundAllowed(restored, true), false, "a saved off survives a restart");
 });
+
+test("download actions by state (#104): A pauses/resumes, X cancels/clears", () => {
+  assert.equal(RetroNav.downloadActionFor("downloading", "primary"), "pause");
+  assert.equal(RetroNav.downloadActionFor("paused", "primary"), "resume");
+  assert.equal(RetroNav.downloadActionFor("cancelled", "primary"), "resume");
+  assert.equal(RetroNav.downloadActionFor("failed", "primary"), "resume");
+  assert.equal(RetroNav.downloadActionFor("waiting", "primary"), null, "waiting has not started; Play starts it");
+  assert.equal(RetroNav.downloadActionFor("done", "primary"), null);
+  assert.equal(RetroNav.downloadActionFor("waiting", "secondary"), "cancel");
+  assert.equal(RetroNav.downloadActionFor("downloading", "secondary"), "cancel");
+  assert.equal(RetroNav.downloadActionFor("paused", "secondary"), "cancel");
+  assert.equal(RetroNav.downloadActionFor("cancelled", "secondary"), "clear");
+  assert.equal(RetroNav.downloadActionFor("done", "secondary"), "clear");
+  assert.equal(RetroNav.downloadActionFor("failed", "secondary"), "clear");
+  assert.equal(RetroNav.downloadActionFor("nope", "primary"), null);
+  assert.equal(RetroNav.downloadActionFor("done", "sideways"), null);
+});
+
+test("download state labels and summary (#104)", () => {
+  for (const [state, label] of Object.entries(RetroNav.DOWNLOAD_STATE_LABELS)) {
+    assert.equal(RetroNav.downloadStateLabel(state), label);
+  }
+  assert.equal(RetroNav.downloadStateLabel("waiting"), "Waiting");
+  assert.equal(RetroNav.downloadStateLabel("bogus"), null);
+  assert.equal(RetroNav.downloadSummary([]), "");
+  assert.equal(RetroNav.downloadSummary(null), "");
+  assert.equal(
+    RetroNav.downloadSummary([{ state: "done" }, { state: "failed" }]),
+    "",
+    "finished entries do not count",
+  );
+  assert.equal(
+    RetroNav.downloadSummary([
+      { state: "downloading" }, { state: "downloading" }, { state: "waiting" },
+      { state: "paused" }, { state: "done" },
+    ]),
+    "2 downloading · 1 waiting · 1 paused",
+  );
+});

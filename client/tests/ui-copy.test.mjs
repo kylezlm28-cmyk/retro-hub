@@ -80,6 +80,11 @@ test("picker legend says LB/RB Browse (same action as the arrows), never Switch 
 test("legends use SVG pad glyphs for controller buttons, text keys stay for the keyboard (#79 slice 1)", () => {
   for (const label of ["A", "B", "X", "Y"]) {
     assert.ok(html.includes(`class="pad-svg"`) && html.includes(`aria-label="${label}"`), `${label} pad glyph`);
+  }
+  // A/B pad buttons have no keyboard keycaps (Enter/Esc serve);
+  // X and Y do since #104 (X cancels, Y opens Downloads), always
+  // next to their SVG glyphs, never instead of them.
+  for (const label of ["A", "B"]) {
     assert.ok(!html.includes(`<kbd>${label}</kbd>`), `no text ${label} key in a legend`);
   }
   assert.ok(html.includes('class="pad-svg shoulder"'), "shoulder pill glyphs");
@@ -89,7 +94,8 @@ test("legends use SVG pad glyphs for controller buttons, text keys stay for the 
   }
   // Y still refreshes in this slice: the legend must not promise
   // Downloads before the Downloads screen exists (#79 slice 3).
-  assert.ok(html.includes("<kbd>R</kbd></span> Refresh"), "Y glyph pairs with R Refresh");
+  assert.ok(html.includes("<kbd>Y</kbd></span> Downloads"), "Y glyph pairs with Downloads (#104)");
+  assert.ok(html.includes("<kbd>R</kbd> Refresh"), "R alone refreshes (#104)");
 });
 
 test("adaptive hints: PlayStation glyphs, keycaps, mouse glyph and mode wiring (#81)", () => {
@@ -120,7 +126,9 @@ test("library legend is live and promises only existing bindings (#79 slice 2)",
   assert.ok(lib.includes('id="library-action"'), "live A-action label element");
   assert.ok(lib.includes("Switch console"), "LB/RB wording");
   assert.ok(lib.includes('aria-label="Cross"'), "library legend uses the adaptive glyphs");
-  for (const promised of ["Downloads", "Options"]) {
+  assert.ok(lib.includes("> Downloads</span>") || lib.includes(" Downloads</span>"), "Y Downloads wording (#104)");
+  assert.ok(lib.includes("<kbd>R</kbd> Refresh"), "library legend keeps R Refresh (#104)");
+  for (const promised of ["Options"]) {
     assert.ok(!lib.includes(">" + promised + "<") && !lib.includes(" " + promised + "</span>"), `no ${promised} promise before its slice`);
   }
   assert.ok(js.includes('mine ? "Downloading" : failed ? "Try again"'), "A label follows job/failure state");
@@ -292,5 +300,26 @@ test("Esc at the systems root stays silent (#102 Low 4)", () => {
   assert.ok(!goBack.includes('playUiSound("back");\n  if (!isHome(currentScreen)) goHome();'), "no unconditional back click");
   assert.ok((goBack.match(/playUiSound\("back"\)/g) || []).length >= 3, "effective branches still click");
   assert.ok(goBack.includes('else if (currentScreen === "library")'), "library step back kept");
+});
+
+test("Downloads screen is wired: Y opens, R only refreshes, actions ride the movers (#104)", () => {
+  assert.ok(html.includes('id="downloads-dialog"'), "dialog exists");
+  assert.ok(html.includes('id="downloads-list"'), "job list exists");
+  assert.ok(html.includes('id="downloads-empty"'), "empty state exists");
+  assert.ok(html.includes("Pause or resume") && html.includes("Cancel or clear"), "dialog legend actions");
+  for (const cmd of ["list_downloads", "pause_download", "resume_download", "cancel_download", "clear_download"]) {
+    assert.ok(js.includes(`"${cmd}"`), `frontend calls ${cmd}`);
+  }
+  assert.ok(js.includes("RetroNav.downloadActionFor(job.state, kind)"), "actions come from the tested state table");
+  assert.ok(js.includes('if (downloadsOpen) { moveDownloadsFocus(dir); return; }'), "pad/keys move through handleDirection");
+  assert.ok(js.includes('if (downloadsOpen) { void downloadsAction("primary"); return; }'), "A/Enter activates through activateFocused");
+  assert.ok(js.includes('if (downloadsOpen) { playUiSound("back"); closeDownloads(); return; }'), "B/Esc goes back through goBack");
+  // R is the only refresh key now: pad Y opens Downloads instead.
+  assert.ok(js.includes('event.key === "y" || event.key === "Y"'), "keyboard Y opens Downloads");
+  assert.ok(js.includes("void openDownloads();"), "pad Y opens Downloads");
+  assert.ok(!/buttons, 3\)[^\n]*\n\s*refreshGames\(\)/.test(js), "pad Y no longer refreshes");
+  assert.ok(js.includes('event.key === "r" || event.key === "R"'), "keyboard R still refreshes");
+  // The launch view stays modal over Downloads too.
+  assert.ok(js.includes("RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)") && js.includes("void openDownloads();"), "openDownloads guards on the launch view");
 });
 

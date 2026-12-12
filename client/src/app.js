@@ -49,6 +49,18 @@ const MOCK_GAMES = [
     genre: "Role-playing", year: 2010, developer: "Square Enix",
     description: "Lightning and five strangers turn against the gods who marked them." },
 ];
+// Preview-only download jobs (#104): one per state, so the
+// Downloads screen can be designed and screenshotted without a
+// server. The mock commands below mutate this list like the
+// Rust registry does.
+let mockDownloads = [
+  { gameId: 3, title: "Portal 2", state: "paused", downloadedBytes: 2700000000, totalBytes: 6500000000, error: null },
+  { gameId: 4, title: "Dead Rising", state: "downloading", downloadedBytes: 46500000, totalBytes: 5800000000, error: null },
+  { gameId: 5, title: "Fable II", state: "waiting", downloadedBytes: 0, totalBytes: 6200000000, error: null },
+  { gameId: 1, title: "Halo 3", state: "done", downloadedBytes: 7300000000, totalBytes: 7300000000, error: null },
+  { gameId: 6, title: "Catherine", state: "failed", downloadedBytes: 1200000000, totalBytes: 7600000000, error: "download interrupted: connection closed" },
+  { gameId: 2, title: "Bayonetta", state: "cancelled", downloadedBytes: 900000000, totalBytes: 6900000000, error: null },
+];
 // Preview only: more systems, to design the system picker. Facts are
 // real; sizes and play dates are samples.
 const ago = (days) => Math.floor(Date.now() / 1000) - days * 86400;
@@ -132,6 +144,26 @@ async function mockInvoke(cmd, args) {
       };
     case "show_update_file":
       return null;
+    case "list_downloads":
+      return mockDownloads.map((j) => ({ ...j }));
+    case "pause_download": {
+      const job = mockDownloads.find((j) => j.gameId === args.gameId);
+      if (job) job.state = "paused";
+      return job ? { ...job } : null;
+    }
+    case "resume_download": {
+      const job = mockDownloads.find((j) => j.gameId === args.gameId);
+      if (job) { job.state = "downloading"; job.error = null; }
+      return job ? { ...job } : null;
+    }
+    case "cancel_download": {
+      const job = mockDownloads.find((j) => j.gameId === args.gameId);
+      if (job) job.state = "cancelled";
+      return job ? { ...job } : null;
+    }
+    case "clear_download":
+      mockDownloads = mockDownloads.filter((j) => j.gameId !== args.gameId);
+      return null;
     case "play_game": {
       const game = MOCK_GAMES.find((g) => g.id === args.gameId) || MOCK_GAMES[0];
       const total = game.size_bytes;
@@ -200,6 +232,11 @@ const letterSheetEl = document.getElementById("letter-sheet");
 const letterGridEl = document.getElementById("letter-grid");
 const letterSubEl = document.getElementById("letter-sub");
 const legendLettersEl = document.getElementById("legend-letters");
+const downloadsEl = document.getElementById("downloads-dialog");
+const downloadsListEl = document.getElementById("downloads-list");
+const downloadsSubEl = document.getElementById("downloads-sub");
+const downloadsEmptyEl = document.getElementById("downloads-empty");
+const downloadsErrorEl = document.getElementById("downloads-error");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
@@ -1284,6 +1321,7 @@ const isHome = (name) => name === "systems" || name === "library";
 function applyScreen(name) {
   closeOsk();
   closeLetterSheet();
+  closeDownloads();
   const from = currentScreen;
   if (!isHome(name) && isHome(from)) panelFrom = from;
   currentScreen = name;
@@ -1833,7 +1871,7 @@ function openLetterSheet() {
   // The modal launch view (#94) blocks this sheet too: it stays up
   // through the steps (playing) and the failure phase (not playing),
   // and this sheet would otherwise cover it (z-index 50 over 40).
-  if (letterSheetOpen || busy || playing || noticeActive || cacheOpen || osk.open
+  if (letterSheetOpen || downloadsOpen || busy || playing || noticeActive || cacheOpen || osk.open
     || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (currentScreen !== "library" || !RetroNav.letterIndexVisible(currentGames.length)) return;
   const present = new Set(RetroNav.presentLetters(currentGames));
@@ -1889,6 +1927,157 @@ function moveLetterFocus(dir) {
 }
 
 if (legendLettersEl) legendLettersEl.addEventListener("click", () => openLetterSheet());
+
+// Downloads screen (issue #104): the Rust job registry rendered
+// as a sheet. Y opens it from a home screen; A/Enter pauses or
+// resumes the focused job, X cancels it (keeping the partial
+// download) or clears a finished entry, B/Esc goes back. The
+// screen never deletes a file. Pure state/action decisions
+// live in RetroNav (downloadActionFor et al.).
+let downloadsOpen = false;
+let downloadsJobs = [];
+let downloadsFocusIdx = 0;
+let downloadsOrigin = null;
+const DOWNLOAD_ICONS = {
+  waiting: "◷", downloading: "↓", paused: "❚❚", cancelled: "✕", done: "✓", failed: "!",
+};
+
+function downloadSubline(job) {
+  if (job.state === "done") return formatSize(job.totalBytes) + " · On this device";
+  if (job.state === "failed") return job.error || "Download failed";
+  if (job.state === "waiting") {
+    return job.totalBytes > 0 ? "Waiting · " + formatSize(job.totalBytes) : "Waiting";
+  }
+  if (job.totalBytes > 0) {
+    const pct = Math.min(100, Math.round((100 * job.downloadedBytes) / job.totalBytes));
+    return formatSize(job.downloadedBytes) + " of " + formatSize(job.totalBytes) + " · " + pct + "%";
+  }
+  return RetroNav.downloadStateLabel(job.state) || job.state;
+}
+
+function renderDownloads() {
+  downloadsListEl.replaceChildren();
+  downloadsEmptyEl.hidden = downloadsJobs.length > 0;
+  downloadsSubEl.textContent = RetroNav.downloadSummary(downloadsJobs);
+  downloadsFocusIdx = RetroNav.clampIndex(downloadsFocusIdx, downloadsJobs.length);
+  const focusWasInside = downloadsOpen && downloadsEl.contains(document.activeElement);
+  downloadsJobs.forEach((job, idx) => {
+    const label = RetroNav.downloadStateLabel(job.state) || job.state;
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "download-row";
+    row.setAttribute("aria-label", job.title + ", " + label + ", " + downloadSubline(job));
+    const icon = document.createElement("span");
+    icon.className = "dl-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = DOWNLOAD_ICONS[job.state] || "↓";
+    const main = document.createElement("span");
+    main.className = "dl-main";
+    const title = document.createElement("span");
+    title.className = "dl-title";
+    title.textContent = job.title;
+    const sub = document.createElement("span");
+    sub.className = "dl-sub";
+    sub.textContent = downloadSubline(job);
+    main.append(title, sub);
+    if (job.totalBytes > 0 && ["downloading", "paused", "cancelled"].includes(job.state)) {
+      const bar = document.createElement("span");
+      bar.className = "dl-bar";
+      bar.style.display = "block";
+      bar.setAttribute("aria-hidden", "true");
+      const fill = document.createElement("span");
+      fill.style.width = Math.min(100, Math.max(0, Math.round((100 * job.downloadedBytes) / job.totalBytes))) + "%";
+      bar.appendChild(fill);
+      main.appendChild(bar);
+    }
+    const state = document.createElement("span");
+    state.className = "dl-state";
+    state.textContent = label;
+    row.append(icon, main, state);
+    row.addEventListener("focus", () => { downloadsFocusIdx = idx; });
+    row.addEventListener("mouseenter", () => row.focus());
+    row.addEventListener("click", () => {
+      downloadsFocusIdx = idx;
+      void downloadsAction("primary");
+    });
+    downloadsListEl.appendChild(row);
+  });
+  const row = downloadsListEl.children[downloadsFocusIdx];
+  if (row && (focusWasInside || document.activeElement === document.body)) {
+    row.focus({ preventScroll: true });
+  }
+}
+
+async function refreshDownloads() {
+  try {
+    downloadsJobs = (await invoke("list_downloads")) || [];
+    downloadsErrorEl.hidden = true;
+  } catch (e) {
+    downloadsErrorEl.textContent = String(e);
+    downloadsErrorEl.hidden = false;
+  }
+  renderDownloads();
+}
+
+async function openDownloads() {
+  if (downloadsOpen || busy || playing || noticeActive || cacheOpen || osk.open
+    || letterSheetOpen || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
+  if (!isHome(currentScreen)) return;
+  downloadsOrigin = document.activeElement;
+  downloadsOpen = true;
+  downloadsEl.hidden = false;
+  downloadsErrorEl.hidden = true;
+  downloadsFocusIdx = 0;
+  await refreshDownloads();
+  const first = downloadsListEl.children[0];
+  if (first) first.focus();
+  else downloadsEl.querySelector(".downloads-panel").focus();
+}
+
+function closeDownloads() {
+  if (!downloadsOpen) return;
+  downloadsOpen = false;
+  downloadsEl.hidden = true;
+  const origin = downloadsOrigin;
+  downloadsOrigin = null;
+  if (origin && document.contains(origin) && !origin.closest("[hidden]")) {
+    origin.focus({ preventScroll: true });
+    return;
+  }
+  // Focus restore, letter-sheet style: back to the focused
+  // shelf item / system tile instead of stranding on body.
+  const homeList = currentScreen === "library" ? gamesList : systemsList;
+  const homeIdx = currentScreen === "library" ? focusedIndex : sysIndex;
+  const box = homeList.children[RetroNav.clampIndex(homeIdx, homeList.children.length)];
+  if (box) box.focus({ preventScroll: true });
+}
+
+async function downloadsAction(kind) {
+  const job = downloadsJobs[downloadsFocusIdx];
+  if (!job) return;
+  const action = RetroNav.downloadActionFor(job.state, kind);
+  if (!action) return;
+  playUiSound("confirm");
+  try {
+    downloadsErrorEl.hidden = true;
+    if (action === "pause") await invoke("pause_download", { gameId: job.gameId });
+    else if (action === "resume") await invoke("resume_download", { gameId: job.gameId });
+    else if (action === "cancel") await invoke("cancel_download", { gameId: job.gameId });
+    else if (action === "clear") await invoke("clear_download", { gameId: job.gameId });
+  } catch (e) {
+    downloadsErrorEl.textContent = String(e);
+    downloadsErrorEl.hidden = false;
+  }
+  await refreshDownloads();
+}
+
+function moveDownloadsFocus(dir) {
+  if (!downloadsJobs.length) return;
+  playUiSound("move");
+  downloadsFocusIdx = RetroNav.move(downloadsFocusIdx, dir, downloadsJobs.length);
+  const row = downloadsListEl.children[downloadsFocusIdx];
+  if (row) row.focus();
+}
 
 function openCache() {
   const current = cacheOptions.find(btn => btn.dataset.limit === field("cache-limit").value) || cacheOptions.at(-1);
@@ -2143,6 +2332,7 @@ setDirty(false);
 
 
 function handleDirection(dir) {
+  if (downloadsOpen) { moveDownloadsFocus(dir); return; }
   if (letterSheetOpen) { moveLetterFocus(dir); return; }
   if (cacheOpen) { moveCache(dir); return; }
   if (osk.open) {
@@ -2188,6 +2378,7 @@ function handleDirection(dir) {
 }
 
 function activateFocused() {
+  if (downloadsOpen) { void downloadsAction("primary"); return; }
   // jumpToLetter plays the confirm click itself (also the mouse path).
   if (letterSheetOpen) { jumpToLetter(letterFocusIdx); return; }
   if (cacheOpen) { playUiSound("confirm"); document.activeElement.click(); return; }
@@ -2216,6 +2407,7 @@ function activateFocused() {
 // B / Esc: one step out. Library -> systems; Settings, Profile -> where
 // they were opened; on the systems screen there is nothing further out.
 function goBack() {
+  if (downloadsOpen) { playUiSound("back"); closeDownloads(); return; }
   if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }
   if (cacheOpen) { playUiSound("back"); closeCache(); return; }
   if (osk.open) { playUiSound("back"); closeOsk(); return; }
@@ -2315,6 +2507,27 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if (downloadsOpen) {
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveDownloadsFocus(dirs[event.key]);
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      void downloadsAction("primary");
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      playUiSound("back");
+      closeDownloads();
+    } else if (event.key === "x" || event.key === "X") {
+      void downloadsAction("secondary");
+    } else if (event.key === "Tab") {
+      trapDialog(event, [...downloadsListEl.children].length
+        ? [...downloadsListEl.children]
+        : [downloadsEl.querySelector(".downloads-panel")]);
+    }
+    return;
+  }
   // Modal launch view (#94 QA): Tab must not slip past it into
   // Settings underneath. Trap it between the failure view's two
   // buttons; while the steps run there is nothing to focus, so
@@ -2371,6 +2584,9 @@ document.addEventListener("keydown", (event) => {
   } else if ((event.key === "l" || event.key === "L") && currentScreen === "library") {
     event.preventDefault();
     openLetterSheet();
+  } else if (event.key === "y" || event.key === "Y") {
+    // Y opens Downloads (#104); R is now the only refresh key.
+    void openDownloads();
   } else if (event.key === "r" || event.key === "R") {
     if (!playing) refreshGames();
   }
@@ -2402,7 +2618,7 @@ document.addEventListener("mousedown", () => noteInput("mouse"));
 let wheelAt = 0;
 document.addEventListener("wheel", (event) => {
   noteInput("mouse");
-  if (osk.open || cacheOpen || !isHome(currentScreen) || busy || playing) return;
+  if (osk.open || cacheOpen || downloadsOpen || !isHome(currentScreen) || busy || playing) return;
   if (Math.abs(event.deltaY) < 4) return;
   const now = Date.now();
   if (now - wheelAt < 250) return;
@@ -2449,25 +2665,30 @@ function pollGamepad() {
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3)) oskAction("shift");
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9)) closeOsk(true);
   } else {
-    // Y refreshes on both home screens (#30), like the R key.
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen) {
-      refreshGames();
+    // X on the Downloads screen: cancel or clear (#104).
+    if (downloadsOpen && RetroNav.edgePressed(padPrevButtons, pad.buttons, 2)) {
+      void downloadsAction("secondary");
+    }
+    // Y opens Downloads on both home screens (#104); R (keyboard
+    // only) is now the only refresh key.
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen) {
+      void openDownloads();
     }
     // LB / RB: the previous / next system. Inside a library that
     // switches shelf (#30: on the systems screen it moves the focus,
     // wrapping like the D-pad, so the legend can show it there too).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen) {
       if (currentScreen === "library") switchSystem(-1);
       else if (currentScreen === "systems") handleDirection("left");
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen) {
       if (currentScreen === "library") switchSystem(1);
       else if (currentScreen === "systems") handleDirection("right");
     }
     if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen) {
       openLetterSheet();
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen) {
       if (cacheOpen) closeCache();
       // Modal launch view (#94 QA): Menu/Start must not open Settings
       // underneath it while the steps run or the failure waits.
@@ -2644,6 +2865,9 @@ if (listen) {
 
   listen("download-progress", (event) => {
     const p = event.payload;
+    // Keep an open Downloads screen live (#104); the launch
+    // view below still owns the shelf progress state.
+    if (downloadsOpen) void refreshDownloads();
     if (!job || p.gameId !== job.id || !(p.totalBytes > 0)) return;
     const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
     setJob(pct, pct < 100
