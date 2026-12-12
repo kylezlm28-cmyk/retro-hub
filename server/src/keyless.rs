@@ -10,9 +10,12 @@
 //!    DAT matched: canonical name, short description and year from
 //!    the DAT signature the hash matched.
 //! 3. **libretro-thumbnails** `Named_Boxarts` by canonical name as
-//!    the cover fallback. Bytes are stored locally (owner-approved
-//!    for personal use, issue #38) and served through the capped
-//!    image endpoint pattern from issue #21.
+//!    the cover fallback, and `Named_Snaps` (the in-game screenshot
+//!    set, same matching) as the background art (issue #138).
+//!    Bytes are stored locally (owner-approved for personal use,
+//!    issue #38) and served through the capped image endpoint
+//!    pattern from issue #21. Art mirrors the cover pipeline:
+//!    its own stored file, pending flag and attempt cap.
 //!
 //! Hash-cost guardrail (measured 2026-12-11): hashing a 1 GiB file
 //! with CRC32+MD5+SHA-1+SHA-256 in one streamed pass took ~5.7 s
@@ -97,6 +100,10 @@ const MAX_POINTER_STEM_CHARS: usize = 200;
 /// in the covers dir, so later restarts do not hand permanent
 /// 404s a fresh attempt budget every boot.
 const COVER_REQUEUE_MARKER: &str = ".cover-requeue-v1.done";
+/// Art counterpart (#138): rows matched before art existed have
+/// `art_file` NULL and `art_pending` 0, so this one-time sweep
+/// re-queues them for a Named_Snaps fetch; same marker discipline.
+const ART_REQUEUE_MARKER: &str = ".art-requeue-v1.done";
 const USER_AGENT: &str = "RetroHub/0.1 (self-hosted local server; keyless metadata opt-in)";
 const HASHEOUS_LOOKUP: &str = "https://hasheous.org/api/v1/Lookup/ByHash";
 const THUMBNAILS_BASE: &str = "https://raw.githubusercontent.com/libretro-thumbnails";
@@ -143,6 +150,17 @@ fn encode_segment(s: &str) -> String {
 /// (`Chrono Trigger (USA).sfc` -> `Chrono Trigger (USA).png`;
 /// verified live, 2026-12-11).
 pub fn thumbnail_url(system_id: &str, canonical_name: &str) -> Option<String> {
+    thumbnail_url_for(system_id, canonical_name, "Named_Boxarts")
+}
+
+/// Background-art URL (#138): the same canonical stem in the
+/// `Named_Snaps` set (verified live 2026-12-12, e.g. SNES
+/// `Chrono Trigger (USA).png`).
+pub fn thumbnail_art_url(system_id: &str, canonical_name: &str) -> Option<String> {
+    thumbnail_url_for(system_id, canonical_name, "Named_Snaps")
+}
+
+fn thumbnail_url_for(system_id: &str, canonical_name: &str, set: &str) -> Option<String> {
     let repo = thumbnail_repo(system_id)?;
     let stem = match canonical_name.rsplit_once('.') {
         Some((stem, ext))
@@ -153,7 +171,7 @@ pub fn thumbnail_url(system_id: &str, canonical_name: &str) -> Option<String> {
         _ => canonical_name,
     };
     Some(format!(
-        "{THUMBNAILS_BASE}/{repo}/master/Named_Boxarts/{}.png",
+        "{THUMBNAILS_BASE}/{repo}/master/{set}/{}.png",
         encode_segment(stem)
     ))
 }
@@ -719,8 +737,13 @@ pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
-async fn fetch_thumbnail(system_id: &str, canonical_name: &str) -> ThumbOutcome {
-    let Some(url) = thumbnail_url(system_id, canonical_name) else {
+async fn fetch_thumbnail(system_id: &str, canonical_name: &str, kind: &str) -> ThumbOutcome {
+    let url = if kind == "art" {
+        thumbnail_art_url(system_id, canonical_name)
+    } else {
+        thumbnail_url(system_id, canonical_name)
+    };
+    let Some(url) = url else {
         return ThumbOutcome::NoHit;
     };
     fetch_thumbnail_url(&url).await
@@ -838,6 +861,13 @@ fn cover_file_name(rel_path: &str, ext: &str) -> String {
     format!("{hex}.{ext}")
 }
 
+/// Art counterpart (#138): same hash-named store, `art-` prefixed
+/// so an art file can never collide with the cover of the same
+/// game at the same extension.
+fn art_file_name(rel_path: &str, ext: &str) -> String {
+    format!("art-{}", cover_file_name(rel_path, ext))
+}
+
 /// Evict oldest cover files until the store is within `cap`
 /// bytes; cache rows for evicted files lose their `cover_file`
 /// (text metadata stays) and are re-queued (`cover_pending` set,
@@ -852,10 +882,11 @@ async fn enforce_cache_cap(
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(covers_dir) {
         for entry in rd.flatten() {
-            // The one-time re-queue marker is bookkeeping, not a
-            // cover: the cap must never evict it (that would
-            // silently re-arm the sweep on the next restart).
-            if entry.file_name() == COVER_REQUEUE_MARKER {
+            // The one-time re-queue markers are bookkeeping, not
+            // images: the cap must never evict them (that would
+            // silently re-arm the sweeps on the next restart).
+            if entry.file_name() == COVER_REQUEUE_MARKER || entry.file_name() == ART_REQUEUE_MARKER
+            {
                 continue;
             }
             if let Ok(m) = entry.metadata() {
@@ -896,6 +927,15 @@ async fn enforce_cache_cap(
         .bind(name)
         .execute(pool)
         .await?;
+        // Art files share the capped store (#138): an evicted art
+        // file re-queues the same way, on its own columns.
+        sqlx::query(
+            "UPDATE metadata_cache SET art_file = NULL, art_pending = 1, art_attempts = 0 \
+             WHERE art_file = ?",
+        )
+        .bind(name)
+        .execute(pool)
+        .await?;
     }
     Ok(evicted)
 }
@@ -929,6 +969,14 @@ pub struct CacheRow {
     /// (issue #45, L7); retries stop at `MAX_COVER_ATTEMPTS`.
     /// Reset to 0 when a cover is stored or evicted-then-requeued.
     pub cover_attempts: i64,
+    /// Stored Named_Snaps art file name (issue #138), kept in the
+    /// same covers dir under an `art-` prefixed hash name.
+    pub art_file: Option<String>,
+    /// 1 while an art attempt still owes a retry; mirrors
+    /// `cover_pending` on its own columns.
+    pub art_pending: i64,
+    /// Consecutive failed art fetch attempts; same cap as covers.
+    pub art_attempts: i64,
 }
 
 fn now_unix() -> i64 {
@@ -964,6 +1012,13 @@ impl CacheRow {
             && self.cover_attempts < MAX_COVER_ATTEMPTS
             && now_unix().saturating_sub(self.fetched_unix) >= COVER_RETRY_SECS
     }
+
+    /// The art counterpart of `cover_retry_due` (#138).
+    fn art_retry_due(&self) -> bool {
+        self.art_pending != 0
+            && self.art_attempts < MAX_COVER_ATTEMPTS
+            && now_unix().saturating_sub(self.fetched_unix) >= COVER_RETRY_SECS
+    }
 }
 
 pub async fn load_rows(pool: &SqlitePool) -> Result<HashMap<String, CacheRow>, sqlx::Error> {
@@ -977,9 +1032,10 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
     sqlx::query(
         "INSERT INTO metadata_cache
              (rel_path, canonical_name, source, genre, year, developer, description,
-              cover_file, crc, md5, sha1, size_bytes, modified_unix, fetched_unix,
-              dat_fingerprint, cover_pending, cover_attempts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               cover_file, crc, md5, sha1, size_bytes, modified_unix, fetched_unix,
+               dat_fingerprint, cover_pending, cover_attempts,
+               art_file, art_pending, art_attempts)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(rel_path) DO UPDATE SET
              canonical_name = excluded.canonical_name,
              source = excluded.source,
@@ -996,7 +1052,10 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
              fetched_unix = excluded.fetched_unix,
              dat_fingerprint = excluded.dat_fingerprint,
              cover_pending = excluded.cover_pending,
-             cover_attempts = excluded.cover_attempts",
+             cover_attempts = excluded.cover_attempts,
+             art_file = excluded.art_file,
+             art_pending = excluded.art_pending,
+             art_attempts = excluded.art_attempts",
     )
     .bind(&row.rel_path)
     .bind(&row.canonical_name)
@@ -1015,6 +1074,9 @@ async fn upsert_row(pool: &SqlitePool, row: &CacheRow) -> Result<(), sqlx::Error
     .bind(&row.dat_fingerprint)
     .bind(row.cover_pending)
     .bind(row.cover_attempts)
+    .bind(&row.art_file)
+    .bind(row.art_pending)
+    .bind(row.art_attempts)
     .execute(pool)
     .await?;
     Ok(())
@@ -1143,6 +1205,18 @@ impl KeylessMatcher {
                 }
             }
         }
+        // Background art (#138): same advert-and-verify shape as
+        // the cover, on the art columns; the client inlines the
+        // bytes it fetches for this path.
+        if game.art.is_none() {
+            if let Some(file) = &row.art_file {
+                if self.cover_ok(file) {
+                    game.art = Some(format!("/api/games/{}/image/art", game.id));
+                    game.art_version =
+                        crate::metadata::image_version_for(&self.covers_dir.join(file));
+                }
+            }
+        }
         if game.metadata_source.is_none() {
             game.metadata_source = Some(row.source.clone());
         }
@@ -1156,15 +1230,22 @@ impl KeylessMatcher {
         }
     }
 
-    /// Whether warming should try this game: matching enabled, no
-    /// cover yet, and either no fresh cache row for this exact
-    /// file under the current DAT set, or a cover still pending
-    /// past its retry window.
+    /// Whether warming should try this game: matching enabled, and
+    /// either image still owed — no fresh cache row for this exact
+    /// file under the current DAT set, or that image still pending
+    /// past its retry window. Cover and art are judged
+    /// independently (#138): a stored cover never blocks the art
+    /// warm, and vice versa.
     pub fn needs_warm(&self, game: &Game, row: Option<&CacheRow>) -> bool {
-        self.enabled
-            && game.cover.is_none()
-            && row
-                .is_none_or(|r| !r.fresh_for(game, self.dats.fingerprint()) || r.cover_retry_due())
+        if !self.enabled {
+            return false;
+        }
+        let fingerprint = self.dats.fingerprint();
+        let cover_owed = game.cover.is_none()
+            && row.is_none_or(|r| !r.fresh_for(game, fingerprint) || r.cover_retry_due());
+        let art_owed = game.art.is_none()
+            && row.is_none_or(|r| !r.fresh_for(game, fingerprint) || r.art_retry_due());
+        cover_owed || art_owed
     }
 
     /// Startup housekeeping: drop leftover `*.tmp` cover writes,
@@ -1188,6 +1269,29 @@ impl KeylessMatcher {
         }
         let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
         self.requeue_missing_covers_once(pool).await;
+        self.requeue_missing_art_once(pool).await;
+    }
+
+    /// The art counterpart of the one-time cover sweep (#138):
+    /// every row matched before art existed gets one Named_Snaps
+    /// attempt. Runs exactly once (marker file), so later restarts
+    /// leave art-404 rows to the normal attempt cap.
+    async fn requeue_missing_art_once(&self, pool: &SqlitePool) {
+        let marker = self.covers_dir.join(ART_REQUEUE_MARKER);
+        if marker.is_file() {
+            return;
+        }
+        let swept = sqlx::query(
+            "UPDATE metadata_cache SET art_pending = 1, art_attempts = 0, \
+             fetched_unix = 0 \
+             WHERE canonical_name IS NOT NULL AND art_file IS NULL",
+        )
+        .execute(pool)
+        .await;
+        if swept.is_ok() {
+            let _ = std::fs::create_dir_all(&self.covers_dir);
+            let _ = std::fs::write(&marker, b"done\n");
+        }
     }
 
     /// The one-time re-queue sweep (issue #111 review): guarded
@@ -1217,25 +1321,27 @@ impl KeylessMatcher {
         }
     }
 
-    /// Resolve the serveable cover file for `rel_path` (admin and
-    /// client image endpoints share the #21 caps). Anything
-    /// escaping the covers dir answers `None`.
+    /// Resolve the serveable image file for `rel_path` (`"cover"`
+    /// or `"art"`, #138; admin and client image endpoints share
+    /// the #21 caps). Anything escaping the covers dir answers
+    /// `None`.
     pub async fn cover_image(
         &self,
         pool: &SqlitePool,
         rel_path: &str,
         kind: &str,
     ) -> Option<(PathBuf, &'static str)> {
-        if kind != "cover" || !self.enabled {
+        if !matches!(kind, "cover" | "art") || !self.enabled {
             return None;
         }
-        let row: Option<(Option<String>,)> =
-            sqlx::query_as("SELECT cover_file FROM metadata_cache WHERE rel_path = ?")
+        let row: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT cover_file, art_file FROM metadata_cache WHERE rel_path = ?")
                 .bind(rel_path)
                 .fetch_optional(pool)
                 .await
                 .ok()?;
-        let file = row?.0?;
+        let (cover_file, art_file) = row?;
+        let file = if kind == "art" { art_file } else { cover_file }?;
         let mime = mime_for(&file)?;
         let root = std::fs::canonicalize(&self.covers_dir).ok()?;
         let canonical = std::fs::canonicalize(root.join(&file)).ok()?;
@@ -1252,7 +1358,7 @@ impl KeylessMatcher {
             root,
             items,
             &|h: FileHashes| async move { fetch_hasheous(&h).await },
-            &|s: String, n: String| async move { fetch_thumbnail(&s, &n).await },
+            &|s: String, n: String, k: String| async move { fetch_thumbnail(&s, &n, &k).await },
         )
         .await;
     }
@@ -1266,7 +1372,7 @@ impl KeylessMatcher {
         thumbnail: &TF,
     ) where
         HF: Fn(FileHashes) -> HFut,
-        TF: Fn(String, String) -> TFut,
+        TF: Fn(String, String, String) -> TFut,
         HFut: Future<Output = HasheousOutcome>,
         TFut: Future<Output = ThumbOutcome>,
     {
@@ -1290,22 +1396,23 @@ impl KeylessMatcher {
         *self.warming.lock().expect("warming lock") = false;
     }
 
-    /// Fetch a cover trying the local file name first, then the
-    /// canonical (Hasheous/DAT) name (issue #111: libretro-
-    /// thumbnails uses No-Intro-style names, while Hasheous
-    /// returns TOSEC-style ones). A second name is tried only
-    /// after a 404; a transient failure stops the sequence so
-    /// the pending-cover retry re-runs it later. Identical
-    /// names are tried once.
+    /// Fetch one thumbnail kind ("cover" boxarts or "art" snaps,
+    /// #138) trying the local file name first, then the canonical
+    /// (Hasheous/DAT) name (issue #111: libretro-thumbnails uses
+    /// No-Intro-style names, while Hasheous returns TOSEC-style
+    /// ones). A second name is tried only after a 404; a transient
+    /// failure stops the sequence so the pending retry re-runs it
+    /// later. Identical names are tried once.
     async fn fetch_cover<TF, TFut>(
         &self,
         thumbnail: &TF,
         system_id: &str,
         local_name: &str,
         canonical_name: &str,
+        kind: &str,
     ) -> ThumbOutcome
     where
-        TF: Fn(String, String) -> TFut,
+        TF: Fn(String, String, String) -> TFut,
         TFut: Future<Output = ThumbOutcome>,
     {
         let mut candidates = vec![local_name.to_string()];
@@ -1313,7 +1420,7 @@ impl KeylessMatcher {
             candidates.push(canonical_name.to_string());
         }
         for name in candidates {
-            match thumbnail(system_id.to_string(), name).await {
+            match thumbnail(system_id.to_string(), name, kind.to_string()).await {
                 ThumbOutcome::Found(bytes) => return ThumbOutcome::Found(bytes),
                 ThumbOutcome::Transient => return ThumbOutcome::Transient,
                 ThumbOutcome::NoHit => {}
@@ -1331,7 +1438,7 @@ impl KeylessMatcher {
         thumbnail: &TF,
     ) where
         HF: Fn(FileHashes) -> HFut,
-        TF: Fn(String, String) -> TFut,
+        TF: Fn(String, String, String) -> TFut,
         HFut: Future<Output = HasheousOutcome>,
         TFut: Future<Output = ThumbOutcome>,
     {
@@ -1367,7 +1474,7 @@ impl KeylessMatcher {
                 .ok()
                 .flatten();
         if let Some(existing) = existing {
-            if existing.cover_pending != 0
+            if (existing.cover_pending != 0 || existing.art_pending != 0)
                 && existing.canonical_name.is_some()
                 && existing.fresh_for_parts(
                     item.size_bytes as i64,
@@ -1411,6 +1518,9 @@ impl KeylessMatcher {
             dat_fingerprint: self.dats.fingerprint().to_string(),
             cover_pending: 0,
             cover_attempts: 0,
+            art_file: None,
+            art_pending: 0,
+            art_attempts: 0,
         };
 
         // 1. Local DAT identity (hash, then exact ROM filename).
@@ -1458,29 +1568,39 @@ impl KeylessMatcher {
         };
         row.canonical_name = Some(canonical_name.clone());
 
-        // 3. Cover fallback by canonical name, capped + sniffed.
-        // A transient failure (or unusable/store-failed bytes)
-        // keeps the row pending for a cover-only retry after
-        // COVER_RETRY_SECS, up to MAX_COVER_ATTEMPTS total tries
-        // (issue #45, L7); a 404 is final for this row. Systems
-        // with no thumbnail repo never attempt a cover, so they
-        // are never pending.
+        // 3. Cover fallback by canonical name, capped + sniffed,
+        // and the art counterpart from Named_Snaps (#138), each
+        // with its own pending/attempt state. A transient failure
+        // (or unusable/store-failed bytes) keeps that image
+        // pending for an image-only retry after COVER_RETRY_SECS,
+        // up to MAX_COVER_ATTEMPTS total tries (issue #45, L7); a
+        // 404 is final for that image. Systems with no thumbnail
+        // repo never attempt either, so they are never pending.
         if thumbnail_repo(&item.system_id).is_some() {
             row.cover_attempts = 1;
             row.cover_pending = 1;
             let outcome = self
-                .fetch_cover(thumbnail, &item.system_id, &base, &canonical_name)
+                .fetch_cover(thumbnail, &item.system_id, &base, &canonical_name, "cover")
                 .await;
-            self.apply_thumb_outcome(&mut row, outcome);
+            self.apply_thumb_outcome(&mut row, outcome, "cover");
+            row.art_attempts = 1;
+            row.art_pending = 1;
+            let outcome = self
+                .fetch_cover(thumbnail, &item.system_id, &base, &canonical_name, "art")
+                .await;
+            self.apply_thumb_outcome(&mut row, outcome, "art");
         }
-        if upsert_row(pool, &row).await.is_ok() && row.cover_file.is_some() {
+        if upsert_row(pool, &row).await.is_ok()
+            && (row.cover_file.is_some() || row.art_file.is_some())
+        {
             let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
         }
     }
 
-    /// Retry only the cover for a pending row (see `match_one`):
-    /// counts the attempt, fetches by the stored canonical name,
-    /// and folds the outcome back into the row.
+    /// Retry only the pending images for a pending row (see
+    /// `match_one`): counts each owed attempt, fetches by the
+    /// stored canonical name, and folds each outcome back into
+    /// the row. A settled image is never refetched.
     async fn retry_pending_cover<TF, TFut>(
         &self,
         pool: &SqlitePool,
@@ -1488,7 +1608,7 @@ impl KeylessMatcher {
         mut row: CacheRow,
         thumbnail: &TF,
     ) where
-        TF: Fn(String, String) -> TFut,
+        TF: Fn(String, String, String) -> TFut,
         TFut: Future<Output = ThumbOutcome>,
     {
         let canonical = row
@@ -1498,10 +1618,10 @@ impl KeylessMatcher {
         if thumbnail_repo(&item.system_id).is_none() {
             // Nowhere to fetch from: final, not pending forever.
             row.cover_pending = 0;
+            row.art_pending = 0;
             let _ = upsert_row(pool, &row).await;
             return;
         }
-        row.cover_attempts += 1;
         row.fetched_unix = now_unix();
         let base = item
             .rel_path
@@ -1509,45 +1629,73 @@ impl KeylessMatcher {
             .next()
             .unwrap_or(&item.rel_path)
             .to_string();
-        let outcome = self
-            .fetch_cover(thumbnail, &item.system_id, &base, &canonical)
-            .await;
-        let stored = self.apply_thumb_outcome(&mut row, outcome);
+        let mut stored = false;
+        if row.cover_pending != 0 {
+            row.cover_attempts += 1;
+            let outcome = self
+                .fetch_cover(thumbnail, &item.system_id, &base, &canonical, "cover")
+                .await;
+            stored |= self.apply_thumb_outcome(&mut row, outcome, "cover");
+        }
+        if row.art_pending != 0 {
+            row.art_attempts += 1;
+            let outcome = self
+                .fetch_cover(thumbnail, &item.system_id, &base, &canonical, "art")
+                .await;
+            stored |= self.apply_thumb_outcome(&mut row, outcome, "art");
+        }
         if upsert_row(pool, &row).await.is_ok() && stored {
             let _ = enforce_cache_cap(pool, &self.covers_dir, MAX_CACHE_BYTES).await;
         }
     }
 
-    /// Fold one thumbnail fetch outcome into a cache row. The
-    /// caller has already counted this try in `cover_attempts`.
-    /// A stored cover clears the pending flag and the attempt
-    /// count; a 404 is final (`cover_pending` 0, issue #45 L7);
-    /// a transient failure or unusable bytes stays pending only
-    /// while attempts remain under the cap. Returns true when a
-    /// cover file was stored.
-    fn apply_thumb_outcome(&self, row: &mut CacheRow, outcome: ThumbOutcome) -> bool {
+    /// Fold one thumbnail fetch outcome into a cache row, for the
+    /// cover or the art columns by `kind` (#138). The caller has
+    /// already counted this try in that image's attempts. A stored
+    /// image clears its pending flag and attempt count; a 404 is
+    /// final for that image (issue #45 L7); a transient failure or
+    /// unusable bytes stays pending only while attempts remain
+    /// under the cap. Returns true when an image file was stored.
+    fn apply_thumb_outcome(&self, row: &mut CacheRow, outcome: ThumbOutcome, kind: &str) -> bool {
+        let (pending, attempts, file_slot) = if kind == "art" {
+            (
+                &mut row.art_pending,
+                &mut row.art_attempts,
+                &mut row.art_file,
+            )
+        } else {
+            (
+                &mut row.cover_pending,
+                &mut row.cover_attempts,
+                &mut row.cover_file,
+            )
+        };
         match outcome {
             ThumbOutcome::NoHit => {
-                row.cover_pending = 0;
+                *pending = 0;
                 false
             }
             ThumbOutcome::Found(bytes) => {
                 let stored = (bytes.len() as u64) <= crate::metadata::MAX_IMAGE_BYTES
                     && sniff_image(&bytes).is_some_and(|(ext, _)| {
-                        let file_name = cover_file_name(&row.rel_path, ext);
+                        let file_name = if kind == "art" {
+                            art_file_name(&row.rel_path, ext)
+                        } else {
+                            cover_file_name(&row.rel_path, ext)
+                        };
                         if self.store_cover(&file_name, &bytes) {
-                            row.cover_file = Some(file_name);
+                            *file_slot = Some(file_name);
                             true
                         } else {
                             false
                         }
                     });
                 if stored {
-                    row.cover_pending = 0;
-                    row.cover_attempts = 0;
+                    *pending = 0;
+                    *attempts = 0;
                     true
                 } else {
-                    row.cover_pending = if row.cover_attempts >= MAX_COVER_ATTEMPTS {
+                    *pending = if *attempts >= MAX_COVER_ATTEMPTS {
                         0
                     } else {
                         1
@@ -1556,7 +1704,7 @@ impl KeylessMatcher {
                 }
             }
             ThumbOutcome::Transient => {
-                row.cover_pending = if row.cover_attempts >= MAX_COVER_ATTEMPTS {
+                *pending = if *attempts >= MAX_COVER_ATTEMPTS {
                     0
                 } else {
                     1
@@ -1821,11 +1969,15 @@ mod tests {
                         }
                     }
                 },
-                &|_system: String, name: String| {
+                &|_system: String, name: String, kind: String| {
                     let calls = &thumb_calls;
                     let name = name.to_string();
                     let png = png.clone();
                     async move {
+                        // Cover-focused test: art fetches miss.
+                        if kind == "art" {
+                            return ThumbOutcome::NoHit;
+                        }
                         calls.fetch_add(1, Ordering::SeqCst);
                         assert_eq!(name, "Chrono Trigger (USA).sfc");
                         ThumbOutcome::Found(png)
@@ -1892,7 +2044,7 @@ mod tests {
                 &root,
                 vec![item(&root, "snes/Flaky.sfc")],
                 &|_h: FileHashes| async { HasheousOutcome::Transient },
-                &|_s: String, _n: String| async { ThumbOutcome::NoHit },
+                &|_s: String, _n: String, _kind: String| async { ThumbOutcome::NoHit },
             )
             .await;
         assert!(
@@ -1945,6 +2097,9 @@ mod tests {
                 dat_fingerprint: String::new(),
                 cover_pending: 0,
                 cover_attempts: 0,
+                art_file: None,
+                art_pending: 0,
+                art_attempts: 0,
             },
         )
         .await
@@ -1969,6 +2124,9 @@ mod tests {
                 dat_fingerprint: String::new(),
                 cover_pending: 0,
                 cover_attempts: 0,
+                art_file: None,
+                art_pending: 0,
+                art_attempts: 0,
             },
         )
         .await
@@ -2598,7 +2756,7 @@ mod tests {
                     root,
                     vec![item(root, "snes/Chrono Trigger (USA).sfc")],
                     &|_h: FileHashes| async { HasheousOutcome::NoHit },
-                    &|_s: String, _n: String| {
+                    &|_s: String, _n: String, _kind: String| {
                         let calls = thumb_calls;
                         let png = png.to_vec();
                         async move {
@@ -2673,10 +2831,12 @@ mod tests {
                 &root,
                 vec![item(&root, "snes/Chrono Trigger (USA).sfc")],
                 &|_h: FileHashes| async { HasheousOutcome::NoHit },
-                &|_s: String, _n: String| {
+                &|_s: String, _n: String, kind: String| {
                     let calls = &thumb_calls;
                     async move {
-                        calls.fetch_add(1, Ordering::SeqCst);
+                        if kind != "art" {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                        }
                         ThumbOutcome::NoHit
                     }
                 },
@@ -2742,9 +2902,12 @@ mod tests {
                             }))
                         }
                     },
-                    &|_s: String, _n: String| {
+                    &|_s: String, _n: String, kind: String| {
                         let calls = thumb_calls;
                         async move {
+                            if kind == "art" {
+                                return ThumbOutcome::NoHit;
+                            }
                             calls.fetch_add(1, Ordering::SeqCst);
                             ThumbOutcome::Transient
                         }
@@ -2842,10 +3005,13 @@ mod tests {
                     root,
                     vec![item(root, "snes/Chrono Trigger (USA).sfc")],
                     &|_h: FileHashes| async { HasheousOutcome::NoHit },
-                    &|_s: String, _n: String| {
+                    &|_s: String, _n: String, kind: String| {
                         let calls = thumb_calls;
                         let png = png.to_vec();
                         async move {
+                            if kind == "art" {
+                                return ThumbOutcome::NoHit;
+                            }
                             calls.fetch_add(1, Ordering::SeqCst);
                             ThumbOutcome::Found(png)
                         }
@@ -2912,7 +3078,7 @@ mod tests {
                 &root,
                 vec![item(&root, "snes/Mystery.sfc")],
                 &|_h: FileHashes| async { HasheousOutcome::NoHit },
-                &|_s: String, _n: String| async { ThumbOutcome::NoHit },
+                &|_s: String, _n: String, _kind: String| async { ThumbOutcome::NoHit },
             )
             .await;
         let rows = load_rows(&pool).await.expect("rows");
@@ -3161,10 +3327,14 @@ mod tests {
                         year: None,
                     }))
                 },
-                &|_s: String, name: String| {
+                &|_s: String, name: String, kind: String| {
                     let seen = seen_ref;
                     let png = png_ref.clone();
                     async move {
+                        // Cover-focused test: art fetches miss unrecorded.
+                        if kind == "art" {
+                            return ThumbOutcome::NoHit;
+                        }
                         seen.lock().expect("seen").push(name.clone());
                         if name == LOCAL_NAME {
                             ThumbOutcome::NoHit
@@ -3223,7 +3393,7 @@ mod tests {
                             }))
                         }
                     },
-                    &|_s: String, name: String| {
+                    &|_s: String, name: String, _kind: String| {
                         let seen = seen_ref;
                         async move {
                             seen.lock().expect("seen").push(name.clone());
@@ -3262,10 +3432,14 @@ mod tests {
                         HasheousOutcome::NoHit
                     }
                 },
-                &|_s: String, name: String| {
+                &|_s: String, name: String, kind: String| {
                     let seen = seen_ref;
                     let png = png_ref.clone();
                     async move {
+                        // Cover-focused test: art fetches miss unrecorded.
+                        if kind == "art" {
+                            return ThumbOutcome::NoHit;
+                        }
                         seen.lock().expect("seen").push(name.clone());
                         if name == LOCAL_NAME {
                             ThumbOutcome::NoHit
@@ -3332,6 +3506,9 @@ mod tests {
                 dat_fingerprint: String::new(),
                 cover_pending: pending,
                 cover_attempts: attempts,
+                art_file: None,
+                art_pending: 0,
+                art_attempts: 0,
             }
         };
         let named_rel = format!("snes/{LOCAL_NAME}");
@@ -3384,7 +3561,7 @@ mod tests {
                         HasheousOutcome::NoHit
                     }
                 },
-                &|_s: String, name: String| {
+                &|_s: String, name: String, _kind: String| {
                     let png = png_ref.clone();
                     async move {
                         assert_eq!(name, LOCAL_NAME, "local name first on the retry");
@@ -3435,6 +3612,9 @@ mod tests {
                 dat_fingerprint: String::new(),
                 cover_pending: 0,
                 cover_attempts: 1,
+                art_file: None,
+                art_pending: 0,
+                art_attempts: 0,
             },
         )
         .await
@@ -3476,6 +3656,235 @@ mod tests {
             row.fetched_unix, 424242,
             "second restart leaves the row alone"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #138: the snaps URL mirrors the boxart URL shape in
+    /// the Named_Snaps set, same canonical stem rules.
+    #[test]
+    fn thumbnail_art_url_uses_named_snaps() {
+        assert_eq!(
+            thumbnail_art_url("snes", "Chrono Trigger (USA).sfc").as_deref(),
+            Some("https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Snaps/Chrono%20Trigger%20(USA).png")
+        );
+        assert_eq!(thumbnail_art_url("nes", "X.nes"), None);
+        assert_eq!(
+            art_file_name("snes/Chrono Trigger (USA).sfc", "png"),
+            format!(
+                "art-{}",
+                cover_file_name("snes/Chrono Trigger (USA).sfc", "png")
+            ),
+            "art store names are prefixed so they cannot collide with covers"
+        );
+    }
+
+    /// Issue #138: a warm stores both the cover and the art (each
+    /// from its own thumbnail set), the listing advertises the art
+    /// endpoint, and the image endpoint resolves the art file.
+    #[tokio::test]
+    async fn warm_stores_art_beside_cover_and_serves_it() {
+        let root = tmpdir("warm-art");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes/Chrono Trigger (USA).sfc"), b"abc").expect("rom");
+        let covers = root.join("covers");
+        let matcher = KeylessMatcher::with_dats(
+            covers.clone(),
+            DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT")),
+        );
+        let pool = memory_pool().await;
+        let cover_png: Vec<u8> = b"\x89PNG\r\n\x1a\ncover-bytes".to_vec();
+        let art_png: Vec<u8> = b"\x89PNG\r\n\x1a\nart-bytes!!".to_vec();
+        let cover_ref = &cover_png;
+        let art_ref = &art_png;
+        matcher
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, "snes/Chrono Trigger (USA).sfc")],
+                &|_h: FileHashes| async { HasheousOutcome::NoHit },
+                &|_s: String, _n: String, kind: String| {
+                    let cover = cover_ref.clone();
+                    let art = art_ref.clone();
+                    async move {
+                        if kind == "art" {
+                            ThumbOutcome::Found(art)
+                        } else {
+                            ThumbOutcome::Found(cover)
+                        }
+                    }
+                },
+            )
+            .await;
+
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get("snes/Chrono Trigger (USA).sfc").expect("row");
+        let cover_file = row.cover_file.clone().expect("cover stored");
+        let art_file = row.art_file.clone().expect("art stored");
+        assert!(
+            art_file.starts_with("art-"),
+            "art stored under its prefix: {art_file}"
+        );
+        assert_eq!(
+            std::fs::read(covers.join(&art_file)).expect("art bytes"),
+            art_png.as_slice()
+        );
+        assert_eq!(
+            std::fs::read(covers.join(&cover_file)).expect("cover bytes"),
+            cover_png.as_slice()
+        );
+        assert_eq!(row.art_pending, 0);
+        assert_eq!(row.art_attempts, 0);
+
+        // The listing advertises art through the same endpoint
+        // shape as the cover, and the endpoint resolves it.
+        let mut game = bare_game("snes/Chrono Trigger (USA).sfc", 3, 1700000000);
+        game.id = 7;
+        matcher.apply_cached(&rows, &mut game);
+        assert_eq!(game.art.as_deref(), Some("/api/games/7/image/art"));
+        assert!(game.art_version.is_some());
+        let (path, mime) = matcher
+            .cover_image(&pool, "snes/Chrono Trigger (USA).sfc", "art")
+            .await
+            .expect("art resolves");
+        assert_eq!(mime, "image/png");
+        assert_eq!(std::fs::read(&path).expect("art file"), art_png.as_slice());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #138: a game matched before art existed (cover
+    /// stored, art pending after the one-time sweep) warms again
+    /// for the art only — the cover is not refetched.
+    #[tokio::test]
+    async fn pending_art_retries_art_only_for_existing_games() {
+        let root = tmpdir("art-retry");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes/Chrono Trigger (USA).sfc"), b"abc").expect("rom");
+        let covers = root.join("covers");
+        let matcher = KeylessMatcher::with_dats(
+            covers.clone(),
+            DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT")),
+        );
+        let pool = memory_pool().await;
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec();
+        let png_ref = &png;
+        // First warm: cover lands, art misses (final).
+        matcher
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, "snes/Chrono Trigger (USA).sfc")],
+                &|_h: FileHashes| async { HasheousOutcome::NoHit },
+                &|_s: String, _n: String, kind: String| {
+                    let png = png_ref.clone();
+                    async move {
+                        if kind == "art" {
+                            ThumbOutcome::NoHit
+                        } else {
+                            ThumbOutcome::Found(png)
+                        }
+                    }
+                },
+            )
+            .await;
+        // The one-time art sweep state: pending again, due now.
+        sqlx::query(
+            "UPDATE metadata_cache SET art_pending = 1, art_attempts = 0, fetched_unix = 0",
+        )
+        .execute(&pool)
+        .await
+        .expect("simulate art re-queue");
+        let rows = load_rows(&pool).await.expect("rows");
+        let game = bare_game("snes/Chrono Trigger (USA).sfc", 3, 1700000000);
+        assert!(
+            matcher.needs_warm(&game, rows.get(&game.rel_path)),
+            "art still owed warms even with the cover stored"
+        );
+
+        let cover_calls = AtomicUsize::new(0);
+        let art_calls = AtomicUsize::new(0);
+        let cover_ref = &cover_calls;
+        let art_ref = &art_calls;
+        let png_ref2 = &png;
+        matcher
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, "snes/Chrono Trigger (USA).sfc")],
+                &|_h: FileHashes| async { HasheousOutcome::NoHit },
+                &|_s: String, _n: String, kind: String| {
+                    let cover_calls = cover_ref;
+                    let art_calls = art_ref;
+                    let png = png_ref2.clone();
+                    async move {
+                        if kind == "art" {
+                            art_calls.fetch_add(1, Ordering::SeqCst);
+                        } else {
+                            cover_calls.fetch_add(1, Ordering::SeqCst);
+                        }
+                        ThumbOutcome::Found(png)
+                    }
+                },
+            )
+            .await;
+        assert_eq!(cover_calls.load(Ordering::SeqCst), 0, "cover not refetched");
+        assert_eq!(art_calls.load(Ordering::SeqCst), 1, "art fetched once");
+        let rows = load_rows(&pool).await.expect("rows after");
+        let row = rows
+            .get("snes/Chrono Trigger (USA).sfc")
+            .expect("row after");
+        assert!(row.art_file.is_some(), "art stored by the retry");
+        assert_eq!(row.art_pending, 0);
+        assert!(row.cover_file.is_some(), "cover untouched");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue #138: the one-time art re-queue sweep runs exactly
+    /// once (marker-guarded, like the cover sweep), covering
+    /// games already in the library before art existed.
+    #[tokio::test]
+    async fn init_store_requeues_missing_art_once() {
+        let root = tmpdir("art-sweep");
+        std::fs::create_dir_all(root.join("snes")).expect("mkdir");
+        std::fs::write(root.join("snes/Chrono Trigger (USA).sfc"), b"abc").expect("rom");
+        let covers = root.join("covers");
+        let matcher = KeylessMatcher::with_dats(
+            covers.clone(),
+            DatIndex::from_entries(parse_dat(DAT, "No-Intro DAT")),
+        );
+        let pool = memory_pool().await;
+        matcher
+            .warm_with(
+                &pool,
+                &root,
+                vec![item(&root, "snes/Chrono Trigger (USA).sfc")],
+                &|_h: FileHashes| async { HasheousOutcome::NoHit },
+                &|_s: String, _n: String, _kind: String| async { ThumbOutcome::NoHit },
+            )
+            .await;
+        let rel = "snes/Chrono Trigger (USA).sfc";
+        let rows = load_rows(&pool).await.expect("rows");
+        let row = rows.get(rel).expect("row");
+        assert_eq!(row.art_pending, 0, "art settled before the sweep");
+
+        matcher.init_store(&pool).await;
+        let rows = load_rows(&pool).await.expect("rows swept");
+        let row = rows.get(rel).expect("row swept");
+        assert_eq!(row.art_pending, 1, "sweep re-queues the missing art");
+        assert!(covers.join(ART_REQUEUE_MARKER).is_file(), "marker recorded");
+
+        // A later restart must not reset the budget again.
+        sqlx::query(
+            "UPDATE metadata_cache SET art_pending = 0, art_attempts = 1, fetched_unix = 424242",
+        )
+        .execute(&pool)
+        .await
+        .expect("simulate the retried art 404");
+        matcher.init_store(&pool).await;
+        let rows = load_rows(&pool).await.expect("rows after second restart");
+        let row = rows.get(rel).expect("row after");
+        assert_eq!(row.art_pending, 0, "second restart re-queues nothing");
+        assert_eq!(row.art_attempts, 1);
+        assert_eq!(row.fetched_unix, 424242);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

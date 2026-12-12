@@ -54,7 +54,10 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
              fetched_unix INTEGER NOT NULL,
              dat_fingerprint TEXT NOT NULL DEFAULT '',
              cover_pending INTEGER NOT NULL DEFAULT 0,
-             cover_attempts INTEGER NOT NULL DEFAULT 0
+             cover_attempts INTEGER NOT NULL DEFAULT 0,
+             art_file TEXT,
+             art_pending INTEGER NOT NULL DEFAULT 0,
+             art_attempts INTEGER NOT NULL DEFAULT 0
          )",
     )
     .execute(pool)
@@ -124,6 +127,12 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         "ALTER TABLE metadata_cache ADD COLUMN dat_fingerprint TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE metadata_cache ADD COLUMN cover_pending INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE metadata_cache ADD COLUMN cover_attempts INTEGER NOT NULL DEFAULT 0",
+        // Background art (issue #138): the Named_Snaps screenshot
+        // stored beside the cover, with its own pending/attempt
+        // retry state exactly like the cover columns.
+        "ALTER TABLE metadata_cache ADD COLUMN art_file TEXT",
+        "ALTER TABLE metadata_cache ADD COLUMN art_pending INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE metadata_cache ADD COLUMN art_attempts INTEGER NOT NULL DEFAULT 0",
     ] {
         if let Err(e) = sqlx::query(alter).execute(pool).await {
             if !e.to_string().contains("duplicate column") {
