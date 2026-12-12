@@ -2016,6 +2016,7 @@ let downloadsFocusIdx = 0;
 let downloadsOrigin = null;
 let downloadsLastRefreshAt = 0;
 let downloadsRefreshTimer = null;
+let downloadsRefreshGeneration = 0;
 const DOWNLOAD_ICONS = {
   waiting: "◷", downloading: "↓", paused: "❚❚", cancelled: "✕", done: "✓", failed: "!",
 };
@@ -2107,10 +2108,17 @@ function scheduleDownloadsRefresh() {
 
 async function refreshDownloads() {
   downloadsLastRefreshAt = Date.now();
+  // Generation guard (#114 QA Low): the throttle can start a
+  // second refresh while one is in flight; an older response
+  // landing last must not overwrite the newer state.
+  const generation = ++downloadsRefreshGeneration;
   try {
-    downloadsJobs = (await invoke("list_downloads")) || [];
+    const jobs = (await invoke("list_downloads")) || [];
+    if (generation !== downloadsRefreshGeneration) return;
+    downloadsJobs = jobs;
     downloadsErrorEl.hidden = true;
   } catch (e) {
+    if (generation !== downloadsRefreshGeneration) return;
     downloadsErrorEl.textContent = String(e);
     downloadsErrorEl.hidden = false;
   }

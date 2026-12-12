@@ -424,6 +424,14 @@ test("OSK legend: adaptive Done glyphs and the Space keycap (#81, #108)", () => 
   assert.ok(osk.includes('aria-label="Menu"') && osk.includes('aria-label="Options"'), "Done adapts: Xbox Menu / PS Options glyphs");
   assert.ok(osk.includes('class="pad-hint xbox-hint"') && osk.includes('class="pad-hint ps-hint"'), "Done glyphs follow the input mode");
   assert.ok(osk.includes('class="mouse-hint"'), "Done has a mouse glyph");
+  // #114 QA Low: in keyboard mode Done must show its key (Enter
+  // presses the focused Done key). The item is has-mouse like
+  // Select, so mouse mode hides the keycap behind the Click glyph.
+  assert.ok(osk.includes('class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Menu"'), "Done item carries has-mouse");
+  const done = osk.slice(osk.indexOf('aria-label="Menu"'));
+  assert.ok(done.includes("<kbd>Enter</kbd>"), "Done shows the Enter keycap in keyboard mode");
+  assert.ok(done.indexOf("<kbd>Enter</kbd>") < done.indexOf("mouse-hint"), "Enter keycap sits with the Done glyphs");
+  assert.ok(css.includes('body[data-input-mode="mouse"] .legend-item.has-mouse .kbd-hint'), "mouse mode hides keycaps on has-mouse items");
   assert.ok(osk.includes("<kbd>Space</kbd>"), "Space keycap asked for by #81");
   assert.ok(osk.includes('id="osk-space-hint"'), "Space hint is addressable for digits-only fields");
   assert.ok(js.includes("oskSpaceHintEl.hidden = input.type === \"number\" || input.dataset.osk === \"code\""), "Space hint hides where spaces are stripped");
