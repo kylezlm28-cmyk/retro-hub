@@ -2176,17 +2176,58 @@ button.menu-row:focus .row-value { color: #344940; }
 #screen-library .box.focused .box-clip { outline: calc(var(--u) * 4) solid var(--ink); outline-offset: calc(var(--u) * 4); }
 #screen-library .box:hover .box-clip { outline: calc(var(--u) * 4) solid var(--ink); outline-offset: calc(var(--u) * 4); }
 
-/* ---------- #138 QA fixes: avatar quick menu, profile fit,
-   distinct server states ----------
-   Later rules win. The quick menu is the v3 card under the
-   avatar; every action lands on an existing pane. The
-   profile pane compacts so its extra Refresh/Switch rows
-   fit above the help and Save rows at both sizes. */
+/* ---------- v3 remaining screens (#138 slice 2) ----------
+   Settings/profile, avatar quick menu, game options and saves
+   (card + sheet), downloads sheet, notices, user picker and
+   the letter sheet, ported from the approved prototype
+   (DESIGN.md rounds 4-10). Later rules win. Rows the client
+   has that the prototype lacks (Switch user, Refresh library,
+   advanced sign-in, update tools, server save versions) keep
+   their place; the profile pane compacts so they fit the
+   v3 surface instead of spilling over the help and Save rows. */
 :root {
   --bg: #0b0d12;
   --s1: #161a22;
   --edge: #5d6575;
 }
+
+/* Settings: final v3 sizes and corner radii. */
+.menu-title { font-size: calc(var(--u) * 64); }
+.menu-surface { padding: calc(var(--u) * 26) calc(var(--u) * 34); border-radius: calc(var(--u) * 18); }
+.category { min-height: calc(var(--u) * 70); }
+.menu-row { min-height: calc(var(--u) * 64); border-radius: calc(var(--u) * 12); }
+.menu-action { min-height: calc(var(--u) * 58); border-radius: calc(var(--u) * 14); }
+.pane-head { min-height: calc(var(--u) * 62); margin-bottom: calc(var(--u) * 18); }
+.pane-head h3 { font-size: calc(var(--u) * 40); }
+.status-chip { min-height: calc(var(--u) * 44); padding: 0 calc(var(--u) * 16) 0 calc(var(--u) * 14); gap: calc(var(--u) * 10); font-size: calc(var(--u) * 24); border-radius: calc(var(--u) * 24); }
+.status-chip::before { width: calc(var(--u) * 14); height: calc(var(--u) * 14); }
+.menu-help { font-size: calc(var(--u) * 24); right: calc(var(--u) * 360); }
+.menu-help[data-error="true"] { color: #ffffff; }
+.avatar-choice, .color-choice { width: calc(var(--u) * 76); height: calc(var(--u) * 72); border-radius: calc(var(--u) * 14); }
+.avatar-choice svg { width: calc(var(--u) * 42); height: calc(var(--u) * 42); }
+.color-choice span { width: calc(var(--u) * 42); height: calc(var(--u) * 42); }
+.avatar-preview .menu-avatar { width: calc(var(--u) * 116); height: calc(var(--u) * 116); }
+.avatar-identity { width: calc(var(--u) * 184); height: calc(var(--u) * 184); }
+.profile-identity strong { font-size: calc(var(--u) * 64); }
+#settings[data-menu-mode="profile"] .avatar-choice,
+#settings[data-menu-mode="profile"] .color-choice { width: calc(var(--u) * 76); height: calc(var(--u) * 72); border-radius: calc(var(--u) * 14); }
+#settings[data-menu-mode="profile"] .avatar-choice svg { width: calc(var(--u) * 42); height: calc(var(--u) * 42); }
+#settings[data-menu-mode="profile"] .color-choice span { width: calc(var(--u) * 42); height: calc(var(--u) * 42); }
+#settings[data-menu-mode="profile"] .option-line { grid-template-columns: calc(var(--u) * 116) auto; min-height: calc(var(--u) * 72); font-size: calc(var(--u) * 30); }
+
+/* Profile pane budget with the two extra client rows: compact
+   rows and choices so the Color line ends above the help and
+   Save rows inside the grown surface. */
+.menu-pane[data-pane="profile"] .pane-head { min-height: calc(var(--u) * 52); margin-bottom: calc(var(--u) * 12); }
+.menu-pane[data-pane="profile"] .menu-row { min-height: calc(var(--u) * 56); }
+.menu-pane[data-pane="profile"] .menu-rows { gap: calc(var(--u) * 8); }
+#settings .menu-pane[data-pane="profile"] .sound-rows { margin-top: calc(var(--u) * 8); }
+#settings .menu-pane[data-pane="profile"] .avatar-choices { margin-top: calc(var(--u) * 8); }
+.menu-pane[data-pane="profile"] .option-line { min-height: calc(var(--u) * 72); }
+/* The "shown in the top bar" preview bar duplicated the
+   identity/avatar preview and overlapped the help line at
+   the surface bottom; the prototype has no such bar. */
+#settings[data-menu-mode="profile"] .profile-bar, #settings .profile-bar { display: none; }
 
 /* Avatar quick menu card (rounds 5/6/10). */
 #quick-profile { position: absolute; top: calc(var(--u) * 78); right: 0; z-index: 30; width: calc(var(--u) * 390); color: var(--ink); }
@@ -2213,24 +2254,181 @@ button.menu-row:focus .row-value { color: #344940; }
 #quick-profile .console-legend { margin: calc(var(--u) * 15) 0 0; padding-top: calc(var(--u) * 15); border-top: 1px solid var(--edge); justify-content: center; color: #ffffff; font-size: calc(var(--u) * 28); }
 #app:has(#profile-btn[aria-expanded="true"]) :is(#screen-systems, #screen-library, #notice) { opacity: .42; pointer-events: none; }
 
-#quick-server-status[data-state="notPaired"], #quick-server-status[data-state="accessDenied"] { color: #edb46d; }
-#quick-server-status[data-state="notPaired"]::before, #quick-server-status[data-state="accessDenied"]::before { content: ""; flex: none; width: calc(var(--u) * 8); height: calc(var(--u) * 8); border-radius: 50%; background: #edb46d; }
-/* Top bar: Not paired / Access denied are amber dot + label
-.server-indicator[data-state="notPaired"], .server-indicator[data-state="accessDenied"] { color: #edb46d; }
-.server-indicator[data-state="notPaired"]::before, .server-indicator[data-state="accessDenied"]::before { content: ""; flex: none; width: calc(var(--u) * 8); height: calc(var(--u) * 8); border-radius: 50%; background: #edb46d; }
+/* Shared dialog panel: the v3 18u corner (cards and sheets
+   below override their own radius). */
+.dialog-panel { border-radius: calc(var(--u) * 18); }
 
-/* Profile pane budget with the two extra client rows: compact
-   rows and choices so the Color line ends above the help and
-   Save rows inside the grown surface. */
-.menu-pane[data-pane="profile"] .pane-head { min-height: calc(var(--u) * 52); margin-bottom: calc(var(--u) * 12); }
-.menu-pane[data-pane="profile"] .menu-row { min-height: calc(var(--u) * 56); }
-.menu-pane[data-pane="profile"] .menu-rows { gap: calc(var(--u) * 8); }
-#settings .menu-pane[data-pane="profile"] .sound-rows { margin-top: calc(var(--u) * 8); }
-#settings .menu-pane[data-pane="profile"] .avatar-choices { margin-top: calc(var(--u) * 8); }
-.menu-pane[data-pane="profile"] .option-line { min-height: calc(var(--u) * 72); }
+/* Game options: right-hand card (menu view), centred dialog
+   (information), full sheet (saves with server versions). */
+#options-sheet { place-items: stretch; background: rgb(11 13 18 / .8); }
+#options-sheet .options-panel { justify-self: end; align-self: start; margin: calc(var(--u) * 190) calc(var(--u) * 96) 0 0; }
+#options-sheet .options-panel, #remove-confirm-dialog .options-panel,
+#update-install-dialog .options-panel, #save-conflict-dialog .options-panel {
+  width: calc(var(--u) * 600); padding: calc(var(--u) * 24);
+  border: 1px solid var(--edge); border-radius: calc(var(--u) * 23); background: var(--s3);
+}
+#options-sheet:has(#options-info-view:not([hidden])) .options-panel { justify-self: center; align-self: center; margin: 0; width: calc(var(--u) * 820); padding: calc(var(--u) * 44); }
+#options-sheet:has(#options-saves-view:not([hidden])) { background: var(--bg); }
+#options-sheet:has(#options-saves-view:not([hidden])) .options-panel {
+  justify-self: stretch; align-self: stretch; margin: 0; width: auto; height: 100%;
+  padding: calc(var(--u) * 104) calc(var(--u) * 96) calc(var(--u) * 48);
+  border: 0; border-radius: 0; background: transparent;
+  display: flex; flex-direction: column;
+}
+.options-panel h2 { font-size: calc(var(--u) * 40); font-weight: 700; letter-spacing: -.02em; line-height: 1.14; }
+#options-menu-view h2 { margin: 0; }
+#options-menu-view .options-sub { margin: calc(var(--u) * 6) 0 0; padding-bottom: calc(var(--u) * 20); margin-bottom: calc(var(--u) * 14); border-bottom: 1px solid var(--edge); font-size: calc(var(--u) * 24); color: var(--ink-2); }
+#options-info-view h2 { margin: 0 0 calc(var(--u) * 16); }
+#options-info-view .options-sub { font-size: calc(var(--u) * 30); line-height: 1.45; color: var(--ink-2); margin: 0 0 calc(var(--u) * 24); }
+#options-saves-view h2 { font-size: calc(var(--u) * 64); margin: 0; }
+#options-saves-view .options-sub { font-size: calc(var(--u) * 30); color: var(--ink-2); margin: calc(var(--u) * 12) 0 calc(var(--u) * 40); }
+#save-conflict-dialog .options-sub, #remove-confirm-dialog .options-sub, #update-install-dialog .options-sub { font-size: calc(var(--u) * 30); line-height: 1.45; color: var(--ink-2); margin: 0 0 calc(var(--u) * 40); }
+#remove-confirm-dialog h2, #update-install-dialog h2, #save-conflict-dialog h2 { margin: 0 0 calc(var(--u) * 16); }
+#remove-confirm-dialog .options-panel, #update-install-dialog .options-panel, #save-conflict-dialog .options-panel { width: calc(var(--u) * 820); padding: calc(var(--u) * 44); }
 
-/* The "shown in the top bar" preview bar duplicated the
-   identity/avatar preview and overlapped the help line at
-   the surface bottom; the prototype has no such bar. */
-#settings[data-menu-mode="profile"] .profile-bar, #settings .profile-bar { display: none; }
+/* Card rows: icon, label and value, quiet until focused. */
+#options-menu-view .option-row, #save-conflict-dialog .option-row {
+  justify-content: flex-start; gap: calc(var(--u) * 20); min-height: calc(var(--u) * 72);
+  padding: 0 calc(var(--u) * 20); border: 0; border-radius: calc(var(--u) * 12);
+  background: transparent; color: #ffffff; font-size: calc(var(--u) * 30); text-align: left;
+}
+#options-menu-view .option-row:focus, #save-conflict-dialog .option-row:focus { background: var(--s2); color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 2); }
+.option-icon { flex: none; width: calc(var(--u) * 30); height: calc(var(--u) * 30); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#options-menu-view .option-count, #save-conflict-dialog .option-count { margin-left: auto; color: var(--ink-2); font-size: calc(var(--u) * 28); }
+#options-menu-view .option-row:focus .option-count, #save-conflict-dialog .option-row:focus .option-count { color: var(--ink-2); }
+#options-menu-view .option-note { margin: calc(var(--u) * 14) 0 0; color: var(--ink-2); font-size: calc(var(--u) * 24); line-height: 1.35; }
+#options-sheet:has(#options-menu-view:not([hidden])) .options-panel > .console-legend,
+#remove-confirm-dialog .console-legend, #update-install-dialog .console-legend, #save-conflict-dialog .console-legend {
+  margin: calc(var(--u) * 14) 0 0; padding-top: calc(var(--u) * 16); border-top: 1px solid var(--edge);
+  justify-content: center; color: #ffffff; font-size: calc(var(--u) * 28);
+}
+#options-sheet:has(#options-saves-view:not([hidden])) .options-panel > .console-legend { margin-top: auto; padding-top: calc(var(--u) * 20); justify-content: center; color: #ffffff; }
 
+/* Confirmation pills: the safe choice holds the border until
+   focused, then turns solid white like the prototype. */
+#remove-confirm-dialog .options-rows, #update-install-dialog .options-rows {
+  display: flex; gap: calc(var(--u) * 20);
+}
+#remove-confirm-dialog .option-row, #update-install-dialog .option-row,
+#saves-restore-confirm .option-row, .user-picker-actions .option-row {
+  width: auto; min-height: calc(var(--u) * 76); height: calc(var(--u) * 76);
+  padding: 0 calc(var(--u) * 44); justify-content: center;
+  border: 1px solid var(--edge); border-radius: calc(var(--u) * 38);
+  background: var(--s2); color: #ffffff; font-size: calc(var(--u) * 30); font-weight: 600;
+}
+#remove-confirm-dialog .option-row:focus, #update-install-dialog .option-row:focus,
+#saves-restore-confirm .option-row:focus, .user-picker-actions .option-row:focus {
+  background: var(--s2); color: #ffffff; outline: calc(var(--u) * 4) solid #ffffff; outline-offset: calc(var(--u) * 4);
+}
+#remove-keep, #update-install-later, #saves-restore-cancel, #user-picker-create { border-color: var(--ink-2); }
+#remove-confirm-dialog #remove-keep:focus, #update-install-dialog #update-install-later:focus,
+#saves-restore-confirm #saves-restore-cancel:focus, #user-picker-dialog #user-picker-create:focus { background: #ffffff; border-color: #ffffff; color: var(--s1); }
+#remove-confirm-dialog .option-note, #save-conflict-dialog .option-note {
+  margin: calc(var(--u) * 40) 0 0; color: var(--ink-2); font-size: calc(var(--u) * 24); line-height: 1.4;
+}
+#saves-restore-confirm { margin-top: calc(var(--u) * 28); }
+#saves-restore-confirm .options-sub { font-size: calc(var(--u) * 30); color: var(--ink-2); margin: 0 0 calc(var(--u) * 20); }
+#saves-restore-confirm .options-rows { display: flex; gap: calc(var(--u) * 20); }
+#saves-restore-confirm .option-note { margin: calc(var(--u) * 20) 0 0; color: var(--ink-2); font-size: calc(var(--u) * 24); line-height: 1.4; }
+
+/* Saves sheet rows: local saves and server versions alike. */
+#options-saves-view .option-row {
+  min-height: calc(var(--u) * 100); padding: calc(var(--u) * 14) calc(var(--u) * 28);
+  border: 0; border-radius: calc(var(--u) * 18); background: var(--s1); color: #ffffff; font-size: calc(var(--u) * 30);
+}
+#options-saves-view .option-row:focus { background: var(--s2); color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 2); }
+#options-saves-view .option-count { color: var(--ink-2); font-size: calc(var(--u) * 28); white-space: nowrap; }
+#options-saves-view .option-row:focus .option-count { color: var(--ink-2); }
+.save-row { min-height: calc(var(--u) * 100); padding: calc(var(--u) * 14) calc(var(--u) * 28); gap: calc(var(--u) * 28); margin-bottom: calc(var(--u) * 12); border: 0; border-radius: calc(var(--u) * 18); background: var(--s1); }
+.save-row .save-icon { width: calc(var(--u) * 64); height: calc(var(--u) * 64); border-radius: 50%; background: var(--s3); color: #ffffff; }
+.save-row .save-icon svg { width: calc(var(--u) * 30); height: calc(var(--u) * 30); }
+.save-row .save-name { font-size: calc(var(--u) * 30); }
+.save-row .save-meta { font-size: calc(var(--u) * 24); color: var(--ink-2); margin-top: calc(var(--u) * 2); }
+.save-row .save-latest { font-size: calc(var(--u) * 28); font-weight: 600; color: #ffffff; }
+.saves-heading { margin: calc(var(--u) * 36) 0 calc(var(--u) * 12); font-size: calc(var(--u) * 30); font-weight: 400; color: var(--ink-2); }
+.saves-empty { font-size: calc(var(--u) * 30); color: var(--ink-2); }
+#options-saves-view > .option-note { margin: calc(var(--u) * 20) 0 0; color: var(--ink-2); font-size: calc(var(--u) * 24); }
+#options-saves-view #saves-back { width: 100%; margin-top: calc(var(--u) * 20); justify-content: flex-start; }
+
+/* Downloads: full sheet, wide rows, quiet focus ring. */
+#downloads-dialog { place-items: stretch; background: var(--bg); }
+.downloads-panel { width: auto; height: 100%; max-height: none; overflow: hidden; padding: calc(var(--u) * 104) calc(var(--u) * 96) calc(var(--u) * 48); border: 0; border-radius: 0; background: transparent; }
+#downloads-title { margin: 0; font-size: calc(var(--u) * 64); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+#downloads-sub { margin: calc(var(--u) * 12) 0 calc(var(--u) * 44); font-size: calc(var(--u) * 30); color: var(--ink-2); }
+.downloads-list { flex: 1 1 auto; min-height: 0; gap: calc(var(--u) * 12); }
+.download-row { min-height: calc(var(--u) * 100); padding: calc(var(--u) * 14) calc(var(--u) * 28); gap: calc(var(--u) * 28); border: 0; border-radius: calc(var(--u) * 18); background: var(--s1); color: #ffffff; }
+.download-row:focus { background: var(--s2); color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 2); }
+.dl-icon { width: calc(var(--u) * 64); height: calc(var(--u) * 64); border-radius: 50%; background: var(--s3); color: #ffffff; }
+.dl-icon svg { width: calc(var(--u) * 30); height: calc(var(--u) * 30); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.download-row:focus .dl-icon { background: var(--s3); }
+.dl-title { font-size: calc(var(--u) * 30); font-weight: 700; }
+.dl-sub { margin-top: calc(var(--u) * 2); font-size: calc(var(--u) * 24); color: var(--ink-2); }
+.download-row:focus .dl-sub { color: var(--ink-2); opacity: 1; }
+.dl-bar { height: calc(var(--u) * 8); margin-top: calc(var(--u) * 12); border-radius: calc(var(--u) * 4); background: var(--s3); }
+.dl-bar span { border-radius: calc(var(--u) * 4); background: #ffffff; }
+.dl-state { font-size: calc(var(--u) * 28); font-weight: 600; }
+.downloads-empty { padding: calc(var(--u) * 32) 0; text-align: left; }
+.downloads-empty svg { display: block; width: calc(var(--u) * 96); height: calc(var(--u) * 96); margin-bottom: calc(var(--u) * 28); fill: none; stroke: #ffffff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.downloads-empty h3 { margin: 0 0 calc(var(--u) * 16); font-size: calc(var(--u) * 64); font-weight: 700; color: #ffffff; }
+.downloads-empty p { margin: 0; max-width: calc(var(--u) * 900); font-size: calc(var(--u) * 30); line-height: 1.45; color: var(--ink-2); }
+.downloads-error { color: #f18b85; font-size: calc(var(--u) * 30); }
+.downloads-panel .console-legend { margin-top: auto; padding-top: calc(var(--u) * 20); justify-content: center; color: #ffffff; }
+
+/* Letter index: full sheet with the centred key grid. */
+#letter-sheet { place-items: stretch; background: var(--bg); }
+.letter-panel { width: auto; height: 100%; padding: calc(var(--u) * 104) calc(var(--u) * 96) calc(var(--u) * 48); border: 0; border-radius: 0; background: transparent; display: flex; flex-direction: column; }
+#letter-title { margin: 0; font-size: calc(var(--u) * 64); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+#letter-sheet .letter-sub { margin: calc(var(--u) * 12) 0 calc(var(--u) * 44); font-size: calc(var(--u) * 30); color: var(--ink-2); }
+.letter-grid { grid-template-columns: repeat(7, calc(var(--u) * 124)); gap: calc(var(--u) * 14); justify-content: center; margin-top: calc(var(--u) * 24); }
+.letter-key { height: calc(var(--u) * 108); border: 0; border-radius: calc(var(--u) * 14); background: var(--s1); font-size: calc(var(--u) * 40); font-weight: 700; }
+.letter-key:focus { background: var(--s2); color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 3); }
+.letter-key:disabled { color: rgb(255 255 255 / .46); background: rgb(22 26 34 / .65); border-color: transparent; }
+#letter-sheet .console-legend { margin-top: auto; justify-content: center; color: #ffffff; }
+
+/* Notices: icon, hero title, numbered pairing steps, legend. */
+#notice { top: calc(var(--u) * 200); }
+#notice-icon { width: calc(var(--u) * 96); height: calc(var(--u) * 96); margin-bottom: calc(var(--u) * 32); }
+#notice-icon svg { stroke-width: 1.5; }
+#notice-title { font-size: calc(var(--u) * 84); }
+#notice-text { font-size: calc(var(--u) * 30); }
+#notice-steps { list-style: none; margin: 0 0 calc(var(--u) * 48); padding: 0; display: grid; gap: calc(var(--u) * 18); counter-reset: st; }
+#notice-steps li { display: flex; align-items: center; gap: calc(var(--u) * 24); font-size: calc(var(--u) * 30); line-height: 1.3; color: var(--ink-2); counter-increment: st; }
+#notice-steps li::before { content: counter(st); flex: none; width: calc(var(--u) * 52); height: calc(var(--u) * 52); border: 2px solid #ffffff; border-radius: 50%; color: #ffffff; display: grid; place-items: center; font-size: calc(var(--u) * 28); font-weight: 700; }
+.notice-legend { position: absolute; left: calc(var(--u) * -96); width: calc(var(--u) * 1920); top: calc(var(--u) * 824); justify-content: center; color: #ffffff; }
+#notice-btn[hidden] ~ .notice-legend { display: none; }
+
+/* User picker: full sheet, user cards, create form. */
+#user-picker-dialog { place-items: stretch; background: var(--bg); }
+#user-picker-dialog .options-panel { width: auto; height: 100%; padding: calc(var(--u) * 104) calc(var(--u) * 96) calc(var(--u) * 48); border: 0; border-radius: 0; background: transparent; display: flex; flex-direction: column; }
+#user-picker-title, #user-picker-add-title { margin: 0; font-size: calc(var(--u) * 64); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+#user-picker-dialog .options-sub { margin: calc(var(--u) * 12) 0 0; font-size: calc(var(--u) * 30); color: var(--ink-2); }
+.user-picker-rows { display: flex; justify-content: center; gap: calc(var(--u) * 36); margin-top: calc(var(--u) * 64); }
+.user-picker-rows.user-picker-add-row { margin-top: 0; }
+#user-picker-rows .option-row, #user-picker-add {
+  flex-direction: column; width: calc(var(--u) * 260); min-height: 0; padding: calc(var(--u) * 28) 0 calc(var(--u) * 24); gap: 0;
+  border: 0; border-radius: calc(var(--u) * 23); background: var(--s1); color: #ffffff; text-align: center;
+}
+#user-picker-rows .option-row:focus, #user-picker-add:focus { background: var(--s2); color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 4); }
+#user-picker-dialog .user-initial { width: calc(var(--u) * 160); height: calc(var(--u) * 160); margin: 0 auto calc(var(--u) * 20); font-size: calc(var(--u) * 64); }
+.user-add-initial { background: var(--s3); color: #ffffff; }
+.user-add-initial svg { width: calc(var(--u) * 64); height: calc(var(--u) * 64); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#user-picker-dialog .user-name { flex: none; max-width: 100%; padding: 0 calc(var(--u) * 12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(var(--u) * 30); font-weight: 700; }
+#user-picker-dialog .option-count { margin-top: calc(var(--u) * 4); min-height: calc(var(--u) * 29); font-size: calc(var(--u) * 24); color: var(--ink-2); }
+#user-picker-dialog .options-panel > .console-legend { margin-top: auto; justify-content: center; color: #ffffff; }
+.user-picker-form { display: flex; gap: calc(var(--u) * 64); margin-top: calc(var(--u) * 44); }
+.user-picker-preview { flex: none; width: calc(var(--u) * 240); height: calc(var(--u) * 240); margin-top: calc(var(--u) * 8); border-radius: 50%; display: grid; place-items: center; background: var(--user-color, var(--s3)); color: #ffffff; font-size: calc(var(--u) * 104); font-weight: 700; }
+.user-picker-fields { flex: 1; max-width: calc(var(--u) * 1100); display: grid; gap: calc(var(--u) * 12); align-content: start; }
+#user-picker-name-edit { min-height: calc(var(--u) * 100); padding: calc(var(--u) * 14) calc(var(--u) * 28); border: 0; border-radius: calc(var(--u) * 18); background: var(--s1); color: #ffffff; font-size: calc(var(--u) * 30); font-weight: 700; }
+#user-picker-name-edit:focus { background: var(--s2); color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 2); }
+#user-picker-name-edit .option-count { margin-left: auto; color: var(--ink-2); font-size: calc(var(--u) * 28); font-weight: 400; }
+.user-picker-fields .option-line { display: flex; justify-content: space-between; align-items: center; min-height: calc(var(--u) * 100); margin: 0; padding: calc(var(--u) * 14) calc(var(--u) * 28); border-radius: calc(var(--u) * 18); background: var(--s1); font-size: calc(var(--u) * 30); font-weight: 700; }
+#user-picker-colors { display: flex; gap: calc(var(--u) * 14); }
+#user-picker-colors .color-choice { width: calc(var(--u) * 56); height: calc(var(--u) * 56); padding: 0; border: 0; border-radius: 50%; background: transparent; }
+#user-picker-colors .color-choice span { width: calc(var(--u) * 40); height: calc(var(--u) * 40); border: 0; }
+#user-picker-colors .color-choice[aria-pressed="true"]:not(:focus) { box-shadow: 0 0 0 calc(var(--u) * 3) var(--bg), 0 0 0 calc(var(--u) * 6) #ffffff; }
+#user-picker-colors .color-choice:focus { background: transparent; color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 2); }
+.user-picker-actions { display: flex; gap: calc(var(--u) * 20); margin-top: calc(var(--u) * 16); }
+.user-picker-error { min-height: calc(var(--u) * 40); margin: calc(var(--u) * 8) 0 0; font-size: calc(var(--u) * 30); color: #f18b85; }
+
+/* Launch cover corner follows the sheet cover radius. */
+.launch-cover { border-radius: calc(var(--u) * 14); }

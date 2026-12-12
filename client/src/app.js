@@ -288,6 +288,7 @@ const noticeEl = document.getElementById("notice");
 const noticeTitleEl = document.getElementById("notice-title");
 const noticeTextEl = document.getElementById("notice-text");
 const noticeBtn = document.getElementById("notice-btn");
+const noticeStepsEl = document.getElementById("notice-steps");
 const clockEl = document.getElementById("clock");
 const profileBtn = document.getElementById("profile-btn");
 const quickProfileEl = document.getElementById("quick-profile");
@@ -323,6 +324,8 @@ const optionsTitleEl = document.getElementById("options-title");
 const optionsSubEl = document.getElementById("options-sub");
 const optPlayBtn = document.getElementById("opt-play");
 const optPlayLabelEl = document.getElementById("opt-play-label");
+const optPlayIconPlayEl = document.getElementById("opt-play-icon-play");
+const optPlayIconDownEl = document.getElementById("opt-play-icon-down");
 const optSavesBtn = document.getElementById("opt-saves");
 const optSavesCountEl = document.getElementById("opt-saves-count");
 const optInfoBtn = document.getElementById("opt-info");
@@ -629,6 +632,11 @@ function showNotice(title, text, label, action, iconKind) {
   setNoticeIcon(iconKind);
   noticeTitleEl.textContent = title;
   noticeTextEl.textContent = text;
+  // Pairing shows the three numbered steps instead of the text
+  // (v3 round 8); every other notice keeps its paragraph.
+  const pairingSteps = title === "Connect to your server";
+  noticeStepsEl.hidden = !pairingSteps;
+  noticeTextEl.hidden = pairingSteps;
   noticeBtn.textContent = label || "";
   noticeBtn.hidden = !label;
   noticeAction = action || null;
@@ -1810,6 +1818,8 @@ const userPickerNameInput = field("user-picker-name");
 const userPickerColorsEl = field("user-picker-colors");
 const userPickerCreateBtn = field("user-picker-create");
 const userPickerAddBackBtn = field("user-picker-add-back");
+const userPickerPreviewEl = field("user-picker-avatar-preview");
+const userPickerErrorEl = field("user-picker-error");
 const switchUserBtn = field("switch-user");
 const storedUserList = RetroNav.normalizeUsers(readStore("retro-hub.users", []), colors.length);
 // Not readStore: a stored 0 (the first user) is falsy and
@@ -1846,7 +1856,9 @@ function applyCurrentUser() {
 }
 
 function renderUserPicker() {
-  userPickerRowsEl.replaceChildren();
+  // Only the user cards re-render; the Add user card stays put
+  // at the end of the same row (v3 picker sheet).
+  userPickerRowsEl.querySelectorAll("[data-user-index]").forEach((btn) => btn.remove());
   userList.forEach((user, i) => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -1862,10 +1874,10 @@ function renderUserPicker() {
     name.textContent = user.name;
     const meta = document.createElement("span");
     meta.className = "option-count";
-    meta.textContent = i === currentUserIndex ? "Current" : colors[user.color][0];
+    meta.textContent = i === currentUserIndex ? "Last used" : "";
     btn.append(disc, name, meta);
     btn.addEventListener("click", () => chooseUser(i));
-    userPickerRowsEl.append(btn);
+    userPickerRowsEl.insertBefore(btn, userPickerAddBtn);
   });
 }
 
@@ -1941,6 +1953,13 @@ function markPickerColor() {
   userPickerColorsEl.querySelectorAll("[data-picker-color]").forEach((btn) => {
     btn.setAttribute("aria-pressed", Number(btn.dataset.pickerColor) === pickerColor ? "true" : "false");
   });
+  syncPickerPreview();
+}
+
+function syncPickerPreview() {
+  const name = userPickerNameInput.value.trim();
+  userPickerPreviewEl.textContent = name ? RetroNav.initials(name) : "?";
+  userPickerPreviewEl.style.setProperty("--user-color", (colors[pickerColor] || colors[0])[1]);
 }
 
 colors.forEach(([label, color], i) => {
@@ -1963,6 +1982,8 @@ colors.forEach(([label, color], i) => {
 
 function syncPickerNameValue() {
   userPickerNameValueEl.textContent = userPickerNameInput.value.trim();
+  userPickerErrorEl.textContent = "";
+  syncPickerPreview();
 }
 
 userPickerNameInput.addEventListener("input", syncPickerNameValue);
@@ -1981,7 +2002,7 @@ userPickerCreateBtn.addEventListener("click", () => {
   const next = RetroNav.withUserAdded(userList, userPickerNameInput.value, pickerColor, colors.length);
   if (!next) {
     playUiSound("back");
-    userPickerNameValueEl.textContent = userPickerNameInput.value.trim() ? "Already added" : "Name needed";
+    userPickerErrorEl.textContent = userPickerNameInput.value.trim() ? "That name is already added." : "Enter a name first.";
     userPickerNameEditBtn.focus();
     return;
   }
@@ -2482,7 +2503,12 @@ let downloadsLastRefreshAt = 0;
 let downloadsRefreshTimer = null;
 let downloadsRefreshGeneration = 0;
 const DOWNLOAD_ICONS = {
-  waiting: "◷", downloading: "↓", paused: "❚❚", cancelled: "✕", done: "✓", failed: "!",
+  waiting: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  downloading: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m-4-3.5 4 4 4-4M5 19h14"/></svg>',
+  paused: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>',
+  cancelled: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  done: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  failed: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 21.5 20h-19z"/><path d="M12 10v4.5m0 3h.01"/></svg>',
 };
 
 function downloadSubline(job) {
@@ -2513,7 +2539,7 @@ function renderDownloads() {
     const icon = document.createElement("span");
     icon.className = "dl-icon";
     icon.setAttribute("aria-hidden", "true");
-    icon.textContent = DOWNLOAD_ICONS[job.state] || "↓";
+    icon.innerHTML = DOWNLOAD_ICONS[job.state] || DOWNLOAD_ICONS.downloading;
     const main = document.createElement("span");
     main.className = "dl-main";
     const title = document.createElement("span");
@@ -2892,6 +2918,8 @@ function openOptionsForFocused() {
   optionsSubEl.textContent = systemName(game.system_id) + " · " + formatSize(game.size_bytes);
   const here = game.cached === true || game.id === startedId;
   optPlayLabelEl.textContent = here ? "Play" : "Download";
+  optPlayIconPlayEl.toggleAttribute("hidden", !here);
+  optPlayIconDownEl.toggleAttribute("hidden", here);
   // Remove gate (frontend half): a downloaded copy that is not
   // downloading. A still-running emulator is refused again in
   // Rust, which owns the running registry.
