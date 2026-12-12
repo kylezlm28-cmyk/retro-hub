@@ -1794,7 +1794,8 @@ body:has(#letter-sheet:not([hidden])) .library-legend { visibility: hidden; }
 body:has(#downloads-dialog:not([hidden])) .stage-legend,
 body:has(#downloads-dialog:not([hidden])) .library-legend { visibility: hidden; }
 /* Game options sheet (issue #105): narrow panel, full-width rows.
-   The Remove row stays dimmed and disabled (not available yet). */
+   Remove from this device (#79 slice 6) asks first; the row is
+   disabled unless a downloaded copy can be removed. */
 .options-panel { width: calc(840 * var(--u)); }
 .options-panel h2 { margin: 0; font-size: calc(44 * var(--u)); }
 .options-sub { margin: calc(8 * var(--u)) 0 calc(20 * var(--u)); color: var(--menu-muted); font-size: calc(28 * var(--u)); }

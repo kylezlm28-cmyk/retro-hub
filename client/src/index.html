@@ -340,10 +340,11 @@
         </footer>
       </div>
     </div>
-    <!-- Game options sheet (issue #105): X on a focused game.
-         Play/Download, Saves (read-only list), Information, and
-         Remove shown disabled: nothing here deletes or modifies
-         anything, and there is no delete control anywhere. -->
+    <!-- Game options sheet (issue #105, #79 slice 6): X on a
+         focused game. Play/Download, Saves (read-only list),
+         Information, and Remove from this device. Remove asks
+         first (Keep focused by default) and deletes only the
+         downloaded copy in this PC's cache; saves stay. -->
     <div id="options-sheet" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="options-title" hidden>
       <div class="options-panel dialog-panel">
         <div id="options-menu-view">
@@ -355,7 +356,7 @@
             <button id="opt-info" class="option-row" type="button"><span>Information</span></button>
             <button id="opt-remove" class="option-row" type="button" disabled aria-describedby="opt-remove-note"><span>Remove from this device</span></button>
           </div>
-          <p id="opt-remove-note" class="option-note">Not available yet. Removing a game from this device is not offered yet.</p>
+          <p id="opt-remove-note" class="option-note">Only a downloaded copy can be removed from this device.</p>
         </div>
         <div id="options-saves-view" hidden>
           <h2 id="saves-title">Saves</h2>
@@ -372,6 +373,24 @@
           <dl id="info-rows" class="facts"></dl>
           <button id="info-back" class="option-row" type="button"><span>Back</span></button>
         </div>
+        <footer class="console-legend" aria-label="Controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        </footer>
+      </div>
+    </div>
+    <!-- Remove confirmation (#79 slice 6): Keep is focused by
+         default; only confirming deletes, and only the cached
+         copy on this PC. Saves and the server are untouched. -->
+    <div id="remove-confirm-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="remove-confirm-title" hidden>
+      <div class="options-panel dialog-panel">
+        <h2 id="remove-confirm-title">Remove from this device?</h2>
+        <p id="remove-confirm-sub" class="options-sub"></p>
+        <div class="options-rows">
+          <button id="remove-keep" class="option-row" type="button"><span>Keep</span></button>
+          <button id="remove-confirm" class="option-row" type="button"><span>Remove</span></button>
+        </div>
+        <p class="option-note">Only the downloaded copy on this PC is deleted. Nothing on the server changes, and your saves are not touched. You can download it again.</p>
         <footer class="console-legend" aria-label="Controls">
           <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
           <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>

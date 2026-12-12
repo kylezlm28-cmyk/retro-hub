@@ -94,6 +94,48 @@ pub fn remove_game(cache_root: &Path, game_id: i64) {
     }
 }
 
+/// "Remove from this device" (#79 slice 6, R2): delete one game's
+/// downloaded copy — its whole folder under the cache root — so
+/// it can be downloaded again later. This is the user-requested
+/// path, so unlike `remove_game` it proves containment first and
+/// reports refusals instead of deleting quietly:
+///
+/// - the id must be positive (server ids are), so the folder name
+///   is always plain digits, never a traversal;
+/// - the folder must resolve (no symlinks) to exactly
+///   `<cache root>/<id>`, a direct child of the canonical root;
+/// - the folder must carry our `.last_used` marker, like the
+///   eviction guards — an unrelated numeric folder a user kept
+///   in a custom cache root is never deleted;
+/// - a missing folder is already-removed, not an error.
+///
+/// Nothing outside the cache root is touched: saves and states
+/// live under the emulator's RetroArch folder, never here, and
+/// the function receives no other path. The caller gates a
+/// running emulator / active download before calling (main.rs).
+pub fn remove_cached_game(cache_root: &Path, game_id: i64) -> Result<(), String> {
+    if game_id <= 0 {
+        return Err(format!("invalid game id: {game_id}"));
+    }
+    let root =
+        fs::canonicalize(cache_root).map_err(|e| format!("cache folder is not available: {e}"))?;
+    let dir = root.join(game_id.to_string());
+    if !dir.exists() {
+        return Ok(());
+    }
+    let canonical =
+        fs::canonicalize(&dir).map_err(|e| format!("cannot check the cached game folder: {e}"))?;
+    if canonical != dir {
+        return Err(
+            "refusing to remove a folder that is not directly inside the cache folder".to_string(),
+        );
+    }
+    if !dir.join(LAST_USED_FILE).is_file() {
+        return Err("this folder was not put here by Retro Hub; leaving it alone".to_string());
+    }
+    fs::remove_dir_all(&dir).map_err(|e| format!("cannot remove the downloaded game copy: {e}"))
+}
+
 pub fn touch_last_used(cache_root: &Path, game_id: i64) {
     let dir = cache_root.join(game_id.to_string());
     if fs::create_dir_all(&dir).is_err() {
@@ -391,6 +433,106 @@ mod tests {
         assert!(!root.join("2").exists());
         assert!(user_dir.join("keep.txt").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// "Remove from this device" (#79 slice 6, R2): removes only
+    /// that game's marked cache folder. The game's saves/states
+    /// (kept under the RetroArch folder, simulated here as a
+    /// separate tree with the same stem) and every other game's
+    /// copy stay byte-identical.
+    #[test]
+    fn remove_cached_game_deletes_only_that_copy_and_never_saves() {
+        let root = temp_root("remove-device");
+        for id in [7_i64, 8] {
+            let dir = root.join(id.to_string());
+            fs::create_dir_all(dir.join("Game")).expect("game dir");
+            fs::write(dir.join("Game/disc.iso"), b"rom-bytes").expect("rom");
+            fs::write(dir.join(LAST_USED_FILE), "10").expect("marker");
+        }
+        // The RetroArch save tree for the same game stem.
+        let ra = temp_root("remove-device-saves");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::create_dir_all(ra.join("states")).expect("states dir");
+        fs::write(ra.join("saves/Game.srm"), b"save-progress").expect("srm");
+        fs::write(ra.join("states/Game.state.auto"), b"state-progress").expect("state");
+
+        remove_cached_game(&root, 7).expect("remove game 7 copy");
+
+        assert!(!root.join("7").exists(), "game 7 copy gone");
+        assert!(
+            root.join("8/Game/disc.iso").exists(),
+            "the other game's copy stays"
+        );
+        assert_eq!(
+            fs::read(ra.join("saves/Game.srm")).expect("srm after"),
+            b"save-progress",
+            "saves untouched"
+        );
+        assert_eq!(
+            fs::read(ra.join("states/Game.state.auto")).expect("state after"),
+            b"state-progress",
+            "states untouched"
+        );
+        // Idempotent: removing again is already-removed, not an error.
+        remove_cached_game(&root, 7).expect("second remove is a no-op");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&ra);
+    }
+
+    /// The refusal side of "Remove from this device": no invalid
+    /// id, no unmarked folder and no escape from the cache root
+    /// is ever deleted.
+    #[test]
+    fn remove_cached_game_refuses_invalid_unmarked_and_missing_root() {
+        let root = temp_root("remove-refuse");
+        // An unrelated numeric folder (no marker) must survive.
+        let user_dir = root.join("2024");
+        fs::create_dir_all(&user_dir).expect("user dir");
+        fs::write(user_dir.join("keep.txt"), b"keep").expect("keep");
+        assert!(
+            remove_cached_game(&root, 2024).is_err(),
+            "unmarked folder refused"
+        );
+        assert!(
+            user_dir.join("keep.txt").exists(),
+            "unmarked folder untouched"
+        );
+
+        for bad_id in [0_i64, -1, -2024] {
+            assert!(
+                remove_cached_game(&root, bad_id).is_err(),
+                "invalid id {bad_id} refused"
+            );
+        }
+        assert!(
+            remove_cached_game(&root.join("does-not-exist"), 7).is_err(),
+            "a missing cache root is an error, never a guess"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A symlinked cache folder must never be followed out of the
+    /// cache root. Unix-only (Windows symlink creation needs a
+    /// privilege the CI runner may not grant); the digit-only id
+    /// and marker checks above cover the portable cases.
+    #[cfg(unix)]
+    #[test]
+    fn remove_cached_game_refuses_a_symlinked_folder() {
+        let root = temp_root("remove-symlink");
+        let outside = temp_root("remove-symlink-outside");
+        fs::write(outside.join("keep.txt"), b"keep").expect("keep");
+        fs::write(outside.join(LAST_USED_FILE), "10").expect("marker");
+        std::os::unix::fs::symlink(&outside, root.join("9")).expect("symlink");
+        assert!(
+            remove_cached_game(&root, 9).is_err(),
+            "a folder resolving outside the cache root is refused"
+        );
+        assert!(
+            outside.join("keep.txt").exists(),
+            "outside folder untouched"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]
