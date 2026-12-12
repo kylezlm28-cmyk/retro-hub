@@ -73,6 +73,142 @@ pub enum Decision {
     ConflictRemote,
 }
 
+/// Play was stopped at the save-conflict dialog by the player
+/// cancelling: nothing was written or uploaded, and the game
+/// was not launched. The frontend recognises this marker and
+/// goes back to the shelf instead of showing a failure.
+pub const CONFLICT_CANCELLED: &str = "save conflict cancelled: game not started";
+
+/// The player's answer in the conflict dialog (issue #6, slice
+/// 2). Parsed from the frontend's plain string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictChoice {
+    Local,
+    Remote,
+    Latest,
+    Cancel,
+}
+
+pub fn parse_conflict_choice(text: &str) -> Result<ConflictChoice, String> {
+    match text {
+        "local" => Ok(ConflictChoice::Local),
+        "remote" => Ok(ConflictChoice::Remote),
+        "latest" => Ok(ConflictChoice::Latest),
+        "cancel" => Ok(ConflictChoice::Cancel),
+        other => Err(format!("unknown save conflict choice: {other}")),
+    }
+}
+
+/// Which side a choice plays with. "Latest" is the one-press
+/// shortcut: newest by timestamp, ties keep this PC's save (no
+/// silent overwrite of the local copy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedSide {
+    Local,
+    Remote,
+    Cancel,
+}
+
+pub fn resolve_choice(
+    choice: ConflictChoice,
+    local_newest_unix: i64,
+    remote_played_unix: i64,
+) -> ResolvedSide {
+    match choice {
+        ConflictChoice::Local => ResolvedSide::Local,
+        ConflictChoice::Remote => ResolvedSide::Remote,
+        ConflictChoice::Cancel => ResolvedSide::Cancel,
+        ConflictChoice::Latest => {
+            if local_newest_unix >= remote_played_unix {
+                ResolvedSide::Local
+            } else {
+                ResolvedSide::Remote
+            }
+        }
+    }
+}
+
+/// What the conflict dialog shows (issue #6, slice 2): both
+/// sides with the machine that saved them and when. Machine ids
+/// are random per install; the frontend shows this PC as such
+/// and shortens the other PC's id for display.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveConflictPrompt {
+    pub game_id: i64,
+    pub title: String,
+    pub local_machine_id: String,
+    pub local_played_unix: i64,
+    pub local_latest: bool,
+    pub remote_machine_id: String,
+    pub remote_version: i64,
+    pub remote_played_unix: i64,
+    pub remote_latest: bool,
+}
+
+struct PendingConflict {
+    tx: Option<tokio::sync::oneshot::Sender<ConflictChoice>>,
+}
+
+static PENDING_CONFLICT: std::sync::Mutex<Option<PendingConflict>> = std::sync::Mutex::new(None);
+
+fn pending_lock() -> std::sync::MutexGuard<'static, Option<PendingConflict>> {
+    PENDING_CONFLICT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Park the sender prepare() will await. A new prompt replaces
+/// any unanswered one; the old receiver then resolves as Cancel
+/// (its sender was dropped), so Play can never hang on a stale
+/// dialog.
+fn register_pending_conflict() -> tokio::sync::oneshot::Receiver<ConflictChoice> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    *pending_lock() = Some(PendingConflict { tx: Some(tx) });
+    rx
+}
+
+/// Answer the waiting prompt (the `resolve_save_conflict`
+/// command). Takes the sender out so a second answer fails
+/// plainly instead of racing the first.
+pub fn resolve_conflict(choice: ConflictChoice) -> Result<(), String> {
+    let tx = {
+        let mut pending = pending_lock();
+        pending
+            .as_mut()
+            .and_then(|p| p.tx.take())
+            .ok_or_else(|| "no save conflict is waiting".to_string())?
+    };
+    tx.send(choice)
+        .map_err(|_| "save conflict already answered".to_string())
+}
+
+/// How long Play waits for a conflict pick before resolving as
+/// Cancel. The dialog normally answers in seconds, but if the
+/// frontend listener never registered (or the dialog is lost),
+/// Play must not hang forever behind it: cancelling writes and
+/// uploads nothing and launches nothing, so timing out is the
+/// safe outcome.
+const CONFLICT_ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+
+async fn await_conflict_choice(
+    rx: tokio::sync::oneshot::Receiver<ConflictChoice>,
+    timeout: Duration,
+) -> ConflictChoice {
+    match tokio::time::timeout(timeout, rx).await {
+        Ok(Ok(choice)) => choice,
+        // Sender dropped (dialog gone, app exiting) or timeout:
+        // resolve as Cancel.
+        _ => ConflictChoice::Cancel,
+    }
+}
+
+async fn ask_conflict(app: &AppHandle, prompt: &SaveConflictPrompt) -> ConflictChoice {
+    let rx = register_pending_conflict();
+    let _ = app.emit("save-conflict", prompt.clone());
+    await_conflict_choice(rx, CONFLICT_ANSWER_TIMEOUT).await
+}
+
 /// The last server version this install synced with, persisted
 /// next to the other client state so the next launch can tell
 /// what changed where.
@@ -479,6 +615,27 @@ fn backup_local(
     copied
 }
 
+/// Back up this PC's save files and check the copy is complete:
+/// every candidate file that exists locally must have been
+/// copied. The remote save may only replace the local files
+/// after this passes (issue #6 slice 2 review); a failed or
+/// short backup stops the remote apply, because overwriting
+/// would lose the only copy of this PC's progress. No local
+/// files means nothing can be lost, so it passes.
+fn backup_complete(
+    backup_root: &Path,
+    game_id: i64,
+    machine_id: &str,
+    retroarch_dir: &Path,
+    target: &Path,
+) -> bool {
+    let expected = candidate_files(retroarch_dir, target)
+        .iter()
+        .filter(|(_, path)| path.is_file())
+        .count();
+    backup_local(backup_root, game_id, machine_id, retroarch_dir, target) >= expected
+}
+
 fn dir_total_bytes(dir: &Path) -> u64 {
     let mut total = 0u64;
     if let Ok(entries) = fs::read_dir(dir) {
@@ -715,10 +872,12 @@ fn state_path(state_dir: &Path, game_id: i64) -> PathBuf {
     state_dir.join(format!("{game_id}.json"))
 }
 
-/// Run before a RetroArch launch: download the latest server save
-/// when the local one is unchanged, or resolve a both sides
-/// changed conflict by keeping both copies and using the newest.
-/// Any network failure falls back to playing the local save.
+/// Run before a RetroArch launch: download the latest server
+/// save when the local one is unchanged, or, when both sides
+/// changed, stop and ask the player which save to play with
+/// (issue #6, slice 2: the dialog blocks Play; cancelling stops
+/// the launch with `CONFLICT_CANCELLED`). Any network failure
+/// falls back to playing the local save.
 #[allow(clippy::too_many_arguments)]
 pub async fn prepare(
     app: &AppHandle,
@@ -729,7 +888,7 @@ pub async fn prepare(
     target: &Path,
     state_dir: &Path,
     backup_root: &Path,
-) -> PendingUpload {
+) -> Result<PendingUpload, String> {
     let machine_id = ensure_machine_id(app, cfg);
     let sync_enabled = cfg.has_token();
     let path = state_path(state_dir, game_id);
@@ -747,7 +906,7 @@ pub async fn prepare(
         state_dir: state_dir.to_path_buf(),
     };
     if !sync_enabled {
-        return pending;
+        return Ok(pending);
     }
     let remote = match fetch_head(cfg, game_id).await {
         Ok(remote) => remote,
@@ -756,7 +915,7 @@ pub async fn prepare(
                 app,
                 &format!("Save sync is offline ({e}). Playing with this PC's save for {title}."),
             );
-            return pending;
+            return Ok(pending);
         }
     };
     match decide(&local, remote.as_ref(), base.as_ref()) {
@@ -781,7 +940,7 @@ pub async fn prepare(
                 // ours back on the next close.
                 pending.force_upload = !local.is_empty();
             }
-            pending
+            Ok(pending)
         }
         Decision::DownloadRemote => {
             let remote = remote.expect("decision needs a remote");
@@ -802,43 +961,81 @@ pub async fn prepare(
                     emit_notice(app, &format!("Could not download the latest save for {title} ({e}). Playing with this PC's save."));
                 }
             }
-            pending
+            Ok(pending)
         }
-        Decision::ConflictRemote => {
+        Decision::ConflictLocal | Decision::ConflictRemote => {
+            // Both sides changed (issue #6, slice 2): Play stops
+            // here until the player picks in the dialog. Nothing
+            // is written, backed up or uploaded until they do;
+            // cancelling returns the marker error and launches
+            // nothing. The copy not chosen stays kept either way:
+            // the other PC's save on the server, and this PC's in
+            // the capped local backups when the remote side wins.
             let remote = remote.expect("decision needs a remote");
-            backup_local(backup_root, game_id, &machine_id, retroarch_dir, target);
-            emit_notice(
-                app,
-                &format!("{title} was played on two PCs. Both saves are kept; using the newest one from the other PC."),
-            );
-            match download_all(cfg, &remote).await {
-                Ok(files) => match apply_remote_files(retroarch_dir, &files) {
-                    Ok(()) => {
-                        let state = SyncState::from_manifest(&remote);
-                        if let Err(e) = state.store(&path) {
-                            eprintln!("saves: {e}");
-                        }
-                        pending.before = snapshot(retroarch_dir, target);
-                    }
-                    Err(e) => {
-                        emit_notice(app, &format!("Could not store the newest save for {title} ({e}). Playing with this PC's save."));
-                        pending.force_upload = true;
-                    }
-                },
-                Err(e) => {
-                    emit_notice(app, &format!("Could not download the newest save for {title} ({e}). Playing with this PC's save."));
+            let local_newest = newest_unix(&local);
+            let prompt = SaveConflictPrompt {
+                game_id,
+                title: title.to_string(),
+                local_machine_id: machine_id.clone(),
+                local_played_unix: local_newest,
+                local_latest: local_newest >= remote.played_unix,
+                remote_machine_id: remote.machine_id.clone(),
+                remote_version: remote.version,
+                remote_played_unix: remote.played_unix,
+                remote_latest: remote.played_unix > local_newest,
+            };
+            let choice = ask_conflict(app, &prompt).await;
+            match resolve_choice(choice, local_newest, remote.played_unix) {
+                ResolvedSide::Cancel => Err(CONFLICT_CANCELLED.to_string()),
+                ResolvedSide::Local => {
+                    emit_notice(
+                        app,
+                        &format!("{title} was played on two PCs. Both saves are kept; using this PC's save."),
+                    );
                     pending.force_upload = true;
+                    Ok(pending)
+                }
+                ResolvedSide::Remote => {
+                    // The local copy is the only preservation of
+                    // this PC's progress once the remote files
+                    // land, so a failed/short backup stops here:
+                    // nothing is downloaded or applied, and the
+                    // game plays with this PC's save (uploaded on
+                    // close like the other failure fallbacks).
+                    if !backup_complete(backup_root, game_id, &machine_id, retroarch_dir, target) {
+                        emit_notice(
+                            app,
+                            &format!("Could not back up this PC's save for {title}. Playing with this PC's save."),
+                        );
+                        pending.force_upload = true;
+                        return Ok(pending);
+                    }
+                    emit_notice(
+                        app,
+                        &format!("{title} was played on two PCs. Both saves are kept; using the other PC's save."),
+                    );
+                    match download_all(cfg, &remote).await {
+                        Ok(files) => match apply_remote_files(retroarch_dir, &files) {
+                            Ok(()) => {
+                                let state = SyncState::from_manifest(&remote);
+                                if let Err(e) = state.store(&path) {
+                                    eprintln!("saves: {e}");
+                                }
+                                pending.before = snapshot(retroarch_dir, target);
+                            }
+                            Err(e) => {
+                                emit_notice(app, &format!("Could not store the other PC's save for {title} ({e}). Playing with this PC's save."));
+                                pending.force_upload = true;
+                            }
+                        },
+                        Err(e) => {
+                            emit_notice(app, &format!("Could not download the other PC's save for {title} ({e}). Playing with this PC's save."));
+                            pending.force_upload = true;
+                        }
+                    }
+                    Ok(pending)
                 }
             }
-            pending
-        }
-        Decision::ConflictLocal => {
-            emit_notice(
-                app,
-                &format!("{title} was played on two PCs. Both saves are kept; using this PC's newest save."),
-            );
-            pending.force_upload = true;
-            pending
         }
     }
 }
@@ -933,6 +1130,13 @@ pub fn spawn_close_watcher(app: AppHandle, pid: u32, pending: PendingUpload) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The pending-conflict registry is process-global: the two
+    // async registry tests must not interleave their answers.
+    fn registry_serial() -> &'static tokio::sync::Mutex<()> {
+        static SERIAL: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+        SERIAL.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
 
     struct Tmp(PathBuf);
 
@@ -1342,5 +1546,229 @@ mod tests {
         assert_eq!(removed, 1);
         assert!(!big_old.exists());
         assert!(just_written.join("game.srm").exists());
+    }
+
+    #[test]
+    fn resolve_choice_maps_every_pick() {
+        // Explicit picks win as-is.
+        assert_eq!(
+            resolve_choice(ConflictChoice::Local, 100, 900),
+            ResolvedSide::Local
+        );
+        assert_eq!(
+            resolve_choice(ConflictChoice::Remote, 900, 100),
+            ResolvedSide::Remote
+        );
+        assert_eq!(
+            resolve_choice(ConflictChoice::Cancel, 900, 100),
+            ResolvedSide::Cancel
+        );
+        // Latest: newest timestamp wins, ties keep this PC.
+        assert_eq!(
+            resolve_choice(ConflictChoice::Latest, 300, 200),
+            ResolvedSide::Local
+        );
+        assert_eq!(
+            resolve_choice(ConflictChoice::Latest, 100, 200),
+            ResolvedSide::Remote
+        );
+        assert_eq!(
+            resolve_choice(ConflictChoice::Latest, 200, 200),
+            ResolvedSide::Local
+        );
+    }
+
+    #[test]
+    fn parse_conflict_choice_accepts_only_the_four_picks() {
+        assert_eq!(parse_conflict_choice("local"), Ok(ConflictChoice::Local));
+        assert_eq!(parse_conflict_choice("remote"), Ok(ConflictChoice::Remote));
+        assert_eq!(parse_conflict_choice("latest"), Ok(ConflictChoice::Latest));
+        assert_eq!(parse_conflict_choice("cancel"), Ok(ConflictChoice::Cancel));
+        assert!(parse_conflict_choice("newest").is_err());
+        assert!(parse_conflict_choice("").is_err());
+        assert!(parse_conflict_choice("LOCAL").is_err());
+    }
+
+    #[tokio::test]
+    async fn pending_conflict_round_trips_each_choice() {
+        let _serial = registry_serial().lock().await;
+        for choice in [
+            ConflictChoice::Local,
+            ConflictChoice::Remote,
+            ConflictChoice::Latest,
+            ConflictChoice::Cancel,
+        ] {
+            let rx = register_pending_conflict();
+            resolve_conflict(choice).expect("resolve reaches the waiter");
+            assert_eq!(rx.await.expect("choice delivered"), choice);
+            // A second answer with nothing waiting fails plainly.
+            assert!(resolve_conflict(choice).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_conflict_leaves_everything_byte_identical() {
+        let _serial = registry_serial().lock().await;
+        // The cancel path of prepare() (issue #6, slice 2) at the
+        // seams it is made of: decide() sees a conflict, the
+        // player answers Cancel through the pending registry,
+        // and nothing on disk may move: local saves, the sync
+        // state file, and no backup folder appears (backups are
+        // only written once the remote side is actually chosen).
+        // The server copy is untouched by construction: no
+        // download or upload runs on this path.
+        let tmp = Tmp::new("conflict-cancel");
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::create_dir_all(ra.join("states")).expect("states dir");
+        fs::write(ra.join("saves/game.srm"), b"local-progress").expect("srm");
+        fs::write(ra.join("states/game.state"), b"local-state").expect("state");
+        set_mtime(&ra.join("saves/game.srm"), 300);
+        set_mtime(&ra.join("states/game.state"), 300);
+        let state_dir = tmp.0.join("sync-state");
+        fs::create_dir_all(&state_dir).expect("state dir");
+        let state_path = state_dir.join("7.json");
+        let base_state = base(&[("game.srm", "aaa")]);
+        base_state.store(&state_path).expect("store base");
+        let remote = manifest("mach-b", 2, 400, &[("game.srm", "bbb")]);
+        let local = snapshot(&ra, Path::new("game.sfc"));
+        assert_eq!(
+            decide(&local, Some(&remote), Some(&base_state)),
+            Decision::ConflictRemote,
+            "setup really is a both-sides conflict"
+        );
+        let before = tree_state(&tmp.0);
+        let state_bytes_before = fs::read(&state_path).expect("state bytes");
+
+        let rx = register_pending_conflict();
+        resolve_conflict(ConflictChoice::Cancel).expect("cancel reaches prepare");
+        let choice = rx.await.expect("choice delivered");
+        assert_eq!(
+            resolve_choice(choice, newest_unix(&local), remote.played_unix),
+            ResolvedSide::Cancel
+        );
+
+        assert_eq!(
+            tree_state(&tmp.0),
+            before,
+            "local files and mtimes unchanged"
+        );
+        assert_eq!(
+            fs::read(&state_path).expect("state bytes after"),
+            state_bytes_before,
+            "sync state was not rewritten"
+        );
+        assert!(
+            !tmp.0.join("backups").exists(),
+            "no backup is written before a choice is made"
+        );
+    }
+
+    #[test]
+    fn backup_local_copies_this_games_files_and_counts_them() {
+        let tmp = Tmp::new("backup-copy");
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::write(ra.join("saves/game.srm"), b"keep-me").expect("srm");
+        let root = tmp.0.join("backups");
+        assert_eq!(
+            backup_local(&root, 7, "mach-x", &ra, Path::new("game.sfc")),
+            1
+        );
+        let entries: Vec<_> = fs::read_dir(root.join("7"))
+            .expect("backup dir")
+            .flatten()
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            fs::read(entries[0].path().join("game.srm")).expect("copied"),
+            b"keep-me"
+        );
+        // The original stays put.
+        assert_eq!(
+            fs::read(ra.join("saves/game.srm")).expect("orig"),
+            b"keep-me"
+        );
+    }
+
+    /// Issue #6 slice 2 review: the remote save may only replace
+    /// the local files when the backup of this PC's save is
+    /// complete. A backup root that cannot be written copies
+    /// nothing, which must read as incomplete (the prepare path
+    /// then stops instead of applying the remote save); a full
+    /// copy of every local file reads as complete, and no local
+    /// files at all is trivially complete.
+    #[test]
+    fn backup_complete_gates_the_remote_apply_on_a_full_copy() {
+        let tmp = Tmp::new("backup-gate");
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::create_dir_all(ra.join("states")).expect("states dir");
+        fs::write(ra.join("saves/game.srm"), b"local-srm").expect("srm");
+        fs::write(ra.join("states/game.state"), b"local-state").expect("state");
+        let target = Path::new("game.sfc");
+        // Complete: both files copied.
+        assert!(backup_complete(
+            &tmp.0.join("backups"),
+            7,
+            "mach-x",
+            &ra,
+            target
+        ));
+        // Short/failed: the backup root is a regular file, so no
+        // copy can land (0 of 2) and the gate must refuse.
+        let root_file = tmp.0.join("backups-is-a-file");
+        fs::write(&root_file, b"not a dir").expect("root file");
+        assert!(
+            !backup_complete(&root_file, 7, "mach-x", &ra, target),
+            "a backup that copies fewer files than exist locally must not pass"
+        );
+        // The local files themselves are untouched either way.
+        assert_eq!(
+            fs::read(ra.join("saves/game.srm")).expect("srm after"),
+            b"local-srm"
+        );
+        assert_eq!(
+            fs::read(ra.join("states/game.state")).expect("state after"),
+            b"local-state"
+        );
+        // Nothing local to lose: trivially complete.
+        let empty_ra = tmp.0.join("retroarch-empty");
+        fs::create_dir_all(&empty_ra).expect("empty ra");
+        assert!(backup_complete(
+            &tmp.0.join("backups2"),
+            7,
+            "mach-x",
+            &empty_ra,
+            target
+        ));
+    }
+
+    /// Issue #6 slice 2 review: Play waits on the conflict
+    /// answer with a timeout, so a dialog that never answers
+    /// (listener never registered, dialog lost) resolves as
+    /// Cancel instead of blocking Play forever; a real answer
+    /// still arrives unchanged.
+    #[tokio::test]
+    async fn conflict_choice_times_out_to_cancel_and_delivers_answers() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<ConflictChoice>();
+        tx.send(ConflictChoice::Remote).expect("answer");
+        assert_eq!(
+            await_conflict_choice(rx, Duration::from_secs(60)).await,
+            ConflictChoice::Remote
+        );
+        let (_tx, rx) = tokio::sync::oneshot::channel::<ConflictChoice>();
+        assert_eq!(
+            await_conflict_choice(rx, Duration::from_millis(10)).await,
+            ConflictChoice::Cancel,
+            "an unanswered prompt times out to Cancel"
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel::<ConflictChoice>();
+        drop(tx);
+        assert_eq!(
+            await_conflict_choice(rx, Duration::from_secs(60)).await,
+            ConflictChoice::Cancel,
+            "a dropped sender resolves as Cancel"
+        );
     }
 }

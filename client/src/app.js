@@ -177,6 +177,8 @@ async function mockInvoke(cmd, args) {
     case "clear_download":
       mockDownloads = mockDownloads.filter((j) => j.gameId !== args.gameId);
       return null;
+    case "resolve_save_conflict":
+      return null;
     case "play_game": {
       const game = MOCK_GAMES.find((g) => g.id === args.gameId) || MOCK_GAMES[0];
       const total = game.size_bytes;
@@ -251,6 +253,12 @@ const downloadsSubEl = document.getElementById("downloads-sub");
 const downloadsEmptyEl = document.getElementById("downloads-empty");
 const downloadsErrorEl = document.getElementById("downloads-error");
 const optionsSheetEl = document.getElementById("options-sheet");
+const saveConflictEl = document.getElementById("save-conflict-dialog");
+const saveConflictSubEl = document.getElementById("save-conflict-sub");
+const conflictLocalMetaEl = document.getElementById("conflict-local-meta");
+const conflictRemoteMetaEl = document.getElementById("conflict-remote-meta");
+const conflictLatestMetaEl = document.getElementById("conflict-latest-meta");
+const saveConflictRows = [...saveConflictEl.querySelectorAll("[data-choice]")];
 const optionsMenuViewEl = document.getElementById("options-menu-view");
 const optionsSavesViewEl = document.getElementById("options-saves-view");
 const optionsInfoViewEl = document.getElementById("options-info-view");
@@ -2628,7 +2636,94 @@ syncRows();
 setDirty(false);
 
 
+// Save-conflict dialog (issue #6, slice 2): play_game waits in
+// Rust (saves::prepare) while this shows. Picking answers the
+// waiting prepare; cancelling (row, Esc or B) writes and
+// uploads nothing and does not launch. The copy not chosen is
+// kept (server version / local backups), enforced in Rust.
+let saveConflictOpen = false;
+// One pick in flight at a time: while its invoke is pending the
+// dialog stays up, so a second press cannot answer twice.
+let saveConflictAnswering = false;
+
+function saveConflictFocusable() {
+  return saveConflictRows;
+}
+
+function moveSaveConflictFocus(dir) {
+  playUiSound("move");
+  const items = saveConflictFocusable();
+  const next = RetroNav.menuRowAfter(items.indexOf(document.activeElement), dir, items.length);
+  if (next >= 0) items[next].focus();
+}
+
+function openSaveConflict(prompt) {
+  if (!prompt || saveConflictOpen) return;
+  // This modal owns Esc/B now: drop any back step queued
+  // during a screen transition (#108), or its replay when the
+  // transition ends would cancel this dialog unasked.
+  pendingBack = false;
+  saveConflictSubEl.textContent =
+    prompt.title + " was played on two PCs. Which save do you want to play with?";
+  conflictLocalMetaEl.textContent = saveDateText(prompt.localPlayedUnix);
+  const remoteMachine = prompt.remoteMachineId
+    ? "PC " + String(prompt.remoteMachineId).slice(0, 8)
+    : "the other PC";
+  conflictRemoteMetaEl.textContent =
+    [remoteMachine, saveDateText(prompt.remotePlayedUnix)].filter(Boolean).join(" · ");
+  conflictLatestMetaEl.textContent = prompt.localLatest
+    ? "This PC is newer"
+    : "The other PC is newer";
+  saveConflictEl.hidden = false;
+  saveConflictOpen = true;
+  // Default focus: the one-press latest pick.
+  const latest = saveConflictRows.find((b) => b.dataset.choice === "latest");
+  (latest || saveConflictRows[0]).focus();
+}
+
+function closeSaveConflict() {
+  if (!saveConflictOpen) return;
+  saveConflictOpen = false;
+  saveConflictAnswering = false;
+  saveConflictEl.hidden = true;
+  if (saveConflictEl.contains(document.activeElement)) document.activeElement.blur();
+}
+
+async function chooseSaveConflict(choice) {
+  if (!saveConflictOpen || saveConflictAnswering) return;
+  playUiSound(choice === "cancel" ? "back" : "confirm");
+  saveConflictAnswering = true;
+  try {
+    await invoke("resolve_save_conflict", { choice });
+  } catch (e) {
+    if (
+      String(e).includes("no save conflict is waiting") ||
+      String(e).includes("save conflict already answered")
+    ) {
+      // Rust already resolved the prompt (it timed out after
+      // 120s, or the pick landed another way): nothing is
+      // waiting any more, so this dialog is closed — keeping
+      // it open would trap every key behind it.
+      closeSaveConflict();
+      return;
+    }
+    // The pick never reached the waiting prepare: keep the
+    // dialog open so the player can pick again or cancel,
+    // instead of leaving Play blocked behind a closed dialog.
+    saveConflictAnswering = false;
+    setStatus("Could not send your save choice: " + e);
+    return;
+  }
+  // Close only once the choice actually reached Rust.
+  closeSaveConflict();
+}
+
+saveConflictRows.forEach((btn) => {
+  btn.addEventListener("click", () => void chooseSaveConflict(btn.dataset.choice));
+});
+
 function handleDirection(dir) {
+  if (saveConflictOpen) { moveSaveConflictFocus(dir); return; }
   if (downloadsOpen) { moveDownloadsFocus(dir); return; }
   if (optionsOpen) { moveOptionsFocus(dir); return; }
   if (letterSheetOpen) { moveLetterFocus(dir); return; }
@@ -2676,6 +2771,11 @@ function handleDirection(dir) {
 }
 
 function activateFocused() {
+  if (saveConflictOpen) {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    return;
+  }
   if (downloadsOpen) { void downloadsAction("primary"); return; }
   // Row handlers play their own sounds (also the mouse path),
   // like jumpToLetter below.
@@ -2712,6 +2812,9 @@ function activateFocused() {
 // B / Esc: one step out. Library -> systems; Settings, Profile -> where
 // they were opened; on the systems screen there is nothing further out.
 function goBack() {
+  // B on the conflict dialog is its Cancel row: nothing is
+  // written or uploaded and the game does not launch.
+  if (saveConflictOpen) { void chooseSaveConflict("cancel"); return; }
   if (downloadsOpen) { playUiSound("back"); closeDownloads(); return; }
   if (optionsOpen) { playUiSound("back"); optionsStepBack(); return; }
   if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }
@@ -2837,6 +2940,26 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if (saveConflictOpen) {
+    // Modal save-conflict dialog (issue #6 slice 2): arrows move,
+    // Enter clicks the focused row, Esc cancels (writes nothing,
+    // launches nothing), Tab traps. Everything else swallowed.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveSaveConflictFocus(dirs[event.key]);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const el = document.activeElement;
+      if (el && el.tagName === "BUTTON") el.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      void chooseSaveConflict("cancel");
+    } else if (event.key === "Tab") {
+      trapDialog(event, saveConflictFocusable());
+    }
+    return;
+  }
   if (optionsOpen) {
     // Modal options sheet (issue #105): arrows move between rows,
     // Enter clicks the focused row (Space keeps the native button
@@ -2952,7 +3075,7 @@ document.addEventListener("mousedown", () => noteInput("mouse"));
 let wheelAt = 0;
 document.addEventListener("wheel", (event) => {
   noteInput("mouse");
-  if (osk.open || cacheOpen || downloadsOpen || !isHome(currentScreen) || busy || playing) return;
+  if (osk.open || cacheOpen || downloadsOpen || saveConflictOpen || !isHome(currentScreen) || busy || playing) return;
   if (Math.abs(event.deltaY) < 4) return;
   const now = Date.now();
   if (now - wheelAt < 250) return;
@@ -3013,24 +3136,24 @@ function pollGamepad() {
     // Y opens Downloads on both home screens (#104); R (keyboard
     // only) is now the only refresh key. Y must not open
     // Downloads over the options sheet either (#105 QA).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen) {
       void openDownloads();
     }
     // LB / RB: the previous / next system. Inside a library that
     // switches shelf (#30: on the systems screen it moves the focus,
     // wrapping like the D-pad, so the legend can show it there too).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen) {
       if (currentScreen === "library") switchSystem(-1);
       else if (currentScreen === "systems") handleDirection("left");
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen) {
       if (currentScreen === "library") switchSystem(1);
       else if (currentScreen === "systems") handleDirection("right");
     }
     if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
       openLetterSheet();
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen && !optionsOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen) {
       if (cacheOpen) closeCache();
       // Modal launch view (#94 QA): Menu/Start must not open Settings
       // underneath it while the steps run or the failure waits.
@@ -3184,6 +3307,19 @@ async function play(gameId, title) {
   } catch (e) {
     musicGameSuspended = false;
     syncMusic();
+    if (String(e).includes("save conflict cancelled")) {
+      // The conflict ended without a pick — the player
+      // cancelled, or Rust resolved as Cancel after its answer
+      // timeout while this dialog was still open here. Close
+      // the dialog either way so keys are not trapped behind
+      // it: nothing was written or uploaded and the game must
+      // not launch. Back to the shelf with a plain line, no
+      // failure view.
+      closeSaveConflict();
+      hideLaunchView();
+      setStatus("Save conflict cancelled — " + title + " was not started. Both saves are kept.");
+      return;
+    }
     playError = { id: gameId, text: "Could not start: " + e };
     showLaunchFailure(
       currentGames.find((g) => g.id === gameId) || { id: gameId, title, system_id: "" },
@@ -3219,6 +3355,12 @@ if (listen) {
     setJob(pct, pct < 100
       ? "Downloading, " + formatSize(p.downloadedBytes) + " of " + formatSize(p.totalBytes)
       : "Checking the files");
+  }).catch(() => {});
+
+  // Save conflict (issue #6, slice 2): play_game is blocked in
+  // Rust waiting for the player's pick in this dialog.
+  listen("save-conflict", (event) => {
+    openSaveConflict(event.payload);
   }).catch(() => {});
 
   // Save sync notices (issue #6): plain text from the backend,

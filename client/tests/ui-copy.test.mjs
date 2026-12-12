@@ -373,7 +373,7 @@ test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", 
   // pad Y still never refreshes (#104: R is the only refresh).
   const openDl = js.slice(js.indexOf("async function openDownloads()"), js.indexOf("function closeDownloads()"));
   assert.ok(openDl.includes("optionsOpen"), "openDownloads refuses over the options sheet");
-  assert.ok(js.includes("!downloadsOpen && !optionsOpen) {\n      void openDownloads();"), "pad Y excludes the open sheet");
+  assert.ok(js.includes("!downloadsOpen && !optionsOpen && !saveConflictOpen) {\n      void openDownloads();"), "pad Y excludes the open sheet and the save-conflict dialog (#6 slice 2)");
   assert.ok(!/buttons, 3\)[^\n]*\n\s*refreshGames\(\)/.test(js), "pad Y does not refresh");
   // Save sizes read in KB/MB, not raw bytes (#105 QA Low).
   assert.ok(js.includes('if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";'), "formatSize has the KB tier");
@@ -437,7 +437,6 @@ test("OSK legend: adaptive Done glyphs and the Space keycap (#81, #108)", () => 
   assert.ok(js.includes("oskSpaceHintEl.hidden = input.type === \"number\" || input.dataset.osk === \"code\""), "Space hint hides where spaces are stripped");
 });
 
-
 test("game cover tiles show the whole art, backdrop stays full-bleed (#116)", () => {
   assert.ok(css.includes(".box img {"), "shelf tile rule present");
   const boxImg = css.slice(css.indexOf(".box img {"), css.indexOf(".box.trim img {"));
@@ -446,4 +445,56 @@ test("game cover tiles show the whole art, backdrop stays full-bleed (#116)", ()
   assert.ok(launchImg.includes("object-fit: contain;"), "launch cover letterboxes too");
   const bgImg = css.slice(css.indexOf(".bg-layer img {"), css.indexOf(".bg-layer img {") + 300);
   assert.ok(bgImg.includes("object-fit: cover;"), "backdrop stays full-bleed on purpose");
+});
+
+test("save-conflict dialog blocks Play and rides the central movers (#6 slice 2)", () => {
+  assert.ok(html.includes('id="save-conflict-dialog"'), "dialog exists");
+  for (const choice of ["local", "remote", "latest", "cancel"]) {
+    assert.ok(html.includes(`data-choice="${choice}"`), `row for ${choice}`);
+  }
+  assert.ok(html.includes("Cancel — do not start the game"), "cancel row wording");
+  assert.ok(js.includes('listen("save-conflict"'), "dialog opens from the Rust event");
+  assert.ok(js.includes('invoke("resolve_save_conflict", { choice })'), "pick answers the waiting prepare");
+  assert.ok(js.includes('if (saveConflictOpen) { moveSaveConflictFocus(dir); return; }'), "pad/keys move through handleDirection");
+  assert.ok(js.includes("void chooseSaveConflict(\"cancel\")"), "B/Esc cancels through goBack/keydown");
+  assert.ok(js.includes('String(e).includes("save conflict cancelled")'), "play() recognises the cancel marker");
+  assert.ok(js.includes("hideLaunchView();"), "cancel hides the launch view instead of showing failure");
+  assert.ok(js.includes("was not started. Both saves are kept."), "cancel status line is plain");
+  // The dialog closes only after the pick reached Rust: closing
+  // first would strand Play if the invoke rejects.
+  const choose = js.slice(
+    js.indexOf("async function chooseSaveConflict"),
+    js.indexOf("saveConflictRows.forEach"),
+  );
+  assert.ok(choose.length > 0, "chooseSaveConflict found");
+  assert.ok(
+    choose.indexOf('await invoke("resolve_save_conflict"') <
+      choose.lastIndexOf("closeSaveConflict();"),
+    "close happens after the awaited pick, not before",
+  );
+  assert.ok(choose.includes("saveConflictAnswering = false;"), "a failed pick re-arms the dialog");
+  // A pick that arrives after Rust already resolved (its 120s
+  // timeout, say) gets "no save conflict is waiting": that must
+  // close the dialog, not leave keys trapped behind it.
+  assert.ok(choose.includes('includes("no save conflict is waiting")'), "late pick recognises the closed prompt");
+  // Opening the dialog drops a queued transition Esc (#108), so
+  // its replay cannot cancel the dialog unasked.
+  const openConflict = js.slice(js.indexOf("function openSaveConflict"), js.indexOf("function closeSaveConflict"));
+  assert.ok(openConflict.includes("pendingBack = false;"), "queued back cleared when the dialog opens");
+  assert.ok(choose.split("closeSaveConflict();").length >= 3, "late-pick branch closes the dialog too");
+  // play()'s cancelled branch closes the dialog as well, so a
+  // Rust-side timeout cancel cannot strand it open either.
+  const cancelBranch = js.slice(
+    js.indexOf('String(e).includes("save conflict cancelled")'),
+    js.indexOf("playError = {"),
+  );
+  assert.ok(cancelBranch.includes("closeSaveConflict();"), "cancelled branch closes the dialog");
+  assert.ok(
+    cancelBranch.indexOf("closeSaveConflict();") < cancelBranch.indexOf("hideLaunchView();"),
+    "dialog closes before the launch view hides",
+  );
+  // Kept-copy wording matches where each copy really lives: the
+  // other PC's on the server, this PC's in the local backups.
+  assert.ok(html.includes("an unpicked save from the other PC stays on the server"), "kept-copy wording");
+  assert.ok(!html.includes("stays on the server and in this PC's backups"), "old both-places wording gone");
 });
