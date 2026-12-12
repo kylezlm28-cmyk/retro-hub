@@ -65,7 +65,7 @@ fn lock() -> MutexGuard<'static, Vec<Job>> {
     JOBS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn find_mut<'a>(jobs: &'a mut [Job], game_id: i64) -> Option<&'a mut Job> {
+fn find_mut(jobs: &mut [Job], game_id: i64) -> Option<&mut Job> {
     jobs.iter_mut().find(|job| job.view.game_id == game_id)
 }
 
