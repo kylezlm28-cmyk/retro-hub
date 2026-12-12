@@ -85,6 +85,69 @@ signed in afterwards, and any unused setup code stops working.
 Whoever can run commands on the server PC can reset the password —
 treat shell access to that PC as the master key.
 
+## Admin over HTTPS with Tailscale Serve (recommended before any write feature)
+
+The admin password and sign-in session travel in plain text over
+the home network at the LAN address. That is tolerable for the
+read-only admin today, but write powers (uploads, covers, BIOS,
+devices) must not ship until the admin is reached over an
+encrypted path. Tailscale Serve is already installed on this
+server: it puts a proper `https://` name (valid certificate, no
+browser warnings) in front of a local port, reachable only from
+devices signed into Caio's tailnet.
+
+The server supports the split this needs. With the service
+started with `RETRO_HUB_ADMIN_ADDR=127.0.0.1:3012`, the admin
+moves to its own loopback-only port (`3012` here): the main LAN
+port then refuses every `/admin` route (plain "not found"), so a
+spoofed Host arriving through the LAN TCP relay reaches nothing,
+while the Windows client API on the LAN port keeps working
+exactly as today. The address must be a loopback IP; the server
+refuses to start on anything else. Unset, everything stays on
+the one port as before.
+
+Owner steps (a technician can do these; nothing here is run by
+this change):
+
+1. Set `RETRO_HUB_ADMIN_ADDR=127.0.0.1:3012` in the service
+   environment and restart the service. Check: the LAN address
+   no longer answers `/admin`, and `http://127.0.0.1:3012/admin`
+   on the server PC itself redirects to sign-in.
+2. Add the tailnet name to `RETRO_HUB_ADMIN_HOSTS` (for this
+   server: `homeserver.tail2d81db.ts.net`) and restart. Remove
+   the LAN proxy address from that list once the HTTPS name
+   works, so the plain LAN address is refused even on the
+   loopback admin port.
+3. Point Tailscale Serve at the admin port:
+   `tailscale serve --bg --https=443 http://127.0.0.1:3012`,
+   then confirm with `tailscale serve status` that the HTTPS
+   name proxies to `127.0.0.1:3012`.
+4. From a tailnet device, open
+   `https://homeserver.tail2d81db.ts.net/` (no port needed) and
+   sign in. The sign-in cookie is marked `Secure` (browser sends
+   it only over HTTPS) — the server trusts the "arrived over
+   HTTPS" note only when it comes from the loopback proxy path,
+   and a LAN device forging that note does not get the flag.
+
+**Never use `tailscale funnel`.** Funnel publishes the port to
+the whole internet; Serve keeps it inside the tailnet. That is
+the entire point.
+
+Rollback: remove `RETRO_HUB_ADMIN_ADDR` (and the tailnet name
+from `RETRO_HUB_ADMIN_HOSTS`) from the service environment and
+restart — the admin answers on the LAN port again, as today —
+and remove the Serve entry (`tailscale serve status` shows what
+exists; note `tailscale serve reset` removes *all* serves on
+this server, including unrelated ones, so prefer removing just
+the admin handler).
+
+One thing this does **not** encrypt: the Windows client still
+talks to the LAN address in plain HTTP, pairing token included,
+because the client API stays on the LAN port unchanged. Anyone
+on the home network could in principle watch that token cross.
+Encrypting the client is a separate future decision; keep the
+home network trusted until then.
+
 ## Good to know
 
 - Changing the password from the web page is not offered yet; use the

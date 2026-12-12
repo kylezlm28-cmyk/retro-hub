@@ -405,14 +405,58 @@ async fn create_session(pool: &SqlitePool) -> Result<(String, String), String> {
     Ok((token, csrf))
 }
 
-fn session_cookie(token: &str) -> String {
+fn session_cookie(token: &str, secure: bool) -> String {
     format!(
-        "{COOKIE_NAME}={token}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL_SECS}"
+        "{COOKIE_NAME}={token}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL_SECS}{}",
+        if secure { "; Secure" } else { "" }
     )
 }
 
-fn clear_cookie() -> String {
-    format!("{COOKIE_NAME}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0")
+fn clear_cookie(secure: bool) -> String {
+    format!(
+        "{COOKIE_NAME}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+/// True only when the request arrived over HTTPS as told by a
+/// loopback proxy (Tailscale Serve terminates HTTPS and
+/// forwards to 127.0.0.1 with X-Forwarded-Proto). The peer
+/// must be loopback: a direct LAN client forging the header
+/// gets no `Secure` cookie. Callers gate this behind the Host
+/// allowlist and Origin checks, which run first.
+pub fn forwarded_https(peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> bool {
+    let Some(peer) = peer else { return false };
+    if !peer.ip().is_loopback() {
+        return false;
+    }
+    if let Some(v) = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+    {
+        if v.split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .eq_ignore_ascii_case("https")
+        {
+            return true;
+        }
+    }
+    if let Some(v) = headers.get("forwarded").and_then(|v| v.to_str().ok()) {
+        for part in v.split(';') {
+            let part = part.trim();
+            if let Some(proto) = part
+                .strip_prefix("proto=")
+                .or_else(|| part.strip_prefix("Proto="))
+            {
+                if proto.trim().trim_matches('"').eq_ignore_ascii_case("https") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn cookie_token(headers: &HeaderMap) -> Option<String> {
@@ -478,11 +522,54 @@ fn host_name(host: &str) -> String {
     }
 }
 
+/// Compare an Origin authority with the Host header, treating
+/// the scheme's default port as omitted: behind Tailscale
+/// Serve the browser sends `https://name` (no port) while the
+/// forwarded Host may spell `name:443`. Non-default ports
+/// must still match exactly.
+fn strip_default_port<'a>(scheme: &str, authority: &'a str) -> &'a str {
+    if scheme == "https" {
+        authority.strip_suffix(":443").unwrap_or(authority)
+    } else if scheme == "http" {
+        authority.strip_suffix(":80").unwrap_or(authority)
+    } else {
+        authority
+    }
+}
+
+fn origin_authority_matches(scheme: &str, authority: &str, host: &str) -> bool {
+    authority == host || strip_default_port(scheme, authority) == strip_default_port(scheme, host)
+}
+
+/// Peer address captured by `capture_peer` (always present
+/// once that middleware wraps the app; `None` under bare test
+/// routers). Handlers read it to decide cookie `Secure`.
+#[derive(Clone, Copy)]
+pub struct PeerAddr(pub Option<std::net::SocketAddr>);
+
+/// Outermost middleware: copy the TCP peer (from axum's
+/// ConnectInfo, present when serving via
+/// `into_make_service_with_connect_info`) into an extension
+/// every handler can extract.
+pub async fn capture_peer(mut req: Request<Body>, next: Next) -> Response<Body> {
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0);
+    req.extensions_mut().insert(PeerAddr(peer));
+    next.run(req).await
+}
+
 /// Origin (when present) must name this Host, and
 /// Sec-Fetch-Site (when present) must be same-origin/none.
 fn browser_post_ok(headers: &HeaderMap) -> bool {
     if let Some(origin) = headers.get(header::ORIGIN) {
         let origin = origin.to_str().unwrap_or("");
+        let scheme = origin
+            .split("://")
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
         let authority = origin
             .split("://")
             .nth(1)
@@ -496,7 +583,7 @@ fn browser_post_ok(headers: &HeaderMap) -> bool {
             .and_then(|h| h.to_str().ok())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if authority.is_empty() || authority != host {
+        if authority.is_empty() || !origin_authority_matches(&scheme, &authority, &host) {
             return false;
         }
     }
@@ -596,7 +683,7 @@ async fn argon_permit(state: &crate::AppState) -> Option<tokio::sync::OwnedSemap
     state.admin.argon_permits.clone().try_acquire_owned().ok()
 }
 
-fn auth_response(token: &str, csrf: &str) -> Response<Body> {
+fn auth_response(token: &str, csrf: &str, secure: bool) -> Response<Body> {
     let mut resp = Json(LoginResponse {
         ok: true,
         csrf: csrf.to_string(),
@@ -604,7 +691,7 @@ fn auth_response(token: &str, csrf: &str) -> Response<Body> {
     .into_response();
     resp.headers_mut().insert(
         header::SET_COOKIE,
-        header::HeaderValue::from_str(&session_cookie(token)).expect("cookie value"),
+        header::HeaderValue::from_str(&session_cookie(token, secure)).expect("cookie value"),
     );
     // Double-submit CSRF cookie (JS-readable): the web UI sends
     // it back as the x-admin-csrf header on POSTs such as logout.
@@ -612,7 +699,8 @@ fn auth_response(token: &str, csrf: &str) -> Response<Body> {
     resp.headers_mut().append(
         header::SET_COOKIE,
         header::HeaderValue::from_str(&format!(
-            "rh_admin_csrf={csrf}; Path=/admin; SameSite=Strict"
+            "rh_admin_csrf={csrf}; Path=/admin; SameSite=Strict{}",
+            if secure { "; Secure" } else { "" }
         ))
         .expect("cookie value"),
     );
@@ -626,6 +714,7 @@ fn auth_response(token: &str, csrf: &str) -> Response<Body> {
 /// POST /admin/api/login — global backoff first, hashing last.
 pub async fn login(
     State(state): State<crate::AppState>,
+    Extension(peer): Extension<PeerAddr>,
     headers: HeaderMap,
     Json(body): Json<PasswordBody>,
 ) -> Response<Body> {
@@ -672,8 +761,9 @@ pub async fn login(
         .lock()
         .expect("backoff lock")
         .record_success();
+    let secure = forwarded_https(peer.0, &headers);
     match create_session(&state.pool).await {
-        Ok((token, csrf)) => auth_response(&token, &csrf),
+        Ok((token, csrf)) => auth_response(&token, &csrf, secure),
         Err(e) => {
             eprintln!("session create failed: {e}");
             json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
@@ -684,6 +774,7 @@ pub async fn login(
 /// POST /admin/api/setup — only while no password exists.
 pub async fn setup(
     State(state): State<crate::AppState>,
+    Extension(peer): Extension<PeerAddr>,
     headers: HeaderMap,
     Json(body): Json<PasswordBody>,
 ) -> Response<Body> {
@@ -732,8 +823,9 @@ pub async fn setup(
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
     }
     let _ = std::fs::remove_file(setup_code_path(&state.admin.data_dir));
+    let secure = forwarded_https(peer.0, &headers);
     match create_session(&state.pool).await {
-        Ok((token, csrf)) => auth_response(&token, &csrf),
+        Ok((token, csrf)) => auth_response(&token, &csrf, secure),
         Err(e) => {
             eprintln!("session create failed: {e}");
             json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
@@ -744,6 +836,7 @@ pub async fn setup(
 /// POST /admin/api/logout — CSRF required, POST only (no GET route).
 pub async fn logout(
     State(state): State<crate::AppState>,
+    Extension(peer): Extension<PeerAddr>,
     headers: HeaderMap,
     Extension(sess): Extension<SessionInfo>,
 ) -> Response<Body> {
@@ -774,13 +867,18 @@ pub async fn logout(
         .execute(&state.pool)
         .await;
     let mut resp = Json(serde_json::json!({ "ok": true })).into_response();
+    let secure = forwarded_https(peer.0, &headers);
     resp.headers_mut().insert(
         header::SET_COOKIE,
-        header::HeaderValue::from_str(&clear_cookie()).expect("cookie value"),
+        header::HeaderValue::from_str(&clear_cookie(secure)).expect("cookie value"),
     );
     resp.headers_mut().append(
         header::SET_COOKIE,
-        header::HeaderValue::from_static("rh_admin_csrf=; Path=/admin; SameSite=Strict; Max-Age=0"),
+        header::HeaderValue::from_str(&format!(
+            "rh_admin_csrf=; Path=/admin; SameSite=Strict; Max-Age=0{}",
+            if secure { "; Secure" } else { "" }
+        ))
+        .expect("cookie value"),
     );
     resp.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -870,7 +968,7 @@ mod tests {
             keyless: Arc::new(crate::keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Arc::new(AdminAuthState {
-                hosts: hosts_from_env(Some("192.0.2.10:8080")),
+                hosts: hosts_from_env(Some("192.0.2.10:8080,homeserver.tail2d81db.ts.net")),
                 // Tests pass one temp dir as both library root
                 // (unused by auth) and writable data dir.
                 data_dir,
@@ -886,6 +984,17 @@ mod tests {
         headers: &[(&str, &str)],
         body: &str,
     ) -> (SC, HeaderMap, String) {
+        call_peer(app, method, uri, headers, body, None).await
+    }
+
+    async fn call_peer(
+        app: &axum::Router,
+        method: Method,
+        uri: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+        peer: Option<std::net::SocketAddr>,
+    ) -> (SC, HeaderMap, String) {
         let mut req = Request::builder().method(method).uri(uri);
         if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
             req = req.header("host", "127.0.0.1");
@@ -896,7 +1005,11 @@ mod tests {
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
-        let req = req.body(Body::from(body.to_string())).expect("request");
+        let mut req = req.body(Body::from(body.to_string())).expect("request");
+        if let Some(peer) = peer {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(peer));
+        }
         let resp = app.clone().oneshot(req).await.expect("response");
         let status = resp.status();
         let hdrs = resp.headers().clone();
@@ -1381,5 +1494,185 @@ mod tests {
             "generate a real code in the data dir"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn hdrs_with(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(
+                axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                axum::http::HeaderValue::from_str(v).unwrap(),
+            );
+        }
+        h
+    }
+
+    #[test]
+    fn forwarded_https_trusts_loopback_peers_only() {
+        let loopback: std::net::SocketAddr = "127.0.0.1:44321".parse().unwrap();
+        let lan: std::net::SocketAddr = "192.168.2.50:44321".parse().unwrap();
+        let https = hdrs_with(&[("x-forwarded-proto", "https")]);
+        assert!(
+            forwarded_https(Some(loopback), &https),
+            "loopback proxy + https"
+        );
+        assert!(
+            !forwarded_https(Some(lan), &https),
+            "LAN peer cannot forge it"
+        );
+        assert!(!forwarded_https(None, &https), "unknown peer never trusted");
+        assert!(
+            !forwarded_https(Some(loopback), &hdrs_with(&[("x-forwarded-proto", "http")])),
+            "loopback + http stays plain"
+        );
+        assert!(
+            forwarded_https(
+                Some(loopback),
+                &hdrs_with(&[("x-forwarded-proto", "https, http")])
+            ),
+            "first forwarded value wins"
+        );
+        assert!(forwarded_https(
+            Some(loopback),
+            &hdrs_with(&[("forwarded", "for=127.0.0.1;proto=https")])
+        ));
+    }
+
+    #[test]
+    fn origin_matching_tolerates_only_the_default_port() {
+        assert!(origin_authority_matches(
+            "https",
+            "homeserver.tail2d81db.ts.net",
+            "homeserver.tail2d81db.ts.net:443"
+        ));
+        assert!(origin_authority_matches(
+            "https",
+            "homeserver.tail2d81db.ts.net:443",
+            "homeserver.tail2d81db.ts.net"
+        ));
+        assert!(!origin_authority_matches(
+            "https",
+            "homeserver.tail2d81db.ts.net",
+            "homeserver.tail2d81db.ts.net:8443"
+        ));
+        assert!(!origin_authority_matches(
+            "https",
+            "evil.example",
+            "homeserver.tail2d81db.ts.net"
+        ));
+        assert!(origin_authority_matches(
+            "http",
+            "192.168.2.4",
+            "192.168.2.4:80"
+        ));
+    }
+
+    /// Issue #130 (1)+(2): behind Tailscale Serve (loopback
+    /// peer, X-Forwarded-Proto: https, Host with :443, Origin
+    /// without) setup, login and logout all pass the Origin
+    /// check and the cookies carry Secure. A LAN peer forging
+    /// the same header gets a plain (non-Secure) cookie.
+    #[tokio::test]
+    async fn https_tailnet_flow_gets_secure_cookies_lan_forgery_does_not() {
+        let pool = test_pool().await;
+        let root = test_root("https");
+        let app = test_app(pool.clone(), root.clone());
+        let code_path = ensure_setup_code(&pool, &root).await.expect("setup code");
+        let code = std::fs::read_to_string(&code_path)
+            .unwrap()
+            .trim()
+            .to_string();
+        let loopback: std::net::SocketAddr = "127.0.0.1:54321".parse().unwrap();
+        let tailnet_hdrs: [(&str, &str); 3] = [
+            ("host", "homeserver.tail2d81db.ts.net:443"),
+            ("origin", "https://homeserver.tail2d81db.ts.net"),
+            ("x-forwarded-proto", "https"),
+        ];
+        // Setup over the tailnet origin.
+        let (st, hdrs, body) = call_peer(
+            &app,
+            Method::POST,
+            "/admin/api/setup",
+            &tailnet_hdrs,
+            &format!(r#"{{"code":"{code}","password":"long enough password"}}"#),
+            Some(loopback),
+        )
+        .await;
+        assert_eq!(st, SC::OK, "setup via https tailnet origin: {body}");
+        let raw = hdrs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+        assert!(raw.contains("; Secure"), "setup cookie Secure: {raw}");
+        // Login over the same origin.
+        let (st, hdrs, body) = call_peer(
+            &app,
+            Method::POST,
+            "/admin/api/login",
+            &tailnet_hdrs,
+            r#"{"password":"long enough password"}"#,
+            Some(loopback),
+        )
+        .await;
+        assert_eq!(st, SC::OK, "login via https tailnet origin: {body}");
+        let raw = hdrs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+        assert!(raw.contains("; Secure"), "login cookie Secure: {raw}");
+        let cookie = cookie_pair(&hdrs);
+        let csrf: String = serde_json::from_str::<serde_json::Value>(&body).unwrap()["csrf"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Logout over the same origin clears with Secure too.
+        let mut logout_hdrs: Vec<(&str, &str)> = tailnet_hdrs.to_vec();
+        let both = format!("{cookie}; rh_admin_csrf={csrf}");
+        logout_hdrs.push(("cookie", &both));
+        let (st, hdrs, body) = call_peer(
+            &app,
+            Method::POST,
+            "/admin/api/logout",
+            &logout_hdrs,
+            "",
+            Some(loopback),
+        )
+        .await;
+        assert_eq!(st, SC::OK, "logout via https tailnet origin: {body}");
+        let raw = hdrs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+        assert!(raw.contains("; Secure"), "clear cookie Secure: {raw}");
+        // Forgery: a LAN peer with the same forwarded header
+        // still signs in, but never earns the Secure flag.
+        let lan: std::net::SocketAddr = "192.168.2.50:12345".parse().unwrap();
+        let (st, hdrs, body) = call_peer(
+            &app,
+            Method::POST,
+            "/admin/api/login",
+            &[
+                ("host", "127.0.0.1"),
+                ("origin", "http://127.0.0.1"),
+                ("x-forwarded-proto", "https"),
+            ],
+            r#"{"password":"long enough password"}"#,
+            Some(lan),
+        )
+        .await;
+        assert_eq!(st, SC::OK, "LAN login itself works: {body}");
+        let raw = hdrs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+        assert!(
+            !raw.contains("; Secure"),
+            "LAN-forged proto must not set Secure: {raw}"
+        );
+        // Loopback without the forwarded header stays plain.
+        let (st, hdrs, _) = call_peer(
+            &app,
+            Method::POST,
+            "/admin/api/login",
+            &[("host", "127.0.0.1")],
+            r#"{"password":"long enough password"}"#,
+            Some(loopback),
+        )
+        .await;
+        assert_eq!(st, SC::OK);
+        let raw = hdrs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+        assert!(
+            !raw.contains("; Secure"),
+            "plain loopback stays plain: {raw}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
