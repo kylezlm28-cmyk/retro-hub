@@ -1025,9 +1025,18 @@ pub async fn restore_version(
         let played = newest_unix(&after).max(now_unix());
         match upload_version(cfg, machine_id, game_id, &upload_files, played).await {
             Ok(response) => {
-                let state = SyncState::from_manifest(&response.committed);
-                if let Err(e) = state.store(&state_path(state_dir, game_id)) {
-                    eprintln!("saves: {e}");
+                // Only a latest commit becomes the sync base
+                // (#136 QA Low): storing a kept-but-not-latest
+                // copy would make the next Play see local == base
+                // and silently download the head over the just-
+                // restored save. Keeping the pre-restore base
+                // makes both sides look changed, so Play asks
+                // through the conflict dialog instead.
+                if response.is_latest {
+                    let state = SyncState::from_manifest(&response.committed);
+                    if let Err(e) = state.store(&state_path(state_dir, game_id)) {
+                        eprintln!("saves: {e}");
+                    }
                 }
                 outcome.uploaded = true;
                 outcome.is_latest = response.is_latest;
@@ -1452,6 +1461,37 @@ mod tests {
         assert_eq!(
             decide(&snap(&[("game.srm", "ccc", 200)]), Some(&remote), Some(&b)),
             Decision::ConflictLocal
+        );
+    }
+
+    #[test]
+    fn restore_not_latest_keeps_pre_restore_base_so_next_play_asks() {
+        // #136 QA Low: a restore whose commit is kept but not
+        // latest must not become the sync base. With the
+        // pre-restore base kept, the restored local save counts
+        // as changed on both sides and Play asks (a Conflict
+        // decision) instead of silently downloading the head.
+        let restored_local = snap(&[("game.srm", "ccc", 300)]);
+        let remote = manifest("mach-b", 2, 200, &[("game.srm", "bbb")]);
+        assert_eq!(
+            decide(
+                &restored_local,
+                Some(&remote),
+                Some(&base(&[("game.srm", "aaa")]))
+            ),
+            Decision::ConflictLocal,
+            "pre-restore base kept: both sides changed, Play asks"
+        );
+        // The bug being fixed, for contrast: had the not-latest
+        // commit been stored as base, local == base would choose
+        // DownloadRemote and silently replace the restored save.
+        assert_eq!(
+            decide(
+                &restored_local,
+                Some(&remote),
+                Some(&base(&[("game.srm", "ccc")]))
+            ),
+            Decision::DownloadRemote
         );
     }
 
