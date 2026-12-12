@@ -764,6 +764,31 @@ async fn download_all(
     cfg: &ClientConfig,
     manifest: &SaveManifest,
 ) -> Result<Vec<(SaveFileInfo, Vec<u8>)>, String> {
+    let base = saves_url(cfg, manifest.game_id);
+    download_with(cfg, manifest, |index| format!("{base}/latest/{index}")).await
+}
+
+/// Download the files of one exact kept version (history/restore,
+/// issue #6): same caps and verification as `download_all`, with
+/// the version addressed by machine + version instead of latest.
+async fn download_version_files(
+    cfg: &ClientConfig,
+    manifest: &SaveManifest,
+) -> Result<Vec<(SaveFileInfo, Vec<u8>)>, String> {
+    let base = saves_url(cfg, manifest.game_id);
+    let machine = &manifest.machine_id;
+    let version = manifest.version;
+    download_with(cfg, manifest, |index| {
+        format!("{base}/versions/{machine}/{version}/{index}")
+    })
+    .await
+}
+
+async fn download_with<F: Fn(usize) -> String>(
+    cfg: &ClientConfig,
+    manifest: &SaveManifest,
+    url_for: F,
+) -> Result<Vec<(SaveFileInfo, Vec<u8>)>, String> {
     let client = http_client()?;
     let mut out = Vec::new();
     for (index, info) in manifest.files.iter().enumerate() {
@@ -774,7 +799,7 @@ async fn download_all(
         if info.size_bytes > MAX_FILE_BYTES {
             return Err(format!("save {} is too large to download", info.name));
         }
-        let url = format!("{}/latest/{index}", saves_url(cfg, manifest.game_id));
+        let url = url_for(index);
         let mut response = client
             .get(&url)
             .bearer_auth(&cfg.token)
@@ -866,6 +891,153 @@ async fn upload_version(
         .json::<SaveCommitResponse>()
         .await
         .map_err(|e| format!("bad answer from server ({e})"))
+}
+
+/// Every kept server version of a game (issue #6 history slice),
+/// newest first. Errors plainly when the server cannot be
+/// reached, so the UI can say so instead of showing an empty
+/// history that looks like "no saves yet".
+async fn fetch_versions(cfg: &ClientConfig, game_id: i64) -> Result<Vec<SaveManifest>, String> {
+    let response = http_client_short()?
+        .get(format!("{}/versions", saves_url(cfg, game_id)))
+        .bearer_auth(&cfg.token)
+        .send()
+        .await
+        .map_err(|e| format!("server unreachable ({e})"))?;
+    if !response.status().is_success() {
+        return Err(format!("server answered {}", response.status()));
+    }
+    response
+        .json::<Vec<SaveManifest>>()
+        .await
+        .map_err(|e| format!("bad version list from server ({e})"))
+}
+
+/// One kept version as the options sheet shows it: when the save
+/// was played, which PC made it (this PC when the machine id
+/// matches ours), and its files.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveVersionView {
+    pub machine_id: String,
+    pub version: i64,
+    pub played_unix: i64,
+    pub is_this_pc: bool,
+    pub files: Vec<SaveFileInfo>,
+}
+
+pub async fn fetch_version_views(
+    cfg: &ClientConfig,
+    machine_id: &str,
+    game_id: i64,
+) -> Result<Vec<SaveVersionView>, String> {
+    let versions = fetch_versions(cfg, game_id).await?;
+    Ok(versions
+        .into_iter()
+        .map(|m| SaveVersionView {
+            is_this_pc: m.machine_id == machine_id,
+            machine_id: m.machine_id,
+            version: m.version,
+            played_unix: m.played_unix,
+            files: m.files,
+        })
+        .collect())
+}
+
+/// What a restore did, for the options sheet to report plainly.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreOutcome {
+    /// The restored save was uploaded as a new server version.
+    pub uploaded: bool,
+    /// That new version is the server's latest by timestamp.
+    pub is_latest: bool,
+    /// Local files backed up before the restore replaced them.
+    pub backed_up: usize,
+}
+
+/// Restore one kept server version (issue #6 history slice).
+/// Order is the safety contract: refuse while this game runs,
+/// fetch the version list and download+verify every file first
+/// (any offline, partial or mismatch failure leaves the local
+/// files untouched), back up the current local save completely,
+/// only then apply, and finally upload the applied save as a new
+/// version through the normal upload path. Server history is
+/// never rewritten; the commit may prune this machine's oldest
+/// version under the 10-cap, but by then the restored bytes are
+/// already safely local and uploaded as the newest version.
+#[allow(clippy::too_many_arguments)]
+pub async fn restore_version(
+    cfg: &ClientConfig,
+    machine_id: &str,
+    game_id: i64,
+    source_machine: &str,
+    source_version: i64,
+    retroarch_dir: &Path,
+    target: &Path,
+    state_dir: &Path,
+    backup_root: &Path,
+) -> Result<RestoreOutcome, String> {
+    if launch::running_game_ids().contains(&game_id) {
+        return Err("close the game before restoring a save".to_string());
+    }
+    // Untouched on any failure up to the apply: an unreachable
+    // server or a partial download stops here.
+    let versions = fetch_versions(cfg, game_id).await?;
+    let manifest = versions
+        .into_iter()
+        .find(|m| m.machine_id == source_machine && m.version == source_version)
+        .ok_or_else(|| "that save version is no longer on the server".to_string())?;
+    if manifest.files.is_empty() {
+        return Err("that save version has no files".to_string());
+    }
+    let files = download_version_files(cfg, &manifest).await?;
+
+    // Back up the current local save completely before replacing
+    // anything (same rule as the conflict dialog's remote side).
+    let expected = candidate_files(retroarch_dir, target)
+        .iter()
+        .filter(|(_, path)| path.is_file())
+        .count();
+    let backed_up = backup_local(backup_root, game_id, machine_id, retroarch_dir, target);
+    if backed_up < expected {
+        return Err("could not back up the current save; nothing was restored".to_string());
+    }
+    apply_remote_files(retroarch_dir, &files)?;
+
+    // Become a new version through the normal upload. A failure
+    // here leaves the restored save local (and the old one
+    // backed up): the next Play's sync sees both sides changed
+    // and asks, so nothing is silently lost either way.
+    let after = snapshot(retroarch_dir, target);
+    let by_name: BTreeMap<String, PathBuf> =
+        candidate_files(retroarch_dir, target).into_iter().collect();
+    let upload_files: Vec<(String, PathBuf)> = after
+        .keys()
+        .filter_map(|name| by_name.get(name).map(|p| (name.clone(), p.clone())))
+        .collect();
+    let mut outcome = RestoreOutcome {
+        uploaded: false,
+        is_latest: false,
+        backed_up,
+    };
+    if !upload_files.is_empty() {
+        let played = newest_unix(&after).max(now_unix());
+        match upload_version(cfg, machine_id, game_id, &upload_files, played).await {
+            Ok(response) => {
+                let state = SyncState::from_manifest(&response.committed);
+                if let Err(e) = state.store(&state_path(state_dir, game_id)) {
+                    eprintln!("saves: {e}");
+                }
+                outcome.uploaded = true;
+                outcome.is_latest = response.is_latest;
+            }
+            Err(e) => {
+                eprintln!("saves: restored save could not be uploaded: {e}");
+            }
+        }
+    }
+    Ok(outcome)
 }
 
 fn state_path(state_dir: &Path, game_id: i64) -> PathBuf {
@@ -1778,5 +1950,319 @@ mod tests {
             ConflictChoice::Cancel,
             "a dropped sender resolves as Cancel"
         );
+    }
+
+    // --- Restore (issue #6 history slice) against a loopback fake ---
+
+    const RESTORED: &[u8] = b"restored-save";
+
+    fn hex_of(bytes: &[u8]) -> String {
+        sha2::Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn restore_manifest(game_id: i64) -> SaveManifest {
+        SaveManifest {
+            game_id,
+            machine_id: "mach-b".to_string(),
+            version: 3,
+            played_unix: 2_000,
+            files: vec![SaveFileInfo {
+                name: "game.srm".to_string(),
+                size_bytes: RESTORED.len() as u64,
+                sha256: hex_of(RESTORED),
+            }],
+        }
+    }
+
+    /// Minimal loopback saves server: versions list, one exact
+    /// version file (optionally truncated), staged upload and
+    /// commit (answered as mach-a v9, latest). Counts requests.
+    struct FakeSaves {
+        url: String,
+        hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        commits: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    fn start_fake_saves(game_id: i64, partial: bool) -> FakeSaves {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake saves");
+        let addr = listener.local_addr().expect("addr").to_string();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let commits = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (hits2, commits2) = (hits.clone(), commits.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                hits2.fetch_add(1, Ordering::SeqCst);
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                // Read headers, then the content-length body.
+                let mut header_end = None;
+                while header_end.is_none() {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            header_end =
+                                buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
+                        }
+                    }
+                }
+                let Some(he) = header_end else { continue };
+                let headers = String::from_utf8_lossy(&buf[..he]).to_lowercase();
+                let want: usize = headers
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < he + want {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf[..he]).to_string();
+                let path = head
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_string();
+                let (status, body): (&str, Vec<u8>) = if path.contains("/versions/mach-b/3/") {
+                    if partial {
+                        // Promise the full file, deliver a prefix, close.
+                        let _ = stream.write_all(
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                RESTORED.len()
+                            )
+                            .as_bytes(),
+                        );
+                        let _ = stream.write_all(&RESTORED[..3]);
+                        continue;
+                    }
+                    ("200 OK", RESTORED.to_vec())
+                } else if path.ends_with("/saves/versions") {
+                    let body =
+                        serde_json::to_vec(&[restore_manifest(game_id)]).expect("manifest json");
+                    ("200 OK", body)
+                } else if path.ends_with("/saves/commit") {
+                    commits2
+                        .lock()
+                        .expect("commits lock")
+                        .push(String::from_utf8_lossy(&buf[he..]).to_string());
+                    let committed = SaveManifest {
+                        game_id,
+                        machine_id: "mach-a".to_string(),
+                        version: 9,
+                        played_unix: 3_000,
+                        files: restore_manifest(game_id).files,
+                    };
+                    let body = serde_json::to_vec(&SaveCommitResponse {
+                        committed,
+                        is_latest: true,
+                    })
+                    .expect("commit json");
+                    ("200 OK", body)
+                } else if path.ends_with("/saves/file") {
+                    ("201 Created", b"staged".to_vec())
+                } else {
+                    ("404 Not Found", Vec::new())
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+        FakeSaves {
+            url: format!("http://{addr}"),
+            hits,
+            commits,
+        }
+    }
+
+    fn restore_setup(game_id: i64) -> (Tmp, PathBuf, PathBuf, PathBuf, PathBuf) {
+        let tmp = Tmp::new(&format!("restore-{game_id}"));
+        let ra = tmp.0.join("retroarch");
+        fs::create_dir_all(ra.join("saves")).expect("saves dir");
+        fs::write(ra.join("saves/game.srm"), b"current-local").expect("local srm");
+        let target = tmp.0.join("cache/game.sfc");
+        let state_dir = tmp.0.join("state");
+        let backup_root = tmp.0.join("backups");
+        (tmp, ra, target, state_dir, backup_root)
+    }
+
+    fn restore_cfg(url: &str) -> ClientConfig {
+        ClientConfig {
+            server_url: url.to_string(),
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_applies_backs_up_and_uploads_as_new_version() {
+        let fake = start_fake_saves(71, false);
+        let cfg = restore_cfg(&fake.url);
+        let (_tmp, ra, target, state_dir, backup_root) = restore_setup(71);
+        let outcome = restore_version(
+            &cfg,
+            "mach-a",
+            71,
+            "mach-b",
+            3,
+            &ra,
+            &target,
+            &state_dir,
+            &backup_root,
+        )
+        .await
+        .expect("restore");
+        assert!(outcome.uploaded && outcome.is_latest, "{outcome:?}");
+        assert_eq!(outcome.backed_up, 1);
+        assert_eq!(
+            fs::read(ra.join("saves/game.srm")).expect("restored srm"),
+            RESTORED,
+            "local save replaced by the restored version"
+        );
+        // The pre-restore save is in the local backup.
+        let backup_file = backup_root
+            .join("71")
+            .read_dir()
+            .expect("backup dir")
+            .flatten()
+            .next()
+            .expect("one backup folder")
+            .path()
+            .join("game.srm");
+        assert_eq!(
+            fs::read(&backup_file).expect("backup srm"),
+            b"current-local"
+        );
+        // New version committed on the server, and stored as base.
+        assert_eq!(fake.commits.lock().expect("commits").len(), 1);
+        let base = SyncState::load(&state_path(&state_dir, 71)).expect("sync base stored");
+        assert_eq!(base.machine_id, "mach-a");
+        assert_eq!(base.version, 9);
+    }
+
+    #[tokio::test]
+    async fn restore_offline_leaves_local_untouched() {
+        let cfg = restore_cfg("http://127.0.0.1:9");
+        let (_tmp, ra, target, state_dir, backup_root) = restore_setup(73);
+        let err = restore_version(
+            &cfg,
+            "mach-a",
+            73,
+            "mach-b",
+            3,
+            &ra,
+            &target,
+            &state_dir,
+            &backup_root,
+        )
+        .await
+        .expect_err("offline must refuse");
+        assert!(err.contains("unreachable"), "{err}");
+        assert_eq!(
+            fs::read(ra.join("saves/game.srm")).expect("srm"),
+            b"current-local"
+        );
+        assert!(
+            !backup_root.join("73").exists(),
+            "no backup taken, nothing touched"
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_partial_download_leaves_local_untouched() {
+        let fake = start_fake_saves(72, true);
+        let cfg = restore_cfg(&fake.url);
+        let (_tmp, ra, target, state_dir, backup_root) = restore_setup(72);
+        let _ = restore_version(
+            &cfg,
+            "mach-a",
+            72,
+            "mach-b",
+            3,
+            &ra,
+            &target,
+            &state_dir,
+            &backup_root,
+        )
+        .await
+        .expect_err("partial download must refuse");
+        assert_eq!(
+            fs::read(ra.join("saves/game.srm")).expect("srm"),
+            b"current-local"
+        );
+        assert!(
+            !backup_root.join("72").exists(),
+            "backup only happens after a full download"
+        );
+        assert!(
+            fake.commits.lock().expect("commits").is_empty(),
+            "nothing uploaded"
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_refuses_while_the_game_is_running() {
+        let fake = start_fake_saves(74, false);
+        let cfg = restore_cfg(&fake.url);
+        let (_tmp, ra, target, state_dir, backup_root) = restore_setup(74);
+        let child = {
+            #[cfg(windows)]
+            {
+                std::process::Command::new("ping")
+                    .args(["-n", "31", "127.0.0.1"])
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .expect("sleeper")
+            }
+            #[cfg(not(windows))]
+            {
+                std::process::Command::new("sleep")
+                    .arg("30")
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .expect("sleeper")
+            }
+        };
+        launch::register_running(74, child);
+        let err = restore_version(
+            &cfg,
+            "mach-a",
+            74,
+            "mach-b",
+            3,
+            &ra,
+            &target,
+            &state_dir,
+            &backup_root,
+        )
+        .await
+        .expect_err("running game must refuse");
+        assert!(err.contains("close the game"), "{err}");
+        assert_eq!(
+            fake.hits.load(Ordering::SeqCst),
+            0,
+            "server never contacted"
+        );
+        assert_eq!(
+            fs::read(ra.join("saves/game.srm")).expect("srm"),
+            b"current-local"
+        );
+        // Cleanup: kill the sleeper (re-registering consumed the handle;
+        // kill via the registered pid is covered by prune on drop/test end).
+        let _ = launch::running_game_ids();
     }
 }

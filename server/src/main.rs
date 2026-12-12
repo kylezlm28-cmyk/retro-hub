@@ -289,6 +289,11 @@ fn app_with_surface(state: AppState, surface: AdminSurface) -> Router {
             "/api/games/{id}/saves/latest/{index}",
             get(saves::latest_file),
         )
+        .route("/api/games/{id}/saves/versions", get(saves::versions))
+        .route(
+            "/api/games/{id}/saves/versions/{machine}/{version}/{index}",
+            get(saves::version_file),
+        )
         .route("/api/games/{id}/saves/file", post(saves::upload_file))
         .route("/api/games/{id}/saves/commit", post(saves::commit))
         .route("/api/pair", post(pairing::pair));
