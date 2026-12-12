@@ -4,6 +4,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const I18n = require("../i18n.js");
@@ -158,6 +161,93 @@ test("nextTabIndex wraps arrows and jumps with Home/End (issue #84)", () => {
   assert.equal(Logic.nextTabIndex(5, 3, "ArrowRight"), 0, "out-of-range current clamps first");
   assert.equal(Logic.nextTabIndex(0, 0, "ArrowRight"), 0);
   assert.equal(Logic.nextTabIndex(0, 1, "ArrowRight"), 0);
+});
+
+test("providerDisplay: unwired/disabled are off, never working (issue #92)", () => {
+  assert.equal(Logic.providerDisplay({ id: "igdb", enabled: false, keyed: false, status: "Not wired up on this server" }).state, "not-wired");
+  assert.equal(Logic.providerDisplay({ enabled: false, keyed: true, status: "Disabled" }).state, "off");
+  assert.equal(Logic.providerDisplay({ enabled: true, keyed: false, status: "Enabled" }).state, "on");
+  assert.equal(Logic.providerDisplay({ enabled: true, keyed: true, status: "Enabled" }).state, "on-keyed");
+  assert.equal(Logic.providerDisplay(null).state, "off");
+  assert.equal(Logic.providerDisplay({}).state, "off");
+});
+
+test("verifiedSha256 renders a hash only under the verified state (#90 item 2)", () => {
+  const sha = "b".repeat(64);
+  // Stale stored hash while unverified (deferred/done-without): never rendered.
+  assert.equal(Logic.verifiedSha256({ sha256: sha }, { state: "unverified", hash_state: "deferred", sha256: sha }), null);
+  assert.equal(Logic.verificationState({ sha256: sha }, { state: "unverified", hash_state: "done", sha256: sha }), "unverified");
+  // Verified state with a hash: rendered (verification wins, game is fallback).
+  assert.equal(Logic.verifiedSha256({ sha256: sha }, { state: "verified", hash_state: "done", sha256: sha }), sha);
+  assert.equal(Logic.verifiedSha256({}, { state: "verified", sha256: sha }), sha);
+  // Verified state without any hash is not verified either.
+  assert.equal(Logic.verifiedSha256({ sha256: null }, { state: "verified", sha256: null }), null);
+  // No verification object: fall back to the game hash status.
+  assert.equal(Logic.verifiedSha256({ sha256: sha, hash_state: "done" }, null), sha);
+  assert.equal(Logic.verifiedSha256({ sha256: null, hash_state: "deferred" }, undefined), null);
+});
+
+test("mediaPresent: detail.media overrides a stale game.cover (Low 2)", () => {
+  const game = { cover: "/api/games/1/image/cover", art: "/api/games/1/image/art" };
+  const deleted = { media: [{ kind: "cover", present: false }, { kind: "art", present: false }] };
+  assert.equal(Logic.mediaPresent(deleted, "cover", game), false, "deleted sidecar is not present");
+  assert.equal(Logic.mediaPresent(deleted, "art", game), false);
+  const real = { media: [{ kind: "cover", present: true, path: "/api/games/1/image/cover" }] };
+  assert.equal(Logic.mediaPresent(real, "cover", { cover: null }), true);
+  // No media entry: fall back to the game fields.
+  assert.equal(Logic.mediaPresent({ media: [] }, "cover", game), true);
+  assert.equal(Logic.mediaPresent(null, "cover", game), true);
+  assert.equal(Logic.mediaPresent(null, "cover", { cover: null }), false);
+  assert.equal(Logic.mediaPresent(null, "art", game), true);
+});
+
+test("searchGames matches title, system, genre and developer; blank keeps all", () => {
+  const games = [
+    { id: 1, system_id: "snes", title: "Aster Adventure", genre: "RPG", developer: "Studio A" },
+    { id: 2, system_id: "gba", title: "Moon Kart", genre: "Racing" },
+  ];
+  assert.equal(Logic.searchGames(games, "aster").length, 1);
+  assert.equal(Logic.searchGames(games, "SUPER", SYSTEMS).length, 1, "system name matches");
+  assert.equal(Logic.searchGames(games, "gba", SYSTEMS).length, 1, "system id matches");
+  assert.equal(Logic.searchGames(games, "racing").length, 1, "genre matches");
+  assert.equal(Logic.searchGames(games, "studio").length, 1, "developer matches");
+  assert.equal(Logic.searchGames(games, "  ").length, 2);
+  assert.equal(Logic.searchGames(games, "zzz").length, 0);
+});
+
+test("recentGames orders by modified_unix and skips missing timestamps", () => {
+  const games = [
+    { title: "Old", modified_unix: 100 },
+    { title: "NoTime", modified_unix: 0 },
+    { title: "New", modified_unix: 300 },
+    { title: "Mid" },
+  ];
+  assert.deepEqual(Logic.recentGames(games, 8).map((g) => g.title), ["New", "Old"]);
+  assert.deepEqual(Logic.recentGames(games, 1).map((g) => g.title), ["New"]);
+  assert.deepEqual(Logic.recentGames([], 8), []);
+});
+
+test("CSS pins the 152px card cap, 2 columns at 375px and the table wrapper (Low 3)", () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "style.css"), "utf8");
+  assert.match(css, /\.grid \{[^}]*repeat\(auto-fill, minmax\(0, 152px\)\)/, "152px card cap");
+  assert.match(css, /@media \(max-width: 480px\) \{\s*\.grid \{ grid-template-columns: repeat\(2, minmax\(0, 152px\)\); \}/, "2 columns at 375px viewport");
+  assert.match(css, /\.tblwrap \{ overflow-x: auto;/, "table wrapper scrolls horizontally");
+});
+
+test("app.js uses plain nav section strips and panel focus, no tab roles (Lows 1+4)", () => {
+  const app = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "app.js"), "utf8");
+  assert.ok(!app.includes('role="tab"'), "no role=tab on links");
+  assert.ok(!app.includes('role="tablist"'), "no tablist");
+  assert.ok(!app.includes("aria-selected"), "no aria-selected");
+  assert.ok(app.includes("data-panel"), "tab activation focuses the panel");
+  assert.ok(app.includes("/api/admin/providers"), "Fontes consumes the providers endpoint");
+  assert.ok(app.includes("providerDisplay"), "unwired providers render as off via providerDisplay");
+});
+
+test("hash wording no longer implies a known-dump match (Low 5)", () => {
+  assert.equal(I18n.createTranslator("en").t("hash.verified"), "SHA-256 recorded");
+  assert.equal(I18n.createTranslator("pt-BR").t("hash.verified"), "SHA-256 registrado");
+  assert.ok(!I18n.createTranslator("en").t("meta.verificationHint").includes("Verified only"));
 });
 
 test("letterOf buckets titles for the letter rail", () => {

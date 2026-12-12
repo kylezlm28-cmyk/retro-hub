@@ -189,6 +189,19 @@ button.chipbtn:hover, button.hash:hover { border-color: var(--ink3); color: var(
 }
 
 .settings-note { margin-bottom: 6px; }
+.secttl { font-size: 20px; font-weight: 800; margin: 34px 0 14px; }
+.homestats { margin-top: 22px; }
+.hint { color: var(--ink3); font-size: 13px; }
+.sourceshint { margin-bottom: 18px; max-width: 640px; }
+.provgrid { max-width: 1080px; }
+.provcard { gap: 8px; }
+.provhead { display: flex; align-items: center; gap: 10px; }
+.provhead svg { color: var(--acc); }
+.provhead b { flex: 1; color: var(--ink); }
+.provtag[data-state="not-wired"], .provtag[data-state="off"] { background: var(--raised); color: var(--ink3); }
+.provtag[data-state="on"], .provtag[data-state="on-keyed"] { color: var(--good); }
+.provtag { white-space: nowrap; }
+[data-panel]:focus { outline: none; }
 .bounded-art { margin: 0 0 24px; }
 .bounded-art img { display: block; width: 100%; max-width: 320px; height: auto; border-radius: var(--r); border: 1px solid var(--line); }
 .bounded-art figcaption { margin-top: 8px; font-size: 13px; color: var(--ink3); }
@@ -207,9 +220,14 @@ button.chipbtn:hover, button.hash:hover { border-color: var(--ink3); color: var(
   .tabs a { flex: none; white-space: nowrap; padding: 13px 12px; }
   .tbl th, .tbl td { padding: 0 10px; }
   /* Headers stack instead of squeezing the title column. */
-  .top { grid-template-columns: auto auto; justify-content: space-between; padding: 0 16px; }
+  .top { display: flex; flex-direction: column; height: auto; padding: 8px 12px; gap: 6px; align-items: center; }
   .brand em { display: none; }
-  .nav a { padding: 0 14px; }
+  .nav { max-width: 100%; }
+  .nav a { height: 34px; }
+  .nav a { padding: 0 6px; font-size: 12px; gap: 4px; }
+  .nav a svg { width: 14px; height: 14px; }
+  .nav { gap: 2px; padding: 3px; }
+  .brand { font-size: 16px; gap: 8px; }
   .phead { grid-template-columns: 1fr; row-gap: 10px; }
   .phead .pimg { height: auto; padding-right: 0; }
   .phead .pimg img { max-height: 84px; }
