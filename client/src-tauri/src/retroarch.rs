@@ -5,7 +5,10 @@
 //! download the pinned stable build and cores bundle from the
 //! official libretro buildbot over HTTPS, verify each SHA-256
 //! before touching the archive, and extract into a staging folder
-//! under the app's own emulators folder, renamed into place.
+//! under the app's own emulators folder, renamed into place. A
+//! previous managed folder is parked aside first and its saves,
+//! states and retroarch.cfg are restored into the new install —
+//! never deleted (#129 review).
 //!
 //! Nothing the user already has is ever overwritten: an existing
 //! usable install is used as-is and nothing is downloaded, and
@@ -33,11 +36,26 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use tokio::io::AsyncWriteExt;
 
+use crate::cache;
 use crate::launch::{self, RETROARCH_EXE};
 use crate::xenia;
+
+/// Serializes installs (#129 review): two Plays racing to install
+/// RetroArch cannot share the download temp file or the staging
+/// folders. The loser re-checks `usable_existing` under the lock
+/// and downloads nothing.
+static INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+async fn lock_install() -> tokio::sync::MutexGuard<'static, ()> {
+    INSTALL_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
 
 pub const RETROARCH_VERSION: &str = "1.22.2";
 pub const RETROARCH_URL: &str =
@@ -401,6 +419,73 @@ fn extract_7z_cores(
     }
 }
 
+/// Items in a previous managed install that belong to the
+/// player, not to the archive: restored into a fresh install.
+const PRESERVED_ITEMS: [&str; 3] = ["saves", "states", "retroarch.cfg"];
+
+/// First unused `.retroarch-old-<version>[-n]` folder name beside
+/// the managed folder. An existing folder is never reused or
+/// cleared: it may hold saves from an earlier reinstall.
+fn unused_aside_dir(parent: &Path) -> PathBuf {
+    let first = parent.join(format!(".retroarch-old-{RETROARCH_VERSION}"));
+    if !first.exists() {
+        return first;
+    }
+    for n in 2..100 {
+        let candidate = parent.join(format!(".retroarch-old-{RETROARCH_VERSION}-{n}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    first
+}
+
+/// Swap a freshly extracted install into `final_dir` without ever
+/// deleting the player's files from a previous managed install
+/// (#129 review): the old folder is renamed aside, the new one
+/// renamed into place, then `saves/`, `states/` and
+/// `retroarch.cfg` are moved back wherever the new install has
+/// none. The parked folder is removed only when it holds no
+/// save/state files and no retroarch.cfg; otherwise it stays,
+/// untouched, beside the managed folder.
+fn replace_managed_dir(final_dir: &Path, extracted_root: &Path) -> Result<(), String> {
+    if !final_dir.exists() {
+        return std::fs::rename(extracted_root, final_dir)
+            .map_err(|e| format!("cannot move RetroArch into place: {e}"));
+    }
+    let parent = final_dir
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let aside = unused_aside_dir(&parent);
+    std::fs::rename(final_dir, &aside)
+        .map_err(|e| format!("cannot set the old RetroArch folder aside: {e}"))?;
+    if let Err(e) = std::fs::rename(extracted_root, final_dir) {
+        // Put the old folder back rather than leave nothing usable.
+        let _ = std::fs::rename(&aside, final_dir);
+        return Err(format!("cannot move RetroArch into place: {e}"));
+    }
+    for name in PRESERVED_ITEMS {
+        let src = aside.join(name);
+        let dst = final_dir.join(name);
+        if src.exists() && !dst.exists() {
+            if let Some(p) = dst.parent() {
+                let _ = std::fs::create_dir_all(p);
+            }
+            let _ = std::fs::rename(&src, &dst);
+        }
+    }
+    if cache::folder_has_save_files(&aside) || aside.join("retroarch.cfg").exists() {
+        eprintln!(
+            "retroarch: keeping the replaced folder {} with its save files",
+            aside.display()
+        );
+    } else {
+        let _ = std::fs::remove_dir_all(&aside);
+    }
+    Ok(())
+}
+
 /// Install (or reuse) a usable RetroArch for `system_id`:
 /// an existing usable install wins untouched; otherwise the
 /// pinned RetroArch and the cores bundle are downloaded into our
@@ -411,6 +496,10 @@ pub async fn install(
     system_id: &str,
     on_progress: &(dyn Fn(u64, u64, &str) + Send + Sync),
 ) -> Result<PathBuf, String> {
+    // One install at a time (#129 review): the temp and staging
+    // paths below are shared, and the usable check must be
+    // re-taken under the lock so a racing Play downloads nothing.
+    let _install_guard = lock_install().await;
     let Some(core_file) = launch::retroarch_core_for_system(system_id) else {
         return Err(format!(
             "no emulator is configured for system {system_id} yet"
@@ -457,12 +546,21 @@ pub async fn install(
             );
         }
         // `final_dir` is a constant path inside our own emulators
-        // folder, reached only when its exe is missing.
+        // folder, reached only when its exe is missing. The swap
+        // parks any previous managed folder aside and restores
+        // the player's saves/states/config — it never deletes
+        // them (#129 review).
         let final_dir = managed_dir(emulators_dir);
-        tokio::fs::remove_dir_all(&final_dir).await.ok();
-        tokio::fs::rename(&extracted_root, &final_dir)
-            .await
-            .map_err(|e| format!("cannot move RetroArch into place: {e}"))?;
+        let (root_in, final_in) = (extracted_root.clone(), final_dir.clone());
+        let replaced =
+            tokio::task::spawn_blocking(move || replace_managed_dir(&final_in, &root_in))
+                .await
+                .map_err(|e| format!("unpack worker failed: {e}"))?;
+        if let Err(e) = replaced {
+            tokio::fs::remove_dir_all(&staging).await.ok();
+            tokio::fs::remove_file(&tmp).await.ok();
+            return Err(e);
+        }
         tokio::fs::remove_dir_all(&staging).await.ok();
         tokio::fs::remove_file(&tmp).await.ok();
     }
@@ -737,6 +835,113 @@ mod tests {
             is_wanted_core("cores/../mgba_libretro.dll", &PINNED_CORES),
             None
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn aside_dirs(parent: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(parent)
+            .expect("parent")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(".retroarch-old"))
+            })
+            .collect()
+    }
+
+    /// #129 review (MEDIUM): reinstalling over our own managed
+    /// folder (exe missing, saves present) must restore saves,
+    /// states and retroarch.cfg into the new install, byte-equal.
+    #[test]
+    fn reinstall_restores_saves_states_and_config() {
+        let base = tmpdir("replace");
+        let final_dir = base.join("retroarch");
+        std::fs::create_dir_all(final_dir.join("saves")).expect("saves");
+        std::fs::create_dir_all(final_dir.join("states")).expect("states");
+        std::fs::write(final_dir.join("saves/Game.srm"), b"save-progress").expect("srm");
+        std::fs::write(final_dir.join("states/Game.state"), b"state-progress").expect("state");
+        std::fs::write(final_dir.join("retroarch.cfg"), b"user config").expect("cfg");
+        std::fs::write(final_dir.join("old.dll"), b"old").expect("old dll");
+        let extracted = base.join("staging/RetroArch-Win64");
+        std::fs::create_dir_all(&extracted).expect("extracted");
+        std::fs::write(extracted.join("retroarch.exe"), b"new exe").expect("exe");
+
+        replace_managed_dir(&final_dir, &extracted).expect("replace");
+
+        assert_eq!(
+            std::fs::read(final_dir.join("retroarch.exe")).expect("new exe"),
+            b"new exe"
+        );
+        assert_eq!(
+            std::fs::read(final_dir.join("saves/Game.srm")).expect("srm after"),
+            b"save-progress",
+            "saves restored byte-identical"
+        );
+        assert_eq!(
+            std::fs::read(final_dir.join("states/Game.state")).expect("state after"),
+            b"state-progress"
+        );
+        assert_eq!(
+            std::fs::read(final_dir.join("retroarch.cfg")).expect("cfg after"),
+            b"user config",
+            "user config restored"
+        );
+        assert!(!final_dir.join("old.dll").exists(), "old binaries replaced");
+        assert!(aside_dirs(&base).is_empty(), "nothing left parked");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// When the new install already has a saves folder, the old
+    /// folder is kept aside untouched instead of being deleted:
+    /// its saves survive on disk either way.
+    #[test]
+    fn reinstall_keeps_aside_when_restore_target_exists() {
+        let base = tmpdir("replace-keep");
+        let final_dir = base.join("retroarch");
+        std::fs::create_dir_all(final_dir.join("saves")).expect("saves");
+        std::fs::write(final_dir.join("saves/Game.srm"), b"precious").expect("srm");
+        let extracted = base.join("staging/RetroArch-Win64");
+        std::fs::create_dir_all(extracted.join("saves")).expect("new saves");
+        std::fs::write(extracted.join("saves/Other.srm"), b"new").expect("other");
+        std::fs::write(extracted.join("retroarch.exe"), b"new exe").expect("exe");
+
+        replace_managed_dir(&final_dir, &extracted).expect("replace");
+
+        assert!(
+            final_dir.join("saves/Other.srm").exists(),
+            "new install in place"
+        );
+        let parked = aside_dirs(&base);
+        assert_eq!(
+            parked.len(),
+            1,
+            "old folder parked, not deleted: {parked:?}"
+        );
+        assert_eq!(
+            std::fs::read(parked[0].join("saves/Game.srm")).expect("parked srm"),
+            b"precious",
+            "parked saves byte-identical"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A previous folder with no saves and no config is the only
+    /// case the parked folder may be removed.
+    #[test]
+    fn reinstall_removes_only_a_plain_old_folder() {
+        let base = tmpdir("replace-plain");
+        let final_dir = base.join("retroarch");
+        std::fs::create_dir_all(final_dir.join("assets")).expect("assets");
+        std::fs::write(final_dir.join("assets/old.bin"), b"old").expect("old");
+        let extracted = base.join("staging/RetroArch-Win64");
+        std::fs::create_dir_all(&extracted).expect("extracted");
+        std::fs::write(extracted.join("retroarch.exe"), b"new exe").expect("exe");
+
+        replace_managed_dir(&final_dir, &extracted).expect("replace");
+
+        assert!(final_dir.join("retroarch.exe").exists());
+        assert!(aside_dirs(&base).is_empty(), "plain old folder removed");
         let _ = std::fs::remove_dir_all(&base);
     }
 

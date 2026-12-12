@@ -28,8 +28,12 @@ tokio = { workspace = true, features = ["fs", "io-util"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # 7z extraction for the RetroArch auto-install (issue #127): the
 # official libretro buildbot ships RetroArch and its cores bundle
-# only as .7z (LZMA2/BCJ2). Reader + writer (writer used by tests);
-# no crypto/bzip2/ppmd/zstd codecs.
+# only as .7z (LZMA2/BCJ2). Reader only in production; the writer
+# (compress feature) is test-only, see dev-dependencies below.
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["util"] }
+
+[dev-dependencies]
+# Test fixtures build real .7z archives with the sevenz writer.
 sevenz-rust2 = { version = "0.28", default-features = false, features = [
     "compress",
     "util",

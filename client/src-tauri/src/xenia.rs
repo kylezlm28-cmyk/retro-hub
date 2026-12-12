@@ -96,8 +96,10 @@ pub fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
 
 /// Strict entry-name check, independent of the host OS path rules
 /// (a zip made anywhere must not escape on Windows either): no
-/// backslashes, no absolute or drive paths, no `..`, no empty or
-/// `:`-bearing components (Windows ADS). Shared with the RetroArch
+/// backslashes, no absolute or drive paths, no `..`, no empty,
+/// trailing-dot/space or `:`-bearing components (Windows ADS),
+/// and no Windows device names (CON, NUL, COM1, ...), which
+/// Windows silently maps onto hardware. Shared with the RetroArch
 /// 7z extractor (`retroarch.rs`), which applies the same rules.
 pub(crate) fn validate_entry_name(name: &str) -> Result<PathBuf, String> {
     let reject = |why: &str| format!("unsafe zip entry {name:?}: {why}");
@@ -128,6 +130,18 @@ pub(crate) fn validate_entry_name(name: &str) -> Result<PathBuf, String> {
         }
         if part.contains(':') {
             return Err(reject("colon in component"));
+        }
+        if part.ends_with(['.', ' ']) {
+            return Err(reject("trailing dot or space in component"));
+        }
+        let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
+        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (stem.len() == 4
+                && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem[3..].bytes().all(|b| b.is_ascii_digit())
+                && &stem[3..] != "0")
+        {
+            return Err(reject("Windows device name"));
         }
         out.push(part);
     }
@@ -412,12 +426,25 @@ mod tests {
             "",
             ".",
             "a//b",
+            // Windows device names and trailing dots/spaces (#129):
+            // Windows would map or silently mangle these on extract.
+            "CON",
+            "con.txt",
+            "NUL",
+            "aux.ini",
+            "COM1.txt",
+            "lpt9",
+            "file.",
+            "dir/file.txt ",
+            "dir./file.txt",
         ] {
             assert!(validate_entry_name(bad).is_err(), "must reject {bad:?}");
         }
         assert!(validate_entry_name("xenia_canary.exe").is_ok());
         assert!(validate_entry_name("sub/dir/file.txt").is_ok());
         assert!(validate_entry_name("sub/dir/").is_ok());
+        // COM10 is not a reserved device name.
+        assert!(validate_entry_name("COM10.txt").is_ok());
     }
 
     #[test]
