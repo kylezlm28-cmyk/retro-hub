@@ -470,15 +470,35 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Whether a metadata entry is a symlink/junction/reparse point,
+/// by its own (non-followed) metadata — the same test the
+/// extractors refuse. Anything else that is not a plain file or
+/// directory is skipped by the caller too.
+fn entry_is_link(md: &std::fs::Metadata) -> bool {
+    if md.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if has_link_attributes(md.file_attributes()) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Prune a parked folder of files the new install already has,
 /// byte for byte (#129 QA follow-up): each reinstall otherwise
 /// leaves the whole old install (~542 MB) parked forever. Only
-/// files outside `saves/`/`states/`/`system/` and not
+/// plain files outside `saves/`/`states/`/`system/` and not
 /// `retroarch.cfg` are candidates, and only when the same
 /// relative path in the new install is byte-identical — anything
-/// that differs, was not shipped, or cannot be proven identical
-/// stays. Folders left empty are removed; the parked root itself
-/// is removed by the caller only when nothing remains.
+/// that differs, was not shipped, that cannot be proven
+/// identical, or that is a link (never followed: `symlink_metadata`
+/// per entry, and `saves/`/`states/`/`system/` are not descended
+/// into at all) stays. Folders left empty are removed; the parked
+/// root itself is removed by the caller only when nothing remains.
 fn prune_identical(aside: &Path, final_dir: &Path) {
     fn walk(dir: &Path, aside_root: &Path, final_dir: &Path) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -486,11 +506,6 @@ fn prune_identical(aside: &Path, final_dir: &Path) {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
-                walk(&path, aside_root, final_dir);
-                let _ = std::fs::remove_dir(&path);
-                continue;
-            }
             let Ok(rel) = path.strip_prefix(aside_root) else {
                 continue;
             };
@@ -498,9 +513,22 @@ fn prune_identical(aside: &Path, final_dir: &Path) {
                 .components()
                 .next()
                 .map(|c| c.as_os_str().to_string_lossy());
-            if matches!(first.as_deref(), Some("saves" | "states" | "system"))
-                || rel == Path::new("retroarch.cfg")
-            {
+            let preserved = matches!(first.as_deref(), Some("saves" | "states" | "system"));
+            let Ok(md) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if entry_is_link(&md) {
+                continue;
+            }
+            if md.is_dir() {
+                if preserved {
+                    continue;
+                }
+                walk(&path, aside_root, final_dir);
+                let _ = std::fs::remove_dir(&path);
+                continue;
+            }
+            if !md.is_file() || preserved || rel == Path::new("retroarch.cfg") {
                 continue;
             }
             let counterpart = final_dir.join(rel);
@@ -566,14 +594,51 @@ fn parked_sequence(name: &std::ffi::OsStr) -> u64 {
     }
 }
 
+/// Newest modification time among the parked folder's preserved
+/// files (saves/states/system), or the epoch if it holds none.
+/// This is the recency that decides which parked save wins: a
+/// folder parked by an older naming bug may carry a lower
+/// sequence number than a folder parked before it.
+fn newest_preserved_mtime(aside: &Path) -> std::time::SystemTime {
+    fn newest_in(dir: &Path, best: &mut Option<std::time::SystemTime>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(md) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if entry_is_link(&md) {
+                continue;
+            }
+            if md.is_dir() {
+                newest_in(&path, best);
+            } else if md.is_file() {
+                if let Ok(mtime) = md.modified() {
+                    if best.is_none_or(|b| mtime > b) {
+                        *best = Some(mtime);
+                    }
+                }
+            }
+        }
+    }
+    let mut best = None;
+    for name in PRESERVED_DIRS {
+        newest_in(&aside.join(name), &mut best);
+    }
+    best.unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+}
+
 /// Merge any parked previous installs back into the managed
 /// folder. Runs at app startup and at the start of every install,
 /// so a swap interrupted between the renames still ends with the
 /// player's saves in place. Newest parked folder first (#129 QA
 /// follow-up): when two parked folders hold a save with the same
-/// name, the newest one's copy is the one merged in and used;
-/// the older copy stays on disk in its parked folder (pruning
-/// never touches saves/).
+/// name, the copy from the folder with the newest preserved-file
+/// modification time (then the highest sequence number) is the
+/// one merged in and used; the older copy stays on disk in its
+/// parked folder (pruning never touches saves/).
 pub fn restore_parked(emulators_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(emulators_dir) else {
         return;
@@ -588,12 +653,15 @@ pub fn restore_parked(emulators_dir: &Path) {
         })
         .collect();
     parked.sort_by(|a, b| {
-        let (ka, kb) = (
-            a.file_name().map(parked_sequence).unwrap_or(1),
-            b.file_name().map(parked_sequence).unwrap_or(1),
-        );
-        kb.cmp(&ka)
-            .then_with(|| modified_of(b).cmp(&modified_of(a)))
+        newest_preserved_mtime(b)
+            .cmp(&newest_preserved_mtime(a))
+            .then_with(|| {
+                let (ka, kb) = (
+                    a.file_name().map(parked_sequence).unwrap_or(1),
+                    b.file_name().map(parked_sequence).unwrap_or(1),
+                );
+                kb.cmp(&ka)
+            })
     });
     let final_dir = managed_dir(emulators_dir);
     for aside in &parked {
@@ -601,25 +669,40 @@ pub fn restore_parked(emulators_dir: &Path) {
     }
 }
 
-fn modified_of(p: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
+/// `restore_parked` under the install lock, off the calling
+/// thread (#129 QA follow-up): used at app startup so hashing a
+/// big parked tree (~542 MB after a crash mid-prune) never delays
+/// the window, and awaited by `ensure_retroarch` so a Play cannot
+/// race the restore. Serialized against `install()` by the same
+/// lock both take.
+pub async fn restore_parked_deferred(emulators_dir: PathBuf) {
+    let _install_guard = lock_install().await;
+    let _ = tokio::task::spawn_blocking(move || restore_parked(&emulators_dir)).await;
 }
 
-/// First unused `.retroarch-old-<version>[-n]` folder name beside
-/// the managed folder. An existing folder is never reused or
-/// cleared: it may hold saves from an earlier reinstall.
+/// Next `.retroarch-old-<version>[-n]` folder name beside the
+/// managed folder: always one past the highest sequence already
+/// present, never a reused lower name (#129 QA follow-up — after
+/// `-1` is removed while `-2` survives, the next park must be
+/// `-3`, or ordering would treat the older folder as newer). An
+/// existing folder is never reused or cleared: it may hold saves
+/// from an earlier reinstall.
 fn unused_aside_dir(parent: &Path) -> PathBuf {
-    let first = parent.join(format!(".retroarch-old-{RETROARCH_VERSION}"));
-    if !first.exists() {
-        return first;
-    }
-    for n in 2..100 {
-        let candidate = parent.join(format!(".retroarch-old-{RETROARCH_VERSION}-{n}"));
-        if !candidate.exists() {
-            return candidate;
+    let prefix = format!(".retroarch-old-{RETROARCH_VERSION}");
+    let mut max_seq = 0u64;
+    if let Ok(entries) = std::fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with(&prefix) {
+                max_seq = max_seq.max(parked_sequence(&name));
+            }
         }
     }
-    first
+    if max_seq == 0 {
+        parent.join(prefix)
+    } else {
+        parent.join(format!("{prefix}-{}", max_seq + 1))
+    }
 }
 
 /// Swap a freshly extracted install into `final_dir` without ever
@@ -1270,6 +1353,114 @@ mod tests {
             "the losing copy is preserved byte-identical"
         );
         assert!(!newer.exists(), "newest parked folder emptied by the merge");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #129 QA follow-up: parked names are never reused at or
+    /// below the highest existing sequence, so ordering by
+    /// sequence can never invert.
+    #[test]
+    fn unused_aside_dir_never_reuses_a_lower_sequence() {
+        let base = tmpdir("aside-names");
+        assert_eq!(
+            unused_aside_dir(&base),
+            base.join(".retroarch-old-1.22.2"),
+            "first park takes the base name"
+        );
+        std::fs::create_dir_all(base.join(".retroarch-old-1.22.2-2")).expect("parked -2");
+        assert_eq!(
+            unused_aside_dir(&base),
+            base.join(".retroarch-old-1.22.2-3"),
+            "next park is past the highest existing sequence"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Legacy state from the naming bug (QA probe): the newer
+    /// parked folder carries the base name while an older one
+    /// carries `-2`. Ordering by newest preserved-file mtime
+    /// still picks the newer folder's save.
+    #[test]
+    fn restore_parked_newest_save_wins_even_with_inverted_names() {
+        let base = tmpdir("parked-inverted");
+        let final_dir = managed_dir(&base);
+        std::fs::create_dir_all(final_dir.join("saves")).expect("empty saves");
+        let older = base.join(".retroarch-old-1.22.2-2");
+        let newer = base.join(".retroarch-old-1.22.2");
+        // Written in real order: older folder first, newer second.
+        std::fs::create_dir_all(older.join("saves")).expect("older saves");
+        std::fs::write(older.join("saves/Game.srm"), b"older save").expect("older srm");
+        std::fs::create_dir_all(newer.join("saves")).expect("newer saves");
+        std::fs::write(newer.join("saves/Game.srm"), b"newer save").expect("newer srm");
+
+        restore_parked(&base);
+
+        assert_eq!(
+            std::fs::read(final_dir.join("saves/Game.srm")).expect("winning save"),
+            b"newer save"
+        );
+        assert_eq!(
+            std::fs::read(older.join("saves/Game.srm")).expect("older kept"),
+            b"older save",
+            "the losing copy stays on disk"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #129 QA probe: a directory link inside the parked folder
+    /// must not let the prune reach outside the parked tree.
+    /// (Unix-only like the other symlink test: Windows junction
+    /// creation needs a privilege the CI runner may not grant;
+    /// the guard itself is platform code.)
+    #[cfg(unix)]
+    #[test]
+    fn prune_does_not_follow_a_link_outside_the_parked_tree() {
+        let base = tmpdir("prune-link-out");
+        let final_dir = managed_dir(&base);
+        std::fs::create_dir_all(final_dir.join("ext")).expect("final ext");
+        std::fs::write(final_dir.join("ext/x.bin"), b"identical").expect("final x");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::fs::write(outside.join("x.bin"), b"identical").expect("outside x");
+        let aside = base.join(".retroarch-old-1.22.2");
+        std::fs::create_dir_all(&aside).expect("parked");
+        std::os::unix::fs::symlink(&outside, aside.join("ext")).expect("link");
+
+        restore_parked(&base);
+
+        assert_eq!(
+            std::fs::read(outside.join("x.bin")).expect("outside survives"),
+            b"identical",
+            "prune must not reach through the link"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// QA probe: a `cores` link inside the parked folder pointing
+    /// at the fresh install must not let the prune delete the new
+    /// install's own core DLLs.
+    #[cfg(unix)]
+    #[test]
+    fn prune_does_not_follow_a_link_to_the_new_install() {
+        let base = tmpdir("prune-link-self");
+        let final_dir = managed_dir(&base);
+        std::fs::create_dir_all(final_dir.join("cores")).expect("cores");
+        std::fs::write(final_dir.join("cores/snes9x.dll"), b"core dll").expect("snes");
+        std::fs::write(final_dir.join("cores/mgba.dll"), b"core dll 2").expect("mgba");
+        let aside = base.join(".retroarch-old-1.22.2");
+        std::fs::create_dir_all(&aside).expect("parked");
+        std::os::unix::fs::symlink(final_dir.join("cores"), aside.join("cores")).expect("link");
+
+        restore_parked(&base);
+
+        assert_eq!(
+            std::fs::read(final_dir.join("cores/snes9x.dll")).expect("snes survives"),
+            b"core dll"
+        );
+        assert_eq!(
+            std::fs::read(final_dir.join("cores/mgba.dll")).expect("mgba survives"),
+            b"core dll 2"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

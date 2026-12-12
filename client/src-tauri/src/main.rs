@@ -164,6 +164,10 @@ async fn ensure_xenia(app: &AppHandle, cfg: &mut ClientConfig) -> Result<PathBuf
 /// over an existing user install.
 async fn ensure_retroarch(app: &AppHandle, system_id: &str) -> Result<PathBuf, String> {
     let root = emulators_root(app)?;
+    // Finish any startup restore first (#129 QA follow-up), under
+    // the same install lock, so this Play's save sync never races
+    // saves being merged back in.
+    retroarch::restore_parked_deferred(root.clone()).await;
     if let Some(exe) = retroarch::usable_existing(&root, system_id) {
         return Ok(exe);
     }
@@ -676,11 +680,16 @@ fn main() {
             update::sweep_old_downloads();
             // A RetroArch reinstall interrupted mid-swap parked the
             // previous managed folder aside: merge its saves back
-            // now (#129 QA follow-up), so recovery does not depend
-            // on the next Play — including when the emulator in use
+            // (#129 QA follow-up), so recovery does not depend on
+            // the next Play — including when the emulator in use
             // is a hand-installed RetroArch, not the managed one.
+            // In a background task under the install lock: hashing
+            // a big parked tree must not delay the window, and a
+            // racing Play/install serializes on the same lock.
             if let Ok(root) = emulators_root(app.handle()) {
-                retroarch::restore_parked(&root);
+                tauri::async_runtime::spawn(async move {
+                    retroarch::restore_parked_deferred(root).await;
+                });
             }
             Ok(())
         })
