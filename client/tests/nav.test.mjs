@@ -324,10 +324,17 @@ test("moveLetterGrid wraps both axes and skips disabled letters (#93)", () => {
   assert.equal(RetroNav.moveLetterGrid(0, "right", 7, all), 1);
   assert.equal(RetroNav.moveLetterGrid(26, "right", 7, all), 0, "right wraps last to first");
   assert.equal(RetroNav.moveLetterGrid(0, "left", 7, all), 26, "left wraps first to last");
-  assert.equal(RetroNav.moveLetterGrid(0, "down", 7, all), 7);
-  assert.equal(RetroNav.moveLetterGrid(20, "down", 7, all), 0, "down wraps same column to the top row");
-  assert.equal(RetroNav.moveLetterGrid(26, "down", 7, all), 6, "down from # lands on G (same column)");
-  assert.equal(RetroNav.moveLetterGrid(6, "up", 7, all), 26, "up wraps same column to the last row");
+  assert.equal(RetroNav.moveLetterGrid(0, "down", 7, all), 7, "down from A stays in column 0, lands on H");
+  // Vertical moves stay in the SAME column (#95 review): a flat
+  // +/-7 cycle lands one column over at row edges, so these pins
+  // fail if up/down ever flatten again. Grid (7 cols):
+  // row0 A-G (0-6), row1 H-N (7-13), row2 O-U (14-20), row3 V-# (21-26).
+  assert.equal(RetroNav.moveLetterGrid(0, "up", 7, all), 21, "up from A wraps in column 0 to V, not U");
+  assert.equal(RetroNav.moveLetterGrid(2, "up", 7, all), 23, "up from C wraps in column 2 to X");
+  assert.equal(RetroNav.moveLetterGrid(7, "down", 7, all), 14, "down from H stays in column 0, lands on O");
+  assert.equal(RetroNav.moveLetterGrid(26, "down", 7, all), 5, "down from # wraps in column 5 to F, not G");
+  assert.equal(RetroNav.moveLetterGrid(20, "down", 7, all), 6, "down from U (column 6): last row has no column 6, wraps to G");
+  assert.equal(RetroNav.moveLetterGrid(6, "up", 7, all), 20, "up from G (column 6): last row has no column 6, lands on U");
   assert.equal(RetroNav.moveLetterGrid(3, "sideways", 7, all), 3, "unknown direction stays");
   // Disabled (dimmed, empty) letters are skipped in the step direction.
   const onlyBH = Array(27).fill(false);
@@ -335,8 +342,16 @@ test("moveLetterGrid wraps both axes and skips disabled letters (#93)", () => {
   onlyBH[7] = true; // H
   assert.equal(RetroNav.moveLetterGrid(1, "right", 7, onlyBH), 7, "skips C-G empties");
   assert.equal(RetroNav.moveLetterGrid(7, "left", 7, onlyBH), 1, "skips back over empties");
-  assert.equal(RetroNav.moveLetterGrid(7, "down", 7, onlyBH), 1, "down wraps and skips to B");
+  assert.equal(RetroNav.moveLetterGrid(7, "down", 7, onlyBH), 7, "down from H stays in column 0: B is another column, so H stays");
   assert.equal(RetroNav.moveLetterGrid(1, "down", 7, Array(27).fill(false)), 1, "all disabled stays put");
+  // The real 8-game shape: only these letters are enabled, so
+  // vertical moves must skip disabled cells in the same column.
+  const eight = Array(27).fill(false);
+  for (const idx of [0, 1, 2, 7, 15, 19, 21, 26]) eight[idx] = true; // A B C H P T V #
+  assert.equal(RetroNav.moveLetterGrid(0, "up", 7, eight), 21, "up from A lands on V in column 0");
+  assert.equal(RetroNav.moveLetterGrid(7, "down", 7, eight), 21, "down from H skips O to V in column 0");
+  assert.equal(RetroNav.moveLetterGrid(26, "down", 7, eight), 19, "down from # skips F/M to T in column 5");
+  assert.equal(RetroNav.moveLetterGrid(2, "up", 7, eight), 2, "up from C: no other enabled letter in column 2, stays");
 });
 
 test("gamepad edge detection and stick hysteresis", () => {

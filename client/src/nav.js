@@ -296,18 +296,37 @@
   // Move a grid focus index (default 7 columns, as drawn),
   // wrapping around both axes and skipping disabled cells
   // (`enabled` is a boolean array indexed like the keys).
+  // Left/right walk the flat key list and wrap end to end.
+  // Up/down stay in the same column: they step row by row in that
+  // column, skipping disabled cells and cells past the end of a
+  // short last row, and wrap from the last row to the first (down)
+  // or the first to the last (up). A flat +/-cols cycle is wrong
+  // at row edges, where it lands one column over (#95 review).
   // Unknown directions and all-disabled grids stay put.
   function moveLetterGrid(index, dir, cols, enabled) {
     const list = Array.isArray(enabled) ? enabled : [];
     const count = list.length;
     if (count <= 0 || !(cols > 0)) return index;
-    const step = dir === "right" ? 1 : dir === "left" ? -1
-      : dir === "down" ? cols : dir === "up" ? -cols : 0;
-    if (!step) return index;
-    let i = clampIndex(index, count);
-    for (let n = 0; n < count; n++) {
-      i = (((i + step) % count) + count) % count;
-      if (list[i]) return i;
+    const i = clampIndex(index, count);
+    if (dir === "left" || dir === "right") {
+      const step = dir === "right" ? 1 : -1;
+      let j = i;
+      for (let n = 0; n < count; n++) {
+        j = (((j + step) % count) + count) % count;
+        if (list[j]) return j;
+      }
+      return index;
+    }
+    if (dir !== "up" && dir !== "down") return index;
+    const row = Math.floor(i / cols);
+    const col = i % cols;
+    const rowCount = Math.ceil(count / cols);
+    for (let n = 1; n <= rowCount; n++) {
+      const r = dir === "down"
+        ? (row + n) % rowCount
+        : (((row - n) % rowCount) + rowCount) % rowCount;
+      const j = r * cols + col;
+      if (j < count && list[j]) return j;
     }
     return index;
   }
