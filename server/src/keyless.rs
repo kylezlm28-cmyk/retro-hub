@@ -570,7 +570,8 @@ fn outbound_client() -> Result<reqwest::Client, ()> {
 
 /// Thumbnail client (issue #45, L9; issue #72 item 3): same
 /// timeout/UA, but follows redirects only to the same origin
-/// as the original URL (at most 5 hops), so a legitimate CDN
+/// as the original URL (at most 5 requests in the chain: the
+/// original plus 4 follows), so a legitimate CDN
 /// 301/302 on the thumbnail host lands instead of reading as
 /// transient forever. A redirect to another origin stops here
 /// and surfaces as the 3xx response (transient at the caller,
@@ -1979,15 +1980,23 @@ mod tests {
     /// tests: counts every hit and answers 200 with PNG bytes,
     /// so a wrongly-followed redirect is observable (a closed
     /// port would also read as transient and hide the follow).
-    /// Returns its port, hit counter and task handle; abort the
-    /// handle when no hit is expected.
-    async fn serve_counting_png() -> (
+    /// Binds the literal `bind_ip` the test also puts in the
+    /// redirect Location (issue #75 item 1): an IP literal goes
+    /// through no resolver, so for the cross-host case the
+    /// listener uses 127.0.0.2 — never "localhost", which a
+    /// resolver may answer with ::1 first and make an
+    /// always-follow mutation land on an unbound family,
+    /// unobserved. Returns its port, hit counter and task
+    /// handle; abort the handle when no hit is expected.
+    async fn serve_counting_png(
+        bind_ip: &str,
+    ) -> (
         u16,
         std::sync::Arc<AtomicUsize>,
         tokio::task::JoinHandle<()>,
     ) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let listener = tokio::net::TcpListener::bind((bind_ip, 0))
             .await
             .expect("bind counting png");
         let port = listener.local_addr().expect("addr").port();
@@ -2198,13 +2207,16 @@ mod tests {
     /// lands a hit (and a Found cover) instead of landing on a
     /// closed port, which also reads transient. The 3xx
     /// surfaces as transient (bounded by the L7 attempt cap).
+    /// The cross-host target is the literal 127.0.0.2 (issue
+    /// #75 item 1), not "localhost": no DNS, so no resolver can
+    /// prefer ::1 and hide an always-follow mutation.
     #[tokio::test]
     async fn thumbnail_cross_host_redirect_is_not_followed() {
-        let (target_port, target_hits, target_server) = serve_counting_png().await;
+        let (target_port, target_hits, target_server) = serve_counting_png("127.0.0.2").await;
         let (url, _png, hits, server) = serve_redirector(
             1,
-            "localhost",
-            Some(format!("localhost:{target_port}")),
+            "127.0.0.2",
+            Some(format!("127.0.0.2:{target_port}")),
             false,
         )
         .await;
@@ -2232,13 +2244,14 @@ mod tests {
         );
     }
 
-    /// Issue #72 item 2: the 5-hop cap bounds a same-host
+    /// Issue #72 item 2: the request cap bounds a same-host
     /// redirect loop. The loopback server would redirect up to
-    /// 20 times; the client must stop after the capped number
-    /// of requests and surface the 3xx as transient. Removing
-    /// or raising the cap shows up in the request count.
+    /// 20 times; the client must stop after 5 requests in the
+    /// chain (original plus 4 follows) and surface the 3xx as
+    /// transient. Removing or raising the cap shows up in the
+    /// request count.
     #[tokio::test]
-    async fn thumbnail_redirect_loop_stops_at_hop_cap() {
+    async fn thumbnail_redirect_loop_stops_at_request_cap() {
         let (url, _png, hits, server) = serve_redirector(20, "127.0.0.1", None, true).await;
         match fetch_thumbnail_url(&url).await {
             ThumbOutcome::Transient => {}
@@ -2249,8 +2262,8 @@ mod tests {
         assert_eq!(
             hits.load(Ordering::SeqCst),
             5,
-            "original request plus 4 follows, stopped by the 5-hop cap \
-             (previous() reaching 5), well under the 20 offered"
+            "original request plus 4 follows, stopped when previous() \
+             reaches 5 (5 requests total), well under the 20 offered"
         );
     }
 
@@ -2260,7 +2273,7 @@ mod tests {
     /// the 3xx surfaces as transient.
     #[tokio::test]
     async fn thumbnail_same_host_different_port_redirect_is_not_followed() {
-        let (target_port, target_hits, target_server) = serve_counting_png().await;
+        let (target_port, target_hits, target_server) = serve_counting_png("127.0.0.1").await;
         let (url, _png, hits, server) = serve_redirector(
             1,
             "127.0.0.1",
