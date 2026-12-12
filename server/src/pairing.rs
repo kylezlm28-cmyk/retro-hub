@@ -487,6 +487,7 @@ mod tests {
             keyless: Arc::new(crate::keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         });
         let pair = |code: &'static str| {
             Request::builder()

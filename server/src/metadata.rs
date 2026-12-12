@@ -165,6 +165,66 @@ impl MetadataStore {
     }
 }
 
+/// Extensions an applied manual cover may carry (issue #7 cover
+/// slice), matching `keyless::sniff_image` exactly: the stored
+/// pointer is re-checked against this list before any file is
+/// touched, so a tampered row cannot point elsewhere.
+pub(crate) const MANUAL_COVER_EXTS: [&str; 3] = ["png", "jpg", "webp"];
+
+/// The server-chosen file name for one game's manual cover.
+pub(crate) fn manual_cover_file_name(game_id: i64, ext: &str) -> Option<String> {
+    if MANUAL_COVER_EXTS.contains(&ext) {
+        Some(format!("{game_id}.{ext}"))
+    } else {
+        None
+    }
+}
+
+/// Resolve a stored manual-cover pointer to a real file under
+/// `dir` (canonicalized, size-capped like every served image).
+pub(crate) fn resolve_manual_cover(
+    dir: &Path,
+    row: &crate::db::CoverOverride,
+) -> Option<(PathBuf, &'static str)> {
+    let file_name = manual_cover_file_name(row.game_id, &row.ext)?;
+    let mime = mime_for(&file_name)?;
+    let root = std::fs::canonicalize(dir).ok()?;
+    let canonical = std::fs::canonicalize(root.join(file_name)).ok()?;
+    if !canonical.starts_with(&root) || !canonical.is_file() {
+        return None;
+    }
+    if std::fs::metadata(&canonical).map(|m| m.len()).unwrap_or(0) > MAX_IMAGE_BYTES {
+        return None;
+    }
+    Some((canonical, mime))
+}
+
+/// Point `game.cover` at the manual override when its file really
+/// resolves; returns whether it did. The version marker tracks
+/// the manual file, so applying/removing busts client caches.
+pub(crate) fn apply_manual_cover(
+    game: &mut Game,
+    dir: &Path,
+    row: &crate::db::CoverOverride,
+) -> bool {
+    let Some((path, _)) = resolve_manual_cover(dir, row) else {
+        return false;
+    };
+    game.cover = Some(format!("/api/games/{}/image/cover", game.id));
+    game.cover_version = image_version_for(&path);
+    true
+}
+
+/// Load one game's manual-cover pointer and resolve its file.
+pub(crate) async fn manual_cover_image(
+    pool: &sqlx::SqlitePool,
+    dir: &Path,
+    game_id: i64,
+) -> Option<(PathBuf, &'static str)> {
+    let row = crate::db::load_cover_override(pool, game_id).await.ok()??;
+    resolve_manual_cover(dir, &row)
+}
+
 /// Cache marker for one image file (issue #68): modification
 /// time plus size, so a file replaced on disk at the same path
 /// produces a different marker (a same-size replacement still
@@ -257,16 +317,25 @@ async fn serve_image(
             return err(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
-    // Sidecar first (existing #21 behavior), then the S4 keyless
-    // cover cache.
-    let found = match state.metadata.image_path(&game.rel_path, &kind) {
+    // An applied manual cover (issue #7) wins for the cover
+    // kind; then sidecar (existing #21 behavior), then the S4
+    // keyless cover cache.
+    let manual = if kind == "cover" {
+        manual_cover_image(&state.pool, &state.manual_covers_dir, game.id).await
+    } else {
+        None
+    };
+    let found = match manual {
         Some(found) => Some(found),
-        None => {
-            state
-                .keyless
-                .cover_image(&state.pool, &game.rel_path, &kind)
-                .await
-        }
+        None => match state.metadata.image_path(&game.rel_path, &kind) {
+            Some(found) => Some(found),
+            None => {
+                state
+                    .keyless
+                    .cover_image(&state.pool, &game.rel_path, &kind)
+                    .await
+            }
+        },
     };
     let Some((path, mime)) = found else {
         return err(StatusCode::NOT_FOUND);

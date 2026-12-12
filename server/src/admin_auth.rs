@@ -1000,6 +1000,7 @@ mod tests {
                 data_dir,
                 ..Default::default()
             }),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         })
     }
 

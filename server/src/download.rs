@@ -451,6 +451,7 @@ mod tests {
             keyless: std::sync::Arc::new(crate::keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
             admin: Default::default(),
+            manual_covers_dir: std::path::PathBuf::from("manual-covers"),
         };
         let app = crate::app(state.clone());
         (
