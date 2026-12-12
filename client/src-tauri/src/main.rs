@@ -402,6 +402,12 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
 
 fn main() {
     tauri::Builder::default()
+        .setup(|_app| {
+            // Prune stale update downloads/partials from earlier
+            // runs before anything can offer them (#74 review).
+            update::sweep_old_downloads();
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,

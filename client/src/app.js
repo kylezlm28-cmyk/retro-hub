@@ -2214,7 +2214,10 @@ if (listen) {
 
   listen("update-progress", (event) => {
     const p = event.payload;
-    const pct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
+    // The total comes from the release feed: clamp so a lying or
+    // missing total can never produce a nonsense bar (#74 review).
+    const rawPct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
+    const pct = Math.min(100, Math.max(0, rawPct));
     updateProgressEl.hidden = false;
     updateProgressEl.value = pct;
     updateDetailEl.hidden = false;

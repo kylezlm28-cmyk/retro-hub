@@ -34,6 +34,16 @@ const API_BASE: &str = "https://api.github.com";
 /// (prerelease) builds included. See the module docs.
 const RELEASES_FEED_PATH: &str = "/repos/kylezlm28-cmyk/retro-hub/releases?per_page=20";
 const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Total budget for the tiny checksums file.
+const CHECKSUMS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// Total budget for the installer stream: generous for slow links
+/// (256 MiB cap), but bounded so a stalled connection cannot pend
+/// forever (review Medium/Low on PR #74).
+const INSTALLER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long verified downloads stay in the temp root before the
+/// startup sweep prunes their version folder (review Low on #74).
+const UPDATE_TEMP_TTL: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 60 * 60);
 const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 /// The Windows installer asset suffix (NSIS setup executable).
 const SETUP_SUFFIX: &str = "-setup.exe";
@@ -183,12 +193,78 @@ fn unavailable(message: String) -> UpdateStatus {
 }
 
 fn api_client(timeout: Option<std::time::Duration>) -> Result<reqwest::Client, String> {
-    let mut builder =
-        reqwest::Client::builder().user_agent(format!("RetroHub/{}", current_version()));
+    let mut builder = reqwest::Client::builder()
+        .user_agent(format!("RetroHub/{}", current_version()))
+        // The JSON API must not bounce us anywhere else.
+        .redirect(reqwest::redirect::Policy::none());
     if let Some(t) = timeout {
         builder = builder.timeout(t);
     }
     builder
+        .build()
+        .map_err(|e| format!("cannot create HTTP client: {e}"))
+}
+
+/// Hosts a release asset (or a redirect hop to it) may live on:
+/// `github.com` itself and GitHub's asset CDN
+/// (`objects.githubusercontent.com` and sister subdomains, where
+/// release downloads actually redirect). Everything else —
+/// including any `http` downgrade — is refused (#74 review).
+fn host_allowed(host: Option<&str>) -> bool {
+    match host {
+        Some("github.com") => true,
+        Some(h) => h.ends_with(".githubusercontent.com"),
+        None => false,
+    }
+}
+
+fn is_loopback_host(host: Option<&str>) -> bool {
+    matches!(host, Some("127.0.0.1" | "localhost" | "::1" | "[::1]"))
+}
+
+fn url_allowed(url: &reqwest::Url, allow_loopback: bool) -> bool {
+    if allow_loopback && is_loopback_host(url.host_str()) {
+        return matches!(url.scheme(), "http" | "https");
+    }
+    url.scheme() == "https" && host_allowed(url.host_str())
+}
+
+/// Validate a feed-supplied asset URL before requesting it.
+fn validate_download_url(url: &str, allow_loopback: bool) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| format!("invalid download URL in the release: {url}"))?;
+    if url_allowed(&parsed, allow_loopback) {
+        return Ok(());
+    }
+    Err(format!(
+        "refusing download from {} (only https on github.com or its asset CDN is allowed)",
+        parsed.host_str().unwrap_or("an unknown host")
+    ))
+}
+
+/// Client for asset/checksum downloads: connect + total timeouts,
+/// and a redirect policy that follows at most 5 hops, only to
+/// `url_allowed` targets (https on GitHub hosts in production;
+/// loopback only via the test seam). Blocked hops surface as the
+/// 3xx response, which the caller rejects.
+fn download_client(
+    total_timeout: std::time::Duration,
+    allow_loopback: bool,
+) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(format!("RetroHub/{}", current_version()))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(total_timeout)
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.stop();
+            }
+            if url_allowed(attempt.url(), allow_loopback) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
         .map_err(|e| format!("cannot create HTTP client: {e}"))
 }
@@ -253,7 +329,11 @@ async fn check_from(feed_url: &str) -> UpdateStatus {
 
 /// A release tag safe to use in a URL and as a folder name.
 fn valid_tag(tag: &str) -> bool {
-    !tag.is_empty()
+    // "." and ".." pass the charset check below but are path
+    // traversal/directory aliases, never release tags (#74 review).
+    tag != "."
+        && tag != ".."
+        && !tag.is_empty()
         && tag.len() <= 100
         && tag
             .chars()
@@ -281,10 +361,78 @@ fn parse_checksums(text: &str, file_name: &str) -> Option<String> {
     None
 }
 
+fn update_root() -> PathBuf {
+    std::env::temp_dir().join("retro-hub-update")
+}
+
 /// `<temp>/retro-hub-update/<tag>/` — the known slice-1 landing
 /// spot for verified downloads.
 fn update_dir(tag: &str) -> PathBuf {
-    std::env::temp_dir().join("retro-hub-update").join(tag)
+    update_root().join(tag)
+}
+
+fn is_part_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "part")
+}
+
+fn older_than(
+    mtime: Option<std::time::SystemTime>,
+    ttl: std::time::Duration,
+    now: std::time::SystemTime,
+) -> bool {
+    mtime.is_some_and(|t| now.duration_since(t).map(|d| d >= ttl).unwrap_or(false))
+}
+
+/// Startup sweep of the update temp root (#74 review): removes
+/// leftover `.part` files (never a completed verified download)
+/// at any age, and prunes whole version folders untouched for
+/// the TTL. Best-effort throughout, like the staging cleanups:
+/// a folder that cannot be read or removed is simply skipped.
+pub fn sweep_old_downloads() {
+    sweep_update_temp(
+        &update_root(),
+        UPDATE_TEMP_TTL,
+        std::time::SystemTime::now(),
+    );
+}
+
+fn sweep_update_temp(root: &Path, ttl: std::time::Duration, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_dir() {
+            if let Ok(inner) = std::fs::read_dir(&path) {
+                for file in inner.flatten() {
+                    let file_path = file.path();
+                    if is_part_file(&file_path) {
+                        let _ = std::fs::remove_file(&file_path);
+                    }
+                }
+            }
+            // Age by the newest contained file (last download
+            // activity in that version folder); an empty folder
+            // falls back to its own mtime.
+            let mut newest: Option<std::time::SystemTime> = None;
+            if let Ok(inner) = std::fs::read_dir(&path) {
+                for file in inner.flatten() {
+                    if let Ok(m) = file.metadata().and_then(|m| m.modified()) {
+                        newest = Some(newest.map_or(m, |n: std::time::SystemTime| n.max(m)));
+                    }
+                }
+            }
+            let newest = newest.or_else(|| meta.modified().ok());
+            if older_than(newest, ttl, now) {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        } else if is_part_file(&path) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 async fn fetch_release_by_tag(
@@ -325,13 +473,14 @@ pub async fn download<F>(
 where
     F: Fn(u64, u64),
 {
-    download_from(API_BASE, tag, installer_name, on_progress).await
+    download_from(API_BASE, tag, installer_name, false, on_progress).await
 }
 
 async fn download_from<F>(
     api_base: &str,
     tag: &str,
     installer_name: &str,
+    allow_loopback: bool,
     on_progress: F,
 ) -> Result<DownloadedUpdate, String>
 where
@@ -364,9 +513,14 @@ where
             format!("release {tag} has no {CHECKSUMS_NAME}; refusing an unverified download")
         })?;
 
-    let client = api_client(None)?;
+    // Feed-supplied URLs are validated before any request, and
+    // fetches use the timeout+redirect-policy download client.
+    validate_download_url(&asset.browser_download_url, allow_loopback)?;
+    validate_download_url(&checksums_asset.browser_download_url, allow_loopback)?;
+
     // Expected hash first (fail fast before the big download).
-    let mut sums_response = client
+    let sums_client = download_client(CHECKSUMS_TIMEOUT, allow_loopback)?;
+    let mut sums_response = sums_client
         .get(&checksums_asset.browser_download_url)
         .send()
         .await
@@ -402,6 +556,7 @@ where
     let dest = dir.join(installer_name);
     let part = dir.join(format!("{installer_name}.part"));
 
+    let client = download_client(INSTALLER_TIMEOUT, allow_loopback)?;
     let mut response = client
         .get(&asset.browser_download_url)
         .send()
@@ -414,31 +569,43 @@ where
     let mut downloaded: u64 = 0;
     let mut hasher = Sha256::new();
     let mut too_large = false;
+    let mut stream_error: Option<String> = None;
     {
         let mut file = tokio::fs::File::create(&part)
             .await
             .map_err(|e| format!("cannot create download file: {e}"))?;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| format!("installer download interrupted: {e}"))?
-        {
+        loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(e) => {
+                    stream_error = Some(format!("installer download interrupted: {e}"));
+                    break;
+                }
+            };
             downloaded += chunk.len() as u64;
             if downloaded > MAX_INSTALLER_BYTES {
                 too_large = true;
                 break;
             }
             hasher.update(&chunk);
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| format!("cannot write download file: {e}"))?;
+            if let Err(e) = file.write_all(&chunk).await {
+                stream_error = Some(format!("cannot write download file: {e}"));
+                break;
+            }
             on_progress(downloaded, total);
         }
-        if !too_large {
-            file.flush()
-                .await
-                .map_err(|e| format!("cannot finish download file: {e}"))?;
+        if !too_large && stream_error.is_none() {
+            if let Err(e) = file.flush().await {
+                stream_error = Some(format!("cannot finish download file: {e}"));
+            }
         }
+    }
+    // Any failure after the .part file exists removes it: a kept
+    // partial is never a valid verified download (#74 review).
+    if let Some(e) = stream_error {
+        tokio::fs::remove_file(&part).await.ok();
+        return Err(e);
     }
     if too_large {
         tokio::fs::remove_file(&part).await.ok();
@@ -477,7 +644,7 @@ where
 /// path outside the update download folder. This never executes
 /// the installer itself: running it stays a manual user decision.
 pub fn show_in_folder(path: &str) -> Result<(), String> {
-    let root = std::env::temp_dir().join("retro-hub-update");
+    let root = update_root();
     let canonical_root = root
         .canonicalize()
         .map_err(|_| "update download folder not found".to_string())?;
@@ -604,6 +771,8 @@ mod tests {
         assert!(!valid_tag("../evil"));
         assert!(!valid_tag("a/b"));
         assert!(!valid_tag(""));
+        assert!(!valid_tag("."), "dot alias rejected explicitly");
+        assert!(!valid_tag(".."), "dot-dot alias rejected explicitly");
         assert!(valid_installer_name("Retro.Hub_0.1.0_x64-setup.exe"));
         assert!(!valid_installer_name("dir/evil-setup.exe"));
         assert!(!valid_installer_name("retro-hub-server.exe"));
@@ -647,10 +816,20 @@ mod tests {
         let payload: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
         let good_hash = sha256_hex(&payload);
 
-        let (base, handle) = serve_download_fixture(tag, installer, &payload, &good_hash, 3).await;
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &good_hash,
+            installer,
+            true,
+            InstallerKind::Normal,
+            3,
+        )
+        .await;
         let progress = std::sync::Arc::new(StdMutex::new(Vec::new()));
         let seen = progress.clone();
-        let result = download_from(&base, tag, installer, move |downloaded, total| {
+        let result = download_from(&base, tag, installer, true, move |downloaded, total| {
             seen.lock()
                 .expect("progress lock")
                 .push((downloaded, total));
@@ -682,9 +861,18 @@ mod tests {
 
         // Mismatch: same flow with a wrong expected hash must
         // error and keep no installer file.
-        let (base, handle) =
-            serve_download_fixture(tag, installer, &payload, &"0".repeat(64), 3).await;
-        let err = download_from(&base, tag, installer, |_, _| {})
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &"0".repeat(64),
+            installer,
+            true,
+            InstallerKind::Normal,
+            3,
+        )
+        .await;
+        let err = download_from(&base, tag, installer, true, |_, _| {})
             .await
             .expect_err("mismatched checksum must fail");
         assert!(err.contains("checksum mismatch"), "unexpected error: {err}");
@@ -697,16 +885,228 @@ mod tests {
         let _ = std::fs::remove_dir_all(update_dir(tag));
     }
 
-    /// Serve the three requests of `download_from` (release JSON
-    /// by tag, checksums, installer) on loopback. `requests` must
-    /// be 3 (checksums + release + installer; order is release,
-    /// checksums, installer by the code flow — the router answers
-    /// by path regardless of order).
+    /// #74 review: refusal paths must fail closed before any
+    /// installer bytes are kept — no checksums asset in the
+    /// release, and no checksums entry for the installer.
+    #[tokio::test]
+    async fn download_refuses_without_checksums_asset_or_entry() {
+        // Distinct tag per download test: they run in parallel
+        // and each owns its temp version folder.
+        let tag = "v0.1.2-test";
+        let installer = "Retro.Hub_0.1.0_x64-setup.exe";
+        let payload: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
+        let good_hash = sha256_hex(&payload);
+        let dest = update_dir(tag).join(installer);
+        let part = update_dir(tag).join(format!("{installer}.part"));
+        let _ = std::fs::remove_dir_all(update_dir(tag));
+
+        // No SHA256SUMS.txt asset at all: refuse after the
+        // release lookup alone (1 request), keep nothing.
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &good_hash,
+            installer,
+            false,
+            InstallerKind::Normal,
+            1,
+        )
+        .await;
+        let err = download_from(&base, tag, installer, true, |_, _| {})
+            .await
+            .expect_err("missing checksums asset must refuse");
+        assert!(err.contains("no SHA256SUMS"), "unexpected error: {err}");
+        assert!(!dest.exists() && !part.exists(), "nothing kept");
+        handle.await.expect("fixture task");
+
+        // Checksums present but no entry for this installer:
+        // refuse after release + checksums (2 requests).
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &good_hash,
+            "other-setup.exe",
+            true,
+            InstallerKind::Normal,
+            2,
+        )
+        .await;
+        let err = download_from(&base, tag, installer, true, |_, _| {})
+            .await
+            .expect_err("missing checksum entry must refuse");
+        assert!(err.contains("no checksum entry"), "unexpected error: {err}");
+        assert!(!dest.exists() && !part.exists(), "nothing kept");
+        handle.await.expect("fixture task");
+        let _ = std::fs::remove_dir_all(update_dir(tag));
+    }
+
+    /// #74 review: same-host (allowlisted) redirects land after
+    /// verification; a blocked cross-host redirect and a
+    /// truncated body error out and keep no file (no .part left).
+    #[tokio::test]
+    async fn download_redirects_and_truncation() {
+        let tag = "v0.1.3-test";
+        let installer = "Retro.Hub_0.1.0_x64-setup.exe";
+        let payload: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
+        let good_hash = sha256_hex(&payload);
+        let dest = update_dir(tag).join(installer);
+        let part = update_dir(tag).join(format!("{installer}.part"));
+
+        // Same-host redirect (loopback seam): release, checksums,
+        // installer 301, then the final target — 4 requests.
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &good_hash,
+            installer,
+            true,
+            InstallerKind::RedirectSameHost,
+            4,
+        )
+        .await;
+        let result = download_from(&base, tag, installer, true, |_, _| {})
+            .await
+            .expect("same-host redirect lands verified");
+        assert_eq!(result.sha256, good_hash);
+        assert_eq!(std::fs::read(&dest).expect("landed"), payload);
+        handle.await.expect("fixture task");
+        let _ = std::fs::remove_dir_all(update_dir(tag));
+
+        // Blocked redirect: refused at the 301 (3 requests).
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &good_hash,
+            installer,
+            true,
+            InstallerKind::RedirectBlocked,
+            3,
+        )
+        .await;
+        let err = download_from(&base, tag, installer, true, |_, _| {})
+            .await
+            .expect_err("blocked redirect must fail");
+        assert!(err.contains("answered 301"), "unexpected error: {err}");
+        assert!(!dest.exists() && !part.exists(), "nothing kept");
+        handle.await.expect("fixture task");
+
+        // Truncated body (declared longer than sent): stream
+        // error, .part removed.
+        let (base, handle) = serve_download_fixture(
+            tag,
+            installer,
+            &payload,
+            &good_hash,
+            installer,
+            true,
+            InstallerKind::Truncated,
+            3,
+        )
+        .await;
+        let err = download_from(&base, tag, installer, true, |_, _| {})
+            .await
+            .expect_err("truncated body must fail");
+        assert!(err.contains("interrupted"), "unexpected error: {err}");
+        assert!(!dest.exists() && !part.exists(), "partial removed");
+        handle.await.expect("fixture task");
+        let _ = std::fs::remove_dir_all(update_dir(tag));
+    }
+
+    #[test]
+    fn download_url_validation() {
+        // Production rule (allow_loopback=false).
+        assert!(validate_download_url(
+            "https://github.com/o/r/releases/download/v1/x-setup.exe",
+            false
+        )
+        .is_ok());
+        assert!(validate_download_url("https://objects.githubusercontent.com/x", false).is_ok());
+        assert!(validate_download_url("https://raw.githubusercontent.com/x", false).is_ok());
+        assert!(validate_download_url("http://github.com/x-setup.exe", false).is_err());
+        assert!(validate_download_url("https://evil.example.com/x-setup.exe", false).is_err());
+        assert!(validate_download_url("https://sub.github.com/x", false).is_err());
+        assert!(validate_download_url("http://127.0.0.1:8080/x", false).is_err());
+        // Test seam only.
+        assert!(validate_download_url("http://127.0.0.1:8080/x", true).is_ok());
+        assert!(validate_download_url("https://evil.example.com/x", true).is_err());
+    }
+
+    #[test]
+    fn sweep_prunes_old_version_folders_and_part_files() {
+        let root = std::env::temp_dir().join(format!(
+            "retro-hub-update-sweep-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let old_dir = root.join("v0.0.1-old");
+        let new_dir = root.join("v0.1.1-test");
+        std::fs::create_dir_all(&old_dir).expect("old dir");
+        std::fs::create_dir_all(&new_dir).expect("new dir");
+        let now = std::time::SystemTime::now();
+        let set_mtime = |path: &std::path::Path, when: std::time::SystemTime| {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(path)
+                .expect("open for mtime")
+                .set_modified(when)
+                .expect("set mtime");
+        };
+        std::fs::write(old_dir.join("old-setup.exe"), b"old").expect("old file");
+        set_mtime(
+            &old_dir.join("old-setup.exe"),
+            now - std::time::Duration::from_secs(30 * 24 * 60 * 60),
+        );
+        std::fs::write(new_dir.join("new-setup.exe"), b"new").expect("new file");
+        std::fs::write(new_dir.join("leftover-setup.exe.part"), b"part").expect("part file");
+        std::fs::write(root.join("stray.part"), b"part").expect("stray part");
+
+        sweep_update_temp(&root, std::time::Duration::from_secs(7 * 24 * 60 * 60), now);
+
+        assert!(!old_dir.exists(), "stale version folder pruned");
+        assert!(
+            new_dir.join("new-setup.exe").exists(),
+            "fresh download kept"
+        );
+        assert!(
+            !new_dir.join("leftover-setup.exe.part").exists(),
+            "leftover .part removed at any age"
+        );
+        assert!(
+            !root.join("stray.part").exists(),
+            "stray .part at root removed"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum InstallerKind {
+        Normal,
+        RedirectSameHost,
+        RedirectBlocked,
+        Truncated,
+    }
+
+    /// Serve the requests of `download_from` (release JSON by
+    /// tag, checksums, installer) on loopback, answering by path
+    /// regardless of order. `requests` is the exact number of
+    /// HTTP requests the flow under test is expected to make, so
+    /// the server task finishes exactly then.
+    #[allow(clippy::too_many_arguments)]
     async fn serve_download_fixture(
         tag: &str,
         installer: &str,
         payload: &[u8],
         expected_hash: &str,
+        sums_entry_name: &str,
+        include_sums: bool,
+        kind: InstallerKind,
         requests: usize,
     ) -> (String, tokio::task::JoinHandle<()>) {
         // Std listener on a blocking thread: the fixture must not
@@ -717,23 +1117,82 @@ mod tests {
         let addr = listener.local_addr().expect("addr");
         let base = format!("http://{addr}");
         let release_path = format!("/repos/{REPO}/releases/tags/{tag}");
+        let mut assets = vec![serde_json::json!({
+            "name": installer, "size": payload.len(),
+            "browser_download_url": format!("{base}/dl/{installer}")
+        })];
+        if include_sums {
+            assets.push(serde_json::json!({
+                "name": CHECKSUMS_NAME, "size": 100,
+                "browser_download_url": format!("{base}/dl/{CHECKSUMS_NAME}")
+            }));
+        }
         let release_json = serde_json::json!({
             "tag_name": tag,
             "body": "test release",
             "published_at": "2026-12-10T22:19:01Z",
             "draft": false,
             "prerelease": true,
-            "assets": [
-                {"name": installer, "size": payload.len(), "browser_download_url": format!("{base}/dl/{installer}")},
-                {"name": CHECKSUMS_NAME, "size": 100, "browser_download_url": format!("{base}/dl/{CHECKSUMS_NAME}")},
-            ]
+            "assets": assets,
         })
         .to_string();
-        let sums = format!("{expected_hash}  {installer}\n");
-        let mut routes: HashMap<String, (u16, Vec<u8>)> = HashMap::new();
-        routes.insert(release_path, (200, release_json.into_bytes()));
-        routes.insert(format!("/dl/{CHECKSUMS_NAME}"), (200, sums.into_bytes()));
-        routes.insert(format!("/dl/{installer}"), (200, payload.to_vec()));
+        let sums = format!("{expected_hash}  {sums_entry_name}\n");
+        // (status, body, Location header, declared length override)
+        type Route = (u16, Vec<u8>, Option<String>, Option<u64>);
+        let mut routes: HashMap<String, Route> = HashMap::new();
+        routes.insert(release_path, (200, release_json.into_bytes(), None, None));
+        routes.insert(
+            format!("/dl/{CHECKSUMS_NAME}"),
+            (200, sums.into_bytes(), None, None),
+        );
+        match kind {
+            InstallerKind::Normal => {
+                routes.insert(
+                    format!("/dl/{installer}"),
+                    (200, payload.to_vec(), None, None),
+                );
+            }
+            InstallerKind::RedirectSameHost => {
+                routes.insert(
+                    format!("/dl/{installer}"),
+                    (
+                        301,
+                        Vec::new(),
+                        Some(format!("{base}/dl/{installer}-final")),
+                        None,
+                    ),
+                );
+                routes.insert(
+                    format!("/dl/{installer}-final"),
+                    (200, payload.to_vec(), None, None),
+                );
+            }
+            InstallerKind::RedirectBlocked => {
+                routes.insert(
+                    format!("/dl/{installer}"),
+                    (
+                        301,
+                        Vec::new(),
+                        Some("https://example.invalid/evil-setup.exe".to_string()),
+                        None,
+                    ),
+                );
+            }
+            InstallerKind::Truncated => {
+                // Declare more bytes than are sent, then close:
+                // the client stream must error, not hang or keep
+                // the partial file.
+                routes.insert(
+                    format!("/dl/{installer}"),
+                    (
+                        200,
+                        payload.to_vec(),
+                        None,
+                        Some(payload.len() as u64 + 4096),
+                    ),
+                );
+            }
+        }
         let handle = tokio::task::spawn_blocking(move || {
             for _ in 0..requests {
                 let Ok((mut sock, _)) = listener.accept() else {
@@ -754,14 +1213,19 @@ mod tests {
                 }
                 let text = String::from_utf8_lossy(&req);
                 let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
-                let (status, body) = routes
-                    .get(&path)
-                    .cloned()
-                    .unwrap_or((404, b"nope".to_vec()));
-                let header = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
+                let (status, body, location, declared) =
+                    routes
+                        .get(&path)
+                        .cloned()
+                        .unwrap_or((404, b"nope".to_vec(), None, None));
+                let mut header = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    declared.unwrap_or(body.len() as u64)
                 );
+                if let Some(loc) = location {
+                    header.push_str(&format!("Location: {loc}\r\n"));
+                }
+                header.push_str("\r\n");
                 if sock.write_all(header.as_bytes()).is_err() {
                     return;
                 }
