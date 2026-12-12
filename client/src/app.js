@@ -290,6 +290,10 @@ const noticeTextEl = document.getElementById("notice-text");
 const noticeBtn = document.getElementById("notice-btn");
 const clockEl = document.getElementById("clock");
 const profileBtn = document.getElementById("profile-btn");
+const quickProfileEl = document.getElementById("quick-profile");
+const quickProfileNameEl = document.getElementById("quick-profile-name");
+const quickServerStatusEl = document.getElementById("quick-server-status");
+const quickActions = [...quickProfileEl.querySelectorAll("[data-profile-action]")];
 const serverStatusEl = document.getElementById("server-status");
 const serverStatusLabelEl = document.getElementById("server-status-label");
 const sysArrowsEl = document.getElementById("sys-arrows");
@@ -1274,20 +1278,36 @@ async function refreshQuietly() {
 // Server indicator (v3 top bar): driven only by real refresh
 // outcomes — checking until the first answer, online after a
 // successful list, offline after a failed one. Never guessed.
+function syncQuickServerStatus() {
+  if (!quickServerStatusEl || !serverStatusEl) return;
+  const state = serverStatusEl.dataset.state || "checking";
+  quickServerStatusEl.dataset.state = state;
+  quickServerStatusEl.textContent =
+    state === "online" ? "Online"
+    : state === "offline" ? "Unavailable"
+    : state === "notPaired" ? "Not paired"
+    : state === "accessDenied" ? "Access denied"
+    : "Connecting…";
+}
+
 function setServerState(state) {
   if (!serverStatusEl) return;
   serverStatusEl.dataset.state = state;
   serverStatusLabelEl.textContent =
     state === "online" ? "Server connected"
     : state === "offline" ? "Server unavailable"
+    : state === "notPaired" ? "Not paired"
+    : state === "accessDenied" ? "Access denied"
     : "Connecting…";
+  syncQuickServerStatus();
 }
 
 async function refreshGames() {
   if (!requireTauri()) return false;
   if (!paired) {
-    setServerState("offline");
-    serverStatusLabelEl.textContent = "Not paired";
+    // Distinct from offline (QA #139 Low): the server may be
+    // fine; this PC simply has no pairing yet.
+    setServerState("notPaired");
     renderGames([]);
     setEmptyLibrary(false);
     showNotPaired();
@@ -1319,7 +1339,10 @@ async function refreshGames() {
     setServerState("online");
     return true;
   } catch (e) {
-    setServerState("offline");
+    // A 401/403 (unauthorized) is its own amber Access denied
+    // state, not offline (QA #139 Low); anything else that
+    // fails before an answer is offline.
+    setServerState(e && e.kind === "unauthorized" ? "accessDenied" : "offline");
     setEmptyLibrary(false);
     renderGames([]);
     showLoadError(e);
@@ -1541,6 +1564,7 @@ function applyScreen(name) {
   closeOptionsSheet();
   closeLetterSheet();
   closeDownloads();
+  closeQuickProfile(false);
   const from = currentScreen;
   if (!isHome(name) && isHome(from)) panelFrom = from;
   currentScreen = name;
@@ -1727,6 +1751,8 @@ function setAvatar(el, profile) {
 function drawProfile() {
   const storedName = savedProfile.name || "Player 1";
   setAvatar(profileBtn.querySelector(".menu-avatar"), savedProfile);
+  setAvatar(quickProfileEl.querySelector(".menu-avatar"), savedProfile);
+  quickProfileNameEl.textContent = storedName;
   field("profile-name").textContent = storedName;
   const switchValue = field("switch-user-value");
   if (switchValue) switchValue.textContent = storedName;
@@ -1964,12 +1990,73 @@ userPickerCreateBtn.addEventListener("click", () => {
 });
 switchUserBtn.addEventListener("click", () => openUserPicker(switchUserBtn));
 
+// ---- Avatar quick menu (v3 rounds 5/6/10) ----
+// The round avatar opens this card instead of jumping straight
+// into Profile. Every action lands on a screen that already
+// exists: Profile/Settings/Storage/Server open the settings
+// screen on that pane, Switch user opens the picker above, and
+// Refresh library runs the same refresh as R. Nothing new is
+// sent anywhere; closing returns focus to the avatar.
+let quickOpen = false;
+
+function moveQuickFocus(dir) {
+  playUiSound("move");
+  const next = RetroNav.menuRowAfter(quickActions.indexOf(document.activeElement), dir, quickActions.length);
+  if (next >= 0) quickActions[next].focus();
+}
+
+function openQuickProfile() {
+  if (quickOpen) return;
+  if (busy || playing || optionsOpen || downloadsOpen || userPickerOpen || cacheOpen || osk.open
+    || letterSheetOpen || noticeActive || !launchViewEl.hidden || !isHome(currentScreen)) return;
+  quickOpen = true;
+  quickProfileEl.hidden = false;
+  profileBtn.setAttribute("aria-expanded", "true");
+  quickActions[0].focus();
+  rise(quickProfileEl, -8, 180);
+}
+
+function closeQuickProfile(restoreFocus = true) {
+  if (!quickOpen) return;
+  quickOpen = false;
+  quickProfileEl.hidden = true;
+  profileBtn.setAttribute("aria-expanded", "false");
+  if (restoreFocus) profileBtn.focus();
+}
+
+function quickAction(kind) {
+  playUiSound("confirm");
+  closeQuickProfile(false);
+  if (kind === "profile") openMenu("profile");
+  else if (kind === "storage") {
+    openMenu("settings");
+    setCategory("storage", false);
+    focusFirstRow();
+  } else if (kind === "server") {
+    openMenu("settings");
+    focusFirstRow();
+  } else if (kind === "switch-user") openUserPicker(profileBtn);
+  else if (kind === "refresh") { void refreshGames(); }
+  else openMenu("settings");
+}
+
+quickActions.forEach((btn) => {
+  btn.addEventListener("click", () => quickAction(btn.dataset.profileAction));
+  btn.addEventListener("mouseenter", () => btn.focus());
+});
+
+document.addEventListener("click", (event) => {
+  if (!quickOpen) return;
+  if (quickProfileEl.contains(event.target) || profileBtn.contains(event.target)) return;
+  closeQuickProfile(false);
+});
+
 function maybeShowUserPickerAtStartup() {
   // Later runs go straight to the picker (last user remembered
   // from a previous run); the first run keeps today's pairing
   // flow untouched, and a notice screen (unpaired/unreachable)
   // is never covered by the picker.
-  if (!hadCurrentUser || userPickerOpen || noticeActive) return;
+  if (!hadCurrentUser || userPickerOpen || noticeActive || quickOpen) return;
   openUserPicker(null);
 }
 
@@ -2324,7 +2411,7 @@ function openLetterSheet() {
   // The modal launch view (#94) blocks this sheet too: it stays up
   // through the steps (playing) and the failure phase (not playing),
   // and this sheet would otherwise cover it (z-index 50 over 40).
-  if (letterSheetOpen || downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open || userPickerOpen
+  if (letterSheetOpen || downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open || userPickerOpen || quickOpen
     || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (currentScreen !== "library" || !RetroNav.letterIndexVisible(currentGames.length)) return;
   const present = new Set(RetroNav.presentLetters(currentGames));
@@ -2504,7 +2591,7 @@ async function refreshDownloads() {
 
 async function openDownloads() {
   if (downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open
-    || letterSheetOpen || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
+    || letterSheetOpen || quickOpen || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (!isHome(currentScreen)) return;
   downloadsOrigin = document.activeElement;
   downloadsOpen = true;
@@ -2798,7 +2885,7 @@ function updateOptionsSavesCount() {
 function openOptionsForFocused() {
   const game = currentGames[focusedIndex];
   if (!game || currentScreen !== "library" || busy || playing || noticeActive
-    || cacheOpen || osk.open || letterSheetOpen || optionsOpen || downloadsOpen || userPickerOpen
+    || cacheOpen || osk.open || letterSheetOpen || optionsOpen || downloadsOpen || userPickerOpen || quickOpen
     || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   optionsGame = game;
   optionsTitleEl.textContent = game.title;
@@ -3442,6 +3529,7 @@ function handleDirection(dir) {
   if (removeConfirmOpen) { moveRemoveConfirmFocus(dir); return; }
   if (saveConflictOpen) { moveSaveConflictFocus(dir); return; }
   if (userPickerOpen) { moveUserPickerFocus(dir); return; }
+  if (quickOpen) { moveQuickFocus(dir); return; }
   if (downloadsOpen) { moveDownloadsFocus(dir); return; }
   if (optionsOpen) { moveOptionsFocus(dir); return; }
   if (letterSheetOpen) { moveLetterFocus(dir); return; }
@@ -3509,6 +3597,11 @@ function activateFocused() {
     if (el && el.tagName === "BUTTON") el.click();
     return;
   }
+  if (quickOpen) {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    return;
+  }
   if (downloadsOpen) { void downloadsAction("primary"); return; }
   // Row handlers play their own sounds (also the mouse path),
   // like jumpToLetter below.
@@ -3552,6 +3645,7 @@ function goBack() {
   if (removeConfirmOpen) { playUiSound("back"); closeRemoveConfirm(); return; }
   if (saveConflictOpen) { void chooseSaveConflict("cancel"); return; }
   if (userPickerOpen) { backUserPicker(); return; }
+  if (quickOpen) { playUiSound("back"); closeQuickProfile(); return; }
   if (downloadsOpen) { playUiSound("back"); closeDownloads(); return; }
   if (optionsOpen) { playUiSound("back"); optionsStepBack(); return; }
   if (letterSheetOpen) { playUiSound("back"); closeLetterSheet(); return; }
@@ -3718,6 +3812,27 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if (quickOpen) {
+    // Avatar quick menu (v3): arrows move between actions,
+    // Enter clicks the focused action, Esc/B closes back to
+    // the avatar, Tab traps. Everything else is swallowed.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveQuickFocus(dirs[event.key]);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const el = document.activeElement;
+      if (el && el.tagName === "BUTTON") el.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      playUiSound("back");
+      closeQuickProfile();
+    } else if (event.key === "Tab") {
+      trapDialog(event, quickActions);
+    }
+    return;
+  }
   if (installConfirmOpen) {
     // Modal install confirmation (issue #35 slice 2): arrows
     // move between Later and Install now, Enter clicks the
@@ -3877,7 +3992,7 @@ document.addEventListener("mousedown", () => noteInput("mouse"));
 let wheelAt = 0;
 document.addEventListener("wheel", (event) => {
   noteInput("mouse");
-  if (osk.open || cacheOpen || downloadsOpen || saveConflictOpen || userPickerOpen || !isHome(currentScreen) || busy || playing) return;
+  if (osk.open || cacheOpen || downloadsOpen || saveConflictOpen || userPickerOpen || quickOpen || !isHome(currentScreen) || busy || playing) return;
   if (Math.abs(event.deltaY) < 4) return;
   const now = Date.now();
   if (now - wheelAt < 250) return;
@@ -3932,35 +4047,38 @@ function pollGamepad() {
     }
     // X opens the focused game's options sheet (issue #105),
     // never over the Downloads screen or the letter sheet.
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen && !userPickerOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen && !userPickerOpen && !quickOpen) {
       openOptionsForFocused();
     }
     // Y opens Downloads on both home screens (#104); R (keyboard
     // only) is now the only refresh key. Y must not open
     // Downloads over the options sheet either (#105 QA).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {
       void openDownloads();
     }
     // LB / RB: the previous / next system. Inside a library that
     // switches shelf (#30: on the systems screen it moves the focus,
     // wrapping like the D-pad, so the legend can show it there too).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 4) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {
       if (currentScreen === "library") switchSystem(-1);
       else if (currentScreen === "systems") handleDirection("left");
     }
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 5) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {
       if (currentScreen === "library") switchSystem(1);
       else if (currentScreen === "systems") handleDirection("right");
     }
-    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !userPickerOpen) {
+    if ((RetroNav.edgePressed(padPrevButtons, pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !userPickerOpen && !quickOpen) {
       openLetterSheet();
     }
     if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 9) && !busy && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen) {
       if (cacheOpen) closeCache();
+      // Menu/Start toggles the avatar quick menu on the home
+      // screens (v3); Settings stays one action inside it.
+      else if (quickOpen) closeQuickProfile();
       // Modal launch view (#94 QA): Menu/Start must not open Settings
       // underneath it while the steps run or the failure waits.
       else if (RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) { /* modal launch view: Menu does nothing */ }
-      else if (isHome(currentScreen)) openSettings();
+      else if (isHome(currentScreen)) openQuickProfile();
       else goHome();
     }
   }
@@ -4206,7 +4324,10 @@ launchRetryBtn.addEventListener("click", () => {
 launchBackBtn.addEventListener("click", dismissLaunchFailure);
 updateBtn.addEventListener("click", () => openMenu("about"));
 document.getElementById("menu-refresh").addEventListener("click", () => { void refreshGames(); });
-profileBtn.addEventListener("click", () => openMenu("profile"));
+profileBtn.addEventListener("click", () => {
+  if (quickOpen) closeQuickProfile();
+  else openQuickProfile();
+});
 backBtn.addEventListener("click", goBack);
 systemBtn.addEventListener("click", () => { if (!busy) navigate("systems", "back"); });
 window.addEventListener("focus", refreshQuietly);

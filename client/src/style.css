@@ -2175,3 +2175,62 @@ button.menu-row:focus .row-value { color: #344940; }
 #screen-library .box::before, #screen-library .box::after { display: none; }
 #screen-library .box.focused .box-clip { outline: calc(var(--u) * 4) solid var(--ink); outline-offset: calc(var(--u) * 4); }
 #screen-library .box:hover .box-clip { outline: calc(var(--u) * 4) solid var(--ink); outline-offset: calc(var(--u) * 4); }
+
+/* ---------- #138 QA fixes: avatar quick menu, profile fit,
+   distinct server states ----------
+   Later rules win. The quick menu is the v3 card under the
+   avatar; every action lands on an existing pane. The
+   profile pane compacts so its extra Refresh/Switch rows
+   fit above the help and Save rows at both sizes. */
+:root {
+  --bg: #0b0d12;
+  --s1: #161a22;
+  --edge: #5d6575;
+}
+
+/* Avatar quick menu card (rounds 5/6/10). */
+#quick-profile { position: absolute; top: calc(var(--u) * 78); right: 0; z-index: 30; width: calc(var(--u) * 390); color: var(--ink); }
+.quick-profile-card { padding: calc(var(--u) * 19); border: 1px solid var(--edge); border-radius: calc(var(--u) * 23); background: var(--s3); }
+.quick-profile-heading { display: flex; align-items: center; gap: calc(var(--u) * 16); padding-bottom: calc(var(--u) * 20); margin-bottom: calc(var(--u) * 15); border-bottom: 1px solid var(--edge); }
+.quick-profile-heading .menu-avatar { flex: none; width: calc(var(--u) * 56); height: calc(var(--u) * 56); border-radius: 50%; }
+.quick-profile-heading h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: calc(var(--u) * 30); font-weight: 700; }
+.quick-profile-actions { display: grid; gap: calc(var(--u) * 5); }
+.quick-profile-actions button { min-height: calc(var(--u) * 59); padding: calc(var(--u) * 8) calc(var(--u) * 13); display: flex; align-items: center; gap: calc(var(--u) * 13); color: inherit; font: inherit; font-size: calc(var(--u) * 24); text-align: left; background: transparent; border: 0; border-radius: 0; cursor: pointer; }
+.quick-profile-actions button:hover { background: var(--s2); }
+.quick-profile-actions button:focus { background: var(--s2); outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 2); }
+.quick-profile-actions svg { flex: none; width: calc(var(--u) * 32); height: calc(var(--u) * 32); }
+.quick-profile-actions svg * { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.quick-profile-actions .server-indicator { margin-left: auto; }
+#quick-server-status[data-state="online"]::after { display: none; }
+#quick-server-status[data-state="online"]::before { content: ""; flex: none; width: calc(var(--u) * 8); height: calc(var(--u) * 8); border-radius: 50%; background: #76d5a0; }
+#quick-server-status[data-state="offline"]::before { content: ""; flex: none; width: calc(var(--u) * 8); height: calc(var(--u) * 8); border-radius: 50%; background: #f18b85; }
+#quick-server-status[data-state="notPaired"], #quick-server-status[data-state="accessDenied"] { color: #edb46d; }
+#quick-server-status[data-state="notPaired"]::before, #quick-server-status[data-state="accessDenied"]::before { content: ""; flex: none; width: calc(var(--u) * 8); height: calc(var(--u) * 8); border-radius: 50%; background: #edb46d; }
+/* Top bar: Not paired / Access denied are amber dot + label
+   states of their own, never the offline cut-server icon. */
+.server-indicator[data-state="notPaired"], .server-indicator[data-state="accessDenied"] { color: #edb46d; }
+.server-indicator[data-state="notPaired"]::before, .server-indicator[data-state="accessDenied"]::before { content: ""; flex: none; width: calc(var(--u) * 8); height: calc(var(--u) * 8); border-radius: 50%; background: #edb46d; }
+#quick-profile .console-legend { margin: calc(var(--u) * 15) 0 0; padding-top: calc(var(--u) * 15); border-top: 1px solid var(--edge); justify-content: center; color: #ffffff; font-size: calc(var(--u) * 28); }
+#app:has(#profile-btn[aria-expanded="true"]) :is(#screen-systems, #screen-library, #notice) { opacity: .42; pointer-events: none; }
+
+#quick-server-status[data-state="notPaired"], #quick-server-status[data-state="accessDenied"] { color: #edb46d; }
+#quick-server-status[data-state="notPaired"]::before, #quick-server-status[data-state="accessDenied"]::before { content: ""; flex: none; width: calc(var(--u) * 8); height: calc(var(--u) * 8); border-radius: 50%; background: #edb46d; }
+/* Top bar: Not paired / Access denied are amber dot + label
+.server-indicator[data-state="notPaired"], .server-indicator[data-state="accessDenied"] { color: #edb46d; }
+.server-indicator[data-state="notPaired"]::before, .server-indicator[data-state="accessDenied"]::before { content: ""; flex: none; width: calc(var(--u) * 8); height: calc(var(--u) * 8); border-radius: 50%; background: #edb46d; }
+
+/* Profile pane budget with the two extra client rows: compact
+   rows and choices so the Color line ends above the help and
+   Save rows inside the grown surface. */
+.menu-pane[data-pane="profile"] .pane-head { min-height: calc(var(--u) * 52); margin-bottom: calc(var(--u) * 12); }
+.menu-pane[data-pane="profile"] .menu-row { min-height: calc(var(--u) * 56); }
+.menu-pane[data-pane="profile"] .menu-rows { gap: calc(var(--u) * 8); }
+#settings .menu-pane[data-pane="profile"] .sound-rows { margin-top: calc(var(--u) * 8); }
+#settings .menu-pane[data-pane="profile"] .avatar-choices { margin-top: calc(var(--u) * 8); }
+.menu-pane[data-pane="profile"] .option-line { min-height: calc(var(--u) * 72); }
+
+/* The "shown in the top bar" preview bar duplicated the
+   identity/avatar preview and overlapped the help line at
+   the surface bottom; the prototype has no such bar. */
+#settings[data-menu-mode="profile"] .profile-bar, #settings .profile-bar { display: none; }
+
