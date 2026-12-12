@@ -717,3 +717,30 @@ test("v3 remaining screens: quick menu, settings sizes, sheets, notices, picker 
   assert.ok(css.includes('.server-indicator[data-state="notPaired"]'), "amber dot styling for the new states");
   assert.ok(css.includes('#settings[data-menu-mode="profile"] .profile-bar, #settings .profile-bar { display: none; }'), "top-bar preview bar hidden so it cannot overlap the help line");
 });
+
+test("v3 gap fixes: initial avatars, legend order, wide art, sliding dots (#138 follow-up)", () => {
+  // Top bar + quick menu avatars show the active user's
+  // initial (round 10); settings previews keep the chosen art.
+  assert.ok(js.includes("function setInitialAvatar(el, profile)"), "initial avatar helper");
+  assert.ok(js.includes("setInitialAvatar(profileBtn.querySelector"), "top bar shows the initial");
+  assert.ok(js.includes("setInitialAvatar(quickProfileEl.querySelector"), "quick menu shows the initial");
+  assert.ok(css.includes('#topbar #profile-btn .menu-avatar { font-size: calc(var(--u) * 24);'), "initial sized for the round avatar");
+  // Library legend order is the fixed A B X Y LB/RB order.
+  const lib = html.slice(html.indexOf('id="screen-library"'), html.indexOf('id="notice"'));
+  assert.ok(lib.indexOf("> Downloads</span>") < lib.indexOf("Switch console"), "Downloads (Y) before Switch console (LB/RB)");
+  // About carries no Preview chip (removed in round 5).
+  const about = html.slice(html.indexOf('data-pane="about"'), html.indexOf('id="update-notes"'));
+  assert.ok(!about.includes(">Preview</span>"), "no Preview chip on About");
+  // Wide background art: small blur, darkened, overscanned.
+  assert.ok(css.includes(".bg-layer.wide img {"), "wide art rule exists");
+  assert.ok(css.includes("filter: blur(calc(var(--u) * 4)) brightness(.62);"), "prototype 4u blur on wide art");
+  // Stage dots: one sliding marker, not per-dot dashes.
+  assert.ok(html.includes('class="stage-dots" id="sys-dots"') || html.includes('id="sys-dots"'), "dots container exists");
+  assert.ok(js.includes('sysDotMarker.className = "stage-dot-marker"'), "marker recreated with the dots");
+  assert.ok(js.includes('"translateX(calc(" + sysIndex + " * var(--dot-step))) translateY(-50%)"'), "marker slides to the active system");
+  assert.ok(css.includes(".stage-footer .stage-dots span.on::before { width: calc(var(--u) * 8);"), "dots stay plain under the marker");
+  assert.ok(css.includes(".stage-footer .stage-dots span.stage-dot-marker {"), "marker styling");
+  // Saves Back is a pill button like the other sheet actions.
+  assert.ok(css.includes("#options-saves-view #saves-back {"), "saves Back pill");
+  assert.ok(css.includes("border-radius: calc(var(--u) * 38);"), "pill radius");
+});

@@ -272,6 +272,7 @@ const sysCount = document.getElementById("sys-count");
 const sysGameCount = document.getElementById("sys-game-count");
 const sysLocalCount = document.getElementById("sys-local-count");
 const sysDots = document.getElementById("sys-dots");
+let sysDotMarker = null;
 const systemBtn = document.getElementById("system-btn");
 const systemNameEl = document.getElementById("system-name");
 const infoEl = document.getElementById("info");
@@ -875,6 +876,14 @@ function renderSystems() {
   sysDots.replaceChildren();
   if (systems.length > 1 && systems.length <= 9) {
     systems.forEach(() => sysDots.appendChild(document.createElement("span")));
+    // Sliding marker over the dots (v3 stage), positioned by
+    // selectSystem; recreated here because replaceChildren
+    // above (and the >9 counter) clears it.
+    sysDotMarker = document.createElement("span");
+    sysDotMarker.className = "stage-dot-marker";
+    sysDotMarker.style.transform =
+      "translateX(calc(" + sysIndex + " * var(--dot-step))) translateY(-50%)";
+    sysDots.appendChild(sysDotMarker);
   }
 }
 
@@ -988,7 +997,13 @@ function selectSystem(index, swap) {
     ? "Last played: " + lead.title + " (" + playedText(lead) + ")"
     : "Nothing played yet";
   if (systems.length > 9) sysDots.textContent = sysIndex + 1 + " / " + systems.length;
-  else Array.from(sysDots.children).forEach((dot, i) => dot.classList.toggle("on", i === sysIndex));
+  else {
+    Array.from(sysDots.children).forEach((dot, i) => dot.classList.toggle("on", i === sysIndex));
+    if (sysDotMarker && sysDotMarker.isConnected) {
+      sysDotMarker.style.transform =
+        "translateX(calc(" + sysIndex + " * var(--dot-step))) translateY(-50%)";
+    }
+  }
   if (swap) swapIn(sysInfoEl);
   paintBackdrop();
   renderPlayState();
@@ -1756,10 +1771,19 @@ function setAvatar(el, profile) {
   el.style.setProperty("--avatar-color", (colors[profile.color] || colors[0])[1]);
 }
 
+function setInitialAvatar(el, profile) {
+  // Top bar and quick menu show the active user's initial in
+  // their colour (v3 round 10); the chosen avatar art stays
+  // in the settings previews that use setAvatar.
+  const name = (profile.name || "").trim();
+  el.textContent = (name.charAt(0) || "?").toUpperCase();
+  el.style.setProperty("--avatar-color", (colors[profile.color] || colors[0])[1]);
+}
+
 function drawProfile() {
   const storedName = savedProfile.name || "Player 1";
-  setAvatar(profileBtn.querySelector(".menu-avatar"), savedProfile);
-  setAvatar(quickProfileEl.querySelector(".menu-avatar"), savedProfile);
+  setInitialAvatar(profileBtn.querySelector(".menu-avatar"), savedProfile);
+  setInitialAvatar(quickProfileEl.querySelector(".menu-avatar"), savedProfile);
   quickProfileNameEl.textContent = storedName;
   field("profile-name").textContent = storedName;
   const switchValue = field("switch-user-value");
