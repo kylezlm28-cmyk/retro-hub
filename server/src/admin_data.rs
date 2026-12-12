@@ -9,10 +9,11 @@
 //! fields, so the Windows client (which reads the same shape)
 //! is unaffected: unknown JSON fields are ignored there.
 
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Extension, Path as AxumPath, State};
+use axum::response::IntoResponse as _;
 use axum::Json;
 use retro_hub_core::{Game, GameManifest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::keyless::CacheRow;
 use crate::AppState;
@@ -109,37 +110,47 @@ pub(crate) fn detail_extras(
     game: &Game,
     keyless_row: Option<&CacheRow>,
     online_entry: Option<&crate::metadata::MetadataEntry>,
+    manual: Option<&crate::db::MetadataOverride>,
 ) -> (FieldProvenance, Verification, Vec<MediaItem>) {
     let sidecar = state.metadata.get(&game.rel_path);
     let keyless_source = keyless_row.map(|row| row.source.clone());
-    let text_source = |in_sidecar: bool, in_keyless: bool, in_online: bool| -> Option<String> {
-        if in_sidecar {
-            Some("sidecar".to_string())
-        } else if in_keyless {
-            keyless_source.clone()
-        } else if in_online {
-            Some("wikidata".to_string())
-        } else {
-            None
-        }
-    };
+    // A manual override (issue #7) is the source the user sees
+    // for that field, ahead of every provider merge.
+    let text_source =
+        |in_manual: bool, in_sidecar: bool, in_keyless: bool, in_online: bool| -> Option<String> {
+            if in_manual {
+                Some("manual".to_string())
+            } else if in_sidecar {
+                Some("sidecar".to_string())
+            } else if in_keyless {
+                keyless_source.clone()
+            } else if in_online {
+                Some("wikidata".to_string())
+            } else {
+                None
+            }
+        };
     let provenance = FieldProvenance {
         genre: text_source(
+            manual.is_some_and(|o| o.genre.is_some()),
             sidecar.is_some_and(|e| e.genre.is_some()),
             keyless_row.is_some_and(|r| r.genre.is_some()),
             online_entry.is_some_and(|e| e.genre.is_some()),
         ),
         year: text_source(
+            manual.is_some_and(|o| o.year.is_some()),
             sidecar.is_some_and(|e| e.year.is_some()),
             keyless_row.is_some_and(|r| r.year.is_some()),
             online_entry.is_some_and(|e| e.year.is_some()),
         ),
         developer: text_source(
+            manual.is_some_and(|o| o.developer.is_some()),
             sidecar.is_some_and(|e| e.developer.is_some()),
             keyless_row.is_some_and(|r| r.developer.is_some()),
             online_entry.is_some_and(|e| e.developer.is_some()),
         ),
         description: text_source(
+            manual.is_some_and(|o| o.description.is_some()),
             sidecar.is_some_and(|e| e.description.is_some()),
             keyless_row.is_some_and(|r| r.description.is_some()),
             online_entry.is_some_and(|e| e.description.is_some()),
@@ -243,6 +254,275 @@ pub async fn providers(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ProviderStatus>>, (axum::http::StatusCode, String)> {
     Ok(Json(provider_statuses(&state)))
+}
+
+// --- Manual metadata overrides (issue #7, first write slice) ---
+//
+// Display-only corrections stored in `game_metadata_overrides`:
+// title/genre/year/developer/description the admin typed in.
+// They overlay the scanned/provider values at read time and are
+// reversible (DELETE restores the originals); ROM files, hashes
+// and saves are never touched. Writes sit behind the admin
+// session guard (route layer in main.rs) plus the double-submit
+// CSRF check in the handlers below.
+
+/// The five correctable display fields, as JSON. Absent or null
+/// means "no override for this field"; an empty string is
+/// cleaned to null by validation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetadataFields {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub genre: Option<String>,
+    #[serde(default)]
+    pub year: Option<i64>,
+    #[serde(default)]
+    pub developer: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MetadataOverrideResponse {
+    pub game_id: i64,
+    /// Values without the manual override (scanned + providers).
+    pub original: MetadataFields,
+    /// The stored override, or null when there is none.
+    #[serde(rename = "override")]
+    pub override_: Option<MetadataFields>,
+    /// What the panel and the client show now.
+    pub effective: MetadataFields,
+}
+
+fn fields_of(game: &Game) -> MetadataFields {
+    MetadataFields {
+        title: Some(game.title.clone()),
+        genre: game.genre.clone(),
+        year: game.year,
+        developer: game.developer.clone(),
+        description: game.description.clone(),
+    }
+}
+
+fn fields_of_override(o: &crate::db::MetadataOverride) -> MetadataFields {
+    MetadataFields {
+        title: o.title.clone(),
+        genre: o.genre.clone(),
+        year: o.year,
+        developer: o.developer.clone(),
+        description: o.description.clone(),
+    }
+}
+
+fn clean_text(
+    value: Option<String>,
+    name: &str,
+    max_chars: usize,
+    allow_newline: bool,
+) -> Result<Option<String>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(format!("{name} is too long"));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() && !(allow_newline && c == '\n'))
+    {
+        return Err(format!("{name} contains control characters"));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Validate and clean a PUT body into an override row (issue #7).
+/// Pure so the rules are unit-testable without a router.
+fn validate_override(
+    body: MetadataFields,
+    game_id: i64,
+    now: i64,
+) -> Result<crate::db::MetadataOverride, String> {
+    let year = match body.year {
+        Some(y) if !(1900..=2100).contains(&y) => {
+            return Err("year must be between 1900 and 2100".to_string());
+        }
+        other => other,
+    };
+    Ok(crate::db::MetadataOverride {
+        game_id,
+        title: clean_text(body.title, "title", 256, false)?,
+        genre: clean_text(body.genre, "genre", 128, false)?,
+        year,
+        developer: clean_text(body.developer, "developer", 128, false)?,
+        description: clean_text(body.description, "description", 4096, true)?,
+        updated_unix: now,
+    })
+}
+
+fn override_is_empty(o: &crate::db::MetadataOverride) -> bool {
+    o.title.is_none()
+        && o.genre.is_none()
+        && o.year.is_none()
+        && o.developer.is_none()
+        && o.description.is_none()
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn err_response(status: axum::http::StatusCode, message: &str) -> axum::response::Response {
+    (status, message.to_string()).into_response()
+}
+
+/// The game with provider merges applied but NO manual override:
+/// what the corrected fields fall back to. Mirrors the merge
+/// order of `game_detail` in main.rs.
+async fn merged_original(state: &AppState, game: &mut Game) {
+    state.metadata.apply_to(game);
+    if state.keyless.enabled() {
+        if let Ok(rows) = crate::keyless::load_rows(&state.pool).await {
+            state.keyless.apply_cached(&rows, game);
+        }
+    }
+    state.online.apply_cached(game);
+}
+
+async fn override_response(
+    state: &AppState,
+    id: i64,
+) -> Result<Json<MetadataOverrideResponse>, axum::response::Response> {
+    let mut original_game = crate::db::get_game_raw(&state.pool, id)
+        .await
+        .map_err(|e| {
+            eprintln!("metadata override load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?
+        .ok_or_else(|| err_response(axum::http::StatusCode::NOT_FOUND, "game not found"))?;
+    merged_original(state, &mut original_game).await;
+    let stored = crate::db::load_override(&state.pool, id)
+        .await
+        .map_err(|e| {
+            eprintln!("metadata override load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    let mut effective_game = original_game.clone();
+    if let Some(o) = &stored {
+        crate::db::apply_override(&mut effective_game, o);
+    }
+    Ok(Json(MetadataOverrideResponse {
+        game_id: id,
+        original: fields_of(&original_game),
+        override_: stored.as_ref().map(fields_of_override),
+        effective: fields_of(&effective_game),
+    }))
+}
+
+/// `GET /admin/api/games/{id}/metadata-override` — original,
+/// override and effective display fields for the edit form.
+pub async fn get_metadata_override(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<MetadataOverrideResponse>, axum::response::Response> {
+    override_response(&state, id).await
+}
+
+/// `PUT /admin/api/games/{id}/metadata-override` — replace the
+/// manual override (full replacement: a field left empty/null
+/// clears that field's override). An all-empty body deletes the
+/// override, like restore-original. Session + CSRF required
+/// (in addition to the route guard's session check).
+pub async fn put_metadata_override(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Extension(sess): Extension<crate::admin_auth::SessionInfo>,
+    AxumPath(id): AxumPath<i64>,
+    Json(body): Json<MetadataFields>,
+) -> Result<Json<MetadataOverrideResponse>, axum::response::Response> {
+    crate::admin_auth::require_write_csrf(&headers, &sess)?;
+    if crate::db::get_game_raw(&state.pool, id)
+        .await
+        .map_err(|e| {
+            eprintln!("metadata override load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?
+        .is_none()
+    {
+        return Err(err_response(
+            axum::http::StatusCode::NOT_FOUND,
+            "game not found",
+        ));
+    }
+    let cleaned = validate_override(body, id, now_unix())
+        .map_err(|e| err_response(axum::http::StatusCode::BAD_REQUEST, &e))?;
+    let write = if override_is_empty(&cleaned) {
+        crate::db::delete_override(&state.pool, id).await
+    } else {
+        crate::db::upsert_override(&state.pool, &cleaned).await
+    };
+    write.map_err(|e| {
+        eprintln!("metadata override write failed: {e}");
+        err_response(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error",
+        )
+    })?;
+    override_response(&state, id).await
+}
+
+/// `DELETE /admin/api/games/{id}/metadata-override` — restore
+/// the original values by removing the override row.
+pub async fn delete_metadata_override(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Extension(sess): Extension<crate::admin_auth::SessionInfo>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<MetadataOverrideResponse>, axum::response::Response> {
+    crate::admin_auth::require_write_csrf(&headers, &sess)?;
+    if crate::db::get_game_raw(&state.pool, id)
+        .await
+        .map_err(|e| {
+            eprintln!("metadata override load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?
+        .is_none()
+    {
+        return Err(err_response(
+            axum::http::StatusCode::NOT_FOUND,
+            "game not found",
+        ));
+    }
+    crate::db::delete_override(&state.pool, id)
+        .await
+        .map_err(|e| {
+            eprintln!("metadata override delete failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    override_response(&state, id).await
 }
 
 /// Classify a save file name. Distinguishable only by filename:
@@ -1050,5 +1330,48 @@ mod tests {
             );
         }
         assert_eq!(v["saves"], super::ADMIN_SAVES_VERSION_LIMIT as usize);
+    }
+
+    #[test]
+    fn validate_override_trims_clears_and_bounds_fields() {
+        let body = super::MetadataFields {
+            title: Some("  Fixed Name  ".to_string()),
+            genre: Some("   ".to_string()),
+            year: Some(1999),
+            developer: Some("Studio".to_string()),
+            description: Some("Line one\nLine two".to_string()),
+        };
+        let cleaned = super::validate_override(body, 7, 123).expect("valid");
+        assert_eq!(cleaned.title.as_deref(), Some("Fixed Name"));
+        assert_eq!(cleaned.genre, None, "blank clears the field");
+        assert_eq!(cleaned.year, Some(1999));
+        assert!(cleaned.description.is_some_and(|d| d.contains('\n')));
+
+        for bad in [
+            super::MetadataFields {
+                year: Some(1899),
+                ..super::MetadataFields::default()
+            },
+            super::MetadataFields {
+                year: Some(2101),
+                ..super::MetadataFields::default()
+            },
+            super::MetadataFields {
+                title: Some("x".repeat(257)),
+                ..super::MetadataFields::default()
+            },
+            super::MetadataFields {
+                genre: Some("bad\u{7f}genre".to_string()),
+                ..super::MetadataFields::default()
+            },
+        ] {
+            assert!(super::validate_override(bad, 7, 123).is_err());
+        }
+        let empty =
+            super::validate_override(super::MetadataFields::default(), 7, 123).expect("empty ok");
+        assert!(
+            super::override_is_empty(&empty),
+            "all-empty is the delete case"
+        );
     }
 }

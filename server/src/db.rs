@@ -121,6 +121,24 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
+    // Manual metadata corrections (issue #7 first write slice):
+    // display-field overrides stored separately from the scanned
+    // games row, so a rescan never destroys them and deleting
+    // the row restores the original values. ROM files and saves
+    // are never touched by this table.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS game_metadata_overrides (
+             game_id INTEGER PRIMARY KEY,
+             title TEXT,
+             genre TEXT,
+             year INTEGER,
+             developer TEXT,
+             description TEXT,
+             updated_unix INTEGER NOT NULL
+         )",
+    )
+    .execute(pool)
+    .await?;
     // Databases created before those columns existed: add them
     // in place (duplicate-column errors mean already migrated).
     for alter in [
@@ -305,6 +323,16 @@ pub async fn apply_scan(
         discovered.iter().map(|r| r.rel_path.as_str()).collect();
     for rel_path in existing.keys() {
         if !seen.contains(rel_path.as_str()) {
+            // Manual overrides belong to the games row (issue #7):
+            // remove them with it so they cannot resurrect on a
+            // later game that reuses the id.
+            sqlx::query(
+                "DELETE FROM game_metadata_overrides \
+                 WHERE game_id = (SELECT id FROM games WHERE rel_path = ?)",
+            )
+            .bind(rel_path)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query("DELETE FROM games WHERE rel_path = ?")
                 .bind(rel_path)
                 .execute(&mut *tx)
@@ -316,7 +344,107 @@ pub async fn apply_scan(
     Ok(report)
 }
 
-pub async fn get_game(pool: &SqlitePool, id: i64) -> Result<Option<Game>, sqlx::Error> {
+/// One game's manual display-metadata override (issue #7):
+/// every field is optional; `None` means "no override, show the
+/// scanned/provider value". Never carries hash or file facts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
+pub struct MetadataOverride {
+    pub game_id: i64,
+    pub title: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<i64>,
+    pub developer: Option<String>,
+    pub description: Option<String>,
+    #[allow(dead_code)]
+    pub updated_unix: i64,
+}
+
+/// Overlay the override fields on a game (issue #7): only fields
+/// the admin actually set replace the scanned/provider values.
+pub fn apply_override(game: &mut Game, o: &MetadataOverride) {
+    if let Some(title) = &o.title {
+        game.title = title.clone();
+    }
+    if o.genre.is_some() {
+        game.genre = o.genre.clone();
+    }
+    if o.year.is_some() {
+        game.year = o.year;
+    }
+    if o.developer.is_some() {
+        game.developer = o.developer.clone();
+    }
+    if o.description.is_some() {
+        game.description = o.description.clone();
+    }
+}
+
+pub async fn load_override(
+    pool: &SqlitePool,
+    game_id: i64,
+) -> Result<Option<MetadataOverride>, sqlx::Error> {
+    sqlx::query_as::<_, MetadataOverride>(
+        "SELECT game_id, title, genre, year, developer, description, updated_unix \
+         FROM game_metadata_overrides WHERE game_id = ?",
+    )
+    .bind(game_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub(crate) async fn load_all_overrides(
+    pool: &SqlitePool,
+) -> Result<HashMap<i64, MetadataOverride>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, MetadataOverride>(
+        "SELECT game_id, title, genre, year, developer, description, updated_unix \
+         FROM game_metadata_overrides",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|o| (o.game_id, o)).collect())
+}
+
+/// Upsert one game's override (already validated by the caller).
+/// A fully-empty override has no row to keep: the caller deletes
+/// it instead, so this is only called with a set field present.
+pub async fn upsert_override(pool: &SqlitePool, o: &MetadataOverride) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO game_metadata_overrides
+             (game_id, title, genre, year, developer, description, updated_unix)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(game_id) DO UPDATE SET
+             title = excluded.title,
+             genre = excluded.genre,
+             year = excluded.year,
+             developer = excluded.developer,
+             description = excluded.description,
+             updated_unix = excluded.updated_unix",
+    )
+    .bind(o.game_id)
+    .bind(&o.title)
+    .bind(&o.genre)
+    .bind(o.year)
+    .bind(&o.developer)
+    .bind(&o.description)
+    .bind(o.updated_unix)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_override(pool: &SqlitePool, game_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM game_metadata_overrides WHERE game_id = ?")
+        .bind(game_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// The games row with metadata-provider merges NOT applied and
+/// the manual override NOT applied: the pre-override original.
+/// The admin override endpoint merges providers onto this to
+/// show what the corrected fields would fall back to.
+pub async fn get_game_raw(pool: &SqlitePool, id: i64) -> Result<Option<Game>, sqlx::Error> {
     let row = sqlx::query_as::<_, GameRow>(
         "SELECT id, system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state
          FROM games WHERE id = ?",
@@ -325,6 +453,16 @@ pub async fn get_game(pool: &SqlitePool, id: i64) -> Result<Option<Game>, sqlx::
     .fetch_optional(pool)
     .await?;
     Ok(row.map(Game::from))
+}
+
+pub async fn get_game(pool: &SqlitePool, id: i64) -> Result<Option<Game>, sqlx::Error> {
+    let mut game = get_game_raw(pool, id).await?;
+    if let Some(game) = game.as_mut() {
+        if let Some(o) = load_override(pool, id).await? {
+            apply_override(game, &o);
+        }
+    }
+    Ok(game)
 }
 
 pub async fn set_game_hash(pool: &SqlitePool, id: i64, sha256: &str) -> Result<(), sqlx::Error> {
@@ -370,7 +508,16 @@ pub async fn list_games(
             .await?
         }
     };
-    Ok(rows.into_iter().map(Game::from).collect())
+    let mut games: Vec<Game> = rows.into_iter().map(Game::from).collect();
+    if !games.is_empty() {
+        let overrides = load_all_overrides(pool).await?;
+        for game in &mut games {
+            if let Some(o) = overrides.get(&game.id) {
+                apply_override(game, o);
+            }
+        }
+    }
+    Ok(games)
 }
 
 #[cfg(test)]
