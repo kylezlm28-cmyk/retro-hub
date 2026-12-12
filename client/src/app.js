@@ -138,7 +138,8 @@ async function mockInvoke(cmd, args) {
       const game = MOCK_GAMES.find((g) => g.id === args.gameId);
       if (!game || game.cached !== true
         || (game.system_id !== "snes" && game.system_id !== "gba"
-          && game.system_id !== "gb" && game.system_id !== "gbc")) return [];
+          && game.system_id !== "gb" && game.system_id !== "gbc"
+          && game.system_id !== "nds")) return [];
       const now = Math.floor(Date.now() / 1000);
       return [
         { name: game.title + ".srm", sizeBytes: 32768, mtimeUnix: now - 86400 },
@@ -203,7 +204,7 @@ async function mockInvoke(cmd, args) {
       return null;
     case "play_game": {
       const game = MOCK_GAMES.find((g) => g.id === args.gameId) || MOCK_GAMES[0];
-      if (["snes", "gba", "gb", "gbc"].includes(game.system_id)) {
+      if (["snes", "gba", "gb", "gbc", "nds"].includes(game.system_id)) {
         for (let p = 0; p <= 100; p += 50) {
           mockEmit("retroarch-progress", { downloadedBytes: (202509078 * p) / 100, totalBytes: 202509078, stage: "emulator" });
           await sleep(120);
@@ -494,6 +495,7 @@ const SYSTEM_INFO = {
   gba: { name: "Game Boy Advance", maker: "Nintendo", year: 2001, aspect: 1.0, color: "#3b5fa8" },
   gb: { name: "Game Boy", maker: "Nintendo", year: 1989, aspect: 1.11, color: "#6d7c5f" },
   gbc: { name: "Game Boy Color", maker: "Nintendo", year: 1998, aspect: 1.11, color: "#a87f2d" },
+  nds: { name: "Nintendo DS", maker: "Nintendo", year: 2004, aspect: 0.85, color: "#8f4a3d" },
   ps1: { name: "PlayStation", maker: "Sony", year: 1994, aspect: 1.0, color: "#a85d34" },
   ps2: { name: "PlayStation 2", maker: "Sony", year: 2000, aspect: 0.72, color: "#2e5f8f" },
   n64: { name: "Nintendo 64", maker: "Nintendo", year: 1996, aspect: 1.43, color: "#1f7a6c" },
@@ -510,6 +512,7 @@ const STAGE_ROOMS = {
   gba: ["#140d3c", "#7388dc"],
   gb: ["#20261c", "#8a9a7b"],
   gbc: ["#2b2110", "#c9a94f"],
+  nds: ["#2b1a16", "#b07a63"],
   ps1: ["#3a1d12", "#a85a36"],
   ps2: ["#1d5199", "#aad0fb"],
   n64: ["#0f3333", "#3a9088"],

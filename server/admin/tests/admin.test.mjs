@@ -324,4 +324,8 @@ test("GB/GBC admin entries: short codes and hues, no shipped photo yet (#119)", 
   assert.ok(app.includes("const SYSTEM_PHOTOS = { xbox360: true, snes: true, gba: true };"), "photo ids are the shipped three");
   assert.ok(app.includes("hasOwnProperty.call(SYSTEM_PHOTOS, id)"), "hasPhoto reads SYSTEM_PHOTOS");
   assert.ok(!app.includes("hasOwnProperty.call(SYSTEM_META, id)"), "hasPhoto no longer keys off meta presence");
+  // DS (#26): typeset tile like GB/GBC, no photo (no new art).
+  assert.ok(app.includes('nds: { short: "NDS" }'), "NDS short code");
+  assert.ok(css.includes(".hue-nds { --h: 4; }"), "NDS hue");
+  assert.ok(!app.includes("nds: true"), "NDS has no shipped photo");
 });

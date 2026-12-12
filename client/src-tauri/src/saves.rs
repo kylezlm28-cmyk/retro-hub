@@ -339,8 +339,12 @@ fn sha256_of_file(path: &Path) -> Result<String, String> {
 }
 
 /// The files RetroArch writes for this game, by save name:
-/// `saves/<stem>.srm` and `states/<stem>.state[.auto]`, where the
-/// stem is the launched file's name without its extension.
+/// `saves/<stem>.srm` (+ `.sav`, the battery-save name some
+/// cores use — melonDS included per its standalone heritage;
+/// issue #26) and `states/<stem>.state[.auto]`, where the stem
+/// is the launched file's name without its extension. An
+/// absent `.sav` is simply not found, so no system's saves can
+/// be missed silently over an extension guess.
 pub fn candidate_files(retroarch_dir: &Path, target: &Path) -> Vec<(String, PathBuf)> {
     let Some(stem) = target.file_stem().and_then(|s| s.to_str()) else {
         return Vec::new();
@@ -352,6 +356,10 @@ pub fn candidate_files(retroarch_dir: &Path, target: &Path) -> Vec<(String, Path
         (
             format!("{stem}.srm"),
             retroarch_dir.join("saves").join(format!("{stem}.srm")),
+        ),
+        (
+            format!("{stem}.sav"),
+            retroarch_dir.join("saves").join(format!("{stem}.sav")),
         ),
         (
             format!("{stem}.state"),
@@ -539,7 +547,7 @@ pub fn needs_upload(before: &Snapshot, after: &Snapshot, force: bool) -> bool {
 }
 
 fn dest_dir(retroarch_dir: &Path, name: &str) -> PathBuf {
-    if name.ends_with(".srm") {
+    if name.ends_with(".srm") || name.ends_with(".sav") {
         retroarch_dir.join("saves")
     } else {
         retroarch_dir.join("states")
@@ -1219,13 +1227,17 @@ mod tests {
         fs::create_dir_all(ra.join("saves")).expect("saves dir");
         fs::create_dir_all(ra.join("states")).expect("states dir");
         fs::write(ra.join("saves/game.srm"), b"srm").expect("srm");
+        fs::write(ra.join("saves/game.sav"), b"sav").expect("sav");
         fs::write(ra.join("states/game.state"), b"st").expect("state");
         fs::write(ra.join("states/game.state.auto"), b"auto").expect("auto");
         fs::write(ra.join("states/game.state.png"), b"png").expect("png");
         fs::write(ra.join("saves/other.srm"), b"other").expect("other");
         let found = snapshot(&ra, Path::new("game.sfc"));
         let names: Vec<&String> = found.keys().collect();
-        assert_eq!(names, vec!["game.srm", "game.state", "game.state.auto"]);
+        assert_eq!(
+            names,
+            vec!["game.sav", "game.srm", "game.state", "game.state.auto"]
+        );
         assert_eq!(found["game.srm"].size_bytes, 3);
         // A target without a usable stem finds nothing.
         assert!(snapshot(&ra, Path::new("..")).is_empty());
