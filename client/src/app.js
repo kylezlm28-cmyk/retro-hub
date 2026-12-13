@@ -337,7 +337,6 @@ const optSavesBtn = document.getElementById("opt-saves");
 const optSavesCountEl = document.getElementById("opt-saves-count");
 const optInfoBtn = document.getElementById("opt-info");
 const optRemoveBtn = document.getElementById("opt-remove");
-const optRemoveNoteEl = document.getElementById("opt-remove-note");
 const removeConfirmEl = document.getElementById("remove-confirm-dialog");
 const removeConfirmSubEl = document.getElementById("remove-confirm-sub");
 const removeKeepBtn = document.getElementById("remove-keep");
@@ -1900,7 +1899,7 @@ function renderUserPicker() {
     disc.className = "user-initial";
     disc.setAttribute("aria-hidden", "true");
     disc.style.setProperty("--user-color", (colors[user.color] || colors[0])[1]);
-    disc.textContent = RetroNav.initials(user.name);
+    disc.textContent = (Array.from((user.name || "").trim())[0] || "?").toUpperCase();
     const name = document.createElement("span");
     name.className = "user-name";
     name.textContent = user.name;
@@ -1990,7 +1989,7 @@ function markPickerColor() {
 
 function syncPickerPreview() {
   const name = userPickerNameInput.value.trim();
-  userPickerPreviewEl.textContent = name ? RetroNav.initials(name) : "?";
+  userPickerPreviewEl.textContent = name ? (Array.from(name)[0] || "?").toUpperCase() : "?";
   userPickerPreviewEl.style.setProperty("--user-color", (colors[pickerColor] || colors[0])[1]);
 }
 
@@ -2959,11 +2958,6 @@ function openOptionsForFocused() {
   const downloading = job && (job.state === "waiting" || job.state === "downloading" || job.state === "paused");
   optionsRemoveEnabled = here && !downloading;
   optRemoveBtn.disabled = !optionsRemoveEnabled;
-  optRemoveNoteEl.textContent = !here
-    ? "Download this game first. Only a downloaded copy can be removed from this device."
-    : downloading
-      ? "This game is downloading. Wait for the download to finish, or cancel it first."
-      : "Deletes only the downloaded copy on this PC. Your saves stay, and you can download it again.";
   updateOptionsSavesCount();
   showOptionsView("menu");
   optionsSheetEl.hidden = false;

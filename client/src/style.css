@@ -2412,7 +2412,7 @@ button.menu-row:focus .row-value { color: #344940; }
 #user-picker-dialog .options-panel { width: auto; height: 100%; padding: calc(var(--u) * 104) calc(var(--u) * 96) calc(var(--u) * 48); border: 0; border-radius: 0; background: transparent; display: flex; flex-direction: column; }
 #user-picker-title, #user-picker-add-title { margin: 0; font-size: calc(var(--u) * 64); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
 #user-picker-dialog .options-sub { margin: calc(var(--u) * 12) 0 0; font-size: calc(var(--u) * 30); color: var(--ink-2); }
-.user-picker-rows { display: flex; justify-content: center; gap: calc(var(--u) * 36); margin-top: calc(var(--u) * 64); }
+.user-picker-rows { display: flex; justify-content: flex-start; gap: calc(var(--u) * 36); margin-top: calc(var(--u) * 64); }
 .user-picker-rows.user-picker-add-row { margin-top: 0; }
 #user-picker-rows .option-row, #user-picker-add {
   flex-direction: column; width: calc(var(--u) * 260); min-height: 0; padding: calc(var(--u) * 28) 0 calc(var(--u) * 24); gap: 0;

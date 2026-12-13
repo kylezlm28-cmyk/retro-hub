@@ -268,7 +268,7 @@
           <aside class="profile-identity" aria-label="Profile preview" hidden>
             <span class="menu-avatar avatar-identity" aria-hidden="true"></span>
             <strong data-profile-preview-name>Player 1</strong>
-            <span>On this PC</span>
+            <span>On this device</span>
           </aside>
           <div class="menu-surface">
             <section class="menu-pane" data-pane="server" aria-labelledby="panel-server">
@@ -298,7 +298,7 @@
               <div class="panel-bottom"><button type="button" class="menu-action" id="install-xenia">Download Xenia</button></div>
             </section>
             <section class="menu-pane" data-pane="profile" aria-labelledby="panel-profile" hidden>
-              <header class="pane-head"><h3 id="panel-profile">Profile</h3><span class="status-chip">On this PC</span></header>
+              <header class="pane-head"><h3 id="panel-profile">Profile</h3><span class="status-chip">On this device</span></header>
               <div class="menu-rows">
                 <button type="button" class="menu-row" data-edit="profile-input" data-help="Use up to 16 characters."><span>Display name</span><span class="row-value" data-value="profile-input"></span></button>
                 <button type="button" class="menu-row" id="switch-user" data-help="Choose who is playing on this PC."><span>Switch user</span><span class="row-value" id="switch-user-value"></span></button>
@@ -433,9 +433,8 @@
             <button id="opt-play" class="option-row" type="button"><svg class="option-icon" id="opt-play-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg><svg class="option-icon" id="opt-play-icon-down" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M12 4v10m-4-3.5 4 4 4-4M5 19h14"/></svg><span id="opt-play-label">Play</span></button>
             <button id="opt-saves" class="option-row" type="button"><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg><span>Saves</span><span id="opt-saves-count" class="option-count"></span></button>
             <button id="opt-info" class="option-row" type="button"><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5h.01"/></svg><span>Information</span></button>
-            <button id="opt-remove" class="option-row" type="button" disabled aria-describedby="opt-remove-note"><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 10.5v6M13.5 10.5v6"/></svg><span>Remove from this device</span></button>
+            <button id="opt-remove" class="option-row" type="button" disabled><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 10.5v6M13.5 10.5v6"/></svg><span>Remove from this device</span></button>
           </div>
-          <p id="opt-remove-note" class="option-note">Only a downloaded copy can be removed from this device.</p>
         </div>
         <div id="options-saves-view" hidden>
           <h2 id="saves-title">Saves</h2>
@@ -454,7 +453,6 @@
             </div>
             <p class="option-note">Your current save is backed up first, and the restored save is kept as a new version on the server. Nothing is deleted from the server.</p>
           </div>
-          <p class="option-note">Restoring replaces this PC's save with the chosen version.</p>
           <button id="saves-back" class="option-row" type="button"><span>Back</span></button>
         </div>
         <div id="options-info-view" hidden>
@@ -533,7 +531,7 @@
       <div class="options-panel dialog-panel">
         <div id="user-picker-list-view">
           <h2 id="user-picker-title">Who is playing?</h2>
-          <p class="options-sub">Everyone here shares the games and saves on this PC. Users live only on this PC.</p>
+          <p class="options-sub">Pick your user. No password.</p>
           <div id="user-picker-rows" class="user-picker-rows">
             <button id="user-picker-add" class="option-row" type="button"><span class="user-initial user-add-initial" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="user-name">Add user</span><span class="option-count user-picker-sub">&nbsp;</span></button>
           </div>
