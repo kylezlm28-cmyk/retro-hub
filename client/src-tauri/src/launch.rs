@@ -101,9 +101,10 @@ pub fn pick_launch_target<'a>(
 }
 
 /// Which downloaded file to hand to PPSSPP (issue #26): the first
-/// PSP image (`.iso`/`.cso`/`.pbp`), else the first file. PSP
-/// games are single files, so the fallback is only belt-and-braces
-/// for an odd manifest.
+/// PSP image (`.iso`/`.cso`/`.pbp`). A manifest with none is an
+/// error, never an arbitrary file: handing PPSSPP a readme (or a
+/// stray data file from an odd manifest) would fail inside the
+/// emulator with a confusing message instead of here, plainly.
 pub fn pick_psp_target<'a>(
     manifest: &GameManifest,
     paths: &'a [PathBuf],
@@ -128,7 +129,7 @@ pub fn pick_psp_target<'a>(
     {
         return Ok(path);
     }
-    Ok(&paths[0])
+    Err("game has no PSP image (.iso/.cso/.pbp) to launch".to_string())
 }
 
 /// Write one client profile file, creating its folder first. The
@@ -843,10 +844,14 @@ mod tests {
             .expect("target")
             .ends_with("GAME.ISO"));
 
+        // No PSP image in the manifest is an error, never an
+        // arbitrary file handed to PPSSPP (reviewer probe).
         let names = ["only.bin"];
-        assert!(pick_psp_target(&manifest(&names), &paths(&names))
-            .expect("target")
-            .ends_with("only.bin"));
+        let err = pick_psp_target(&manifest(&names), &paths(&names))
+            .expect_err("no PSP image must error");
+        assert!(err.contains("no PSP image"), "{err}");
+        let names = ["readme.txt"];
+        assert!(pick_psp_target(&manifest(&names), &paths(&names)).is_err());
 
         let err = pick_psp_target(&manifest(&[]), &[]).expect_err("empty must error");
         assert_eq!(err, "game has no files");

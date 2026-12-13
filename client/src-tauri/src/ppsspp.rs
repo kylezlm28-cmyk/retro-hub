@@ -53,6 +53,13 @@ pub const PPSSPP_BYTES: u64 = 27_658_759;
 pub const PPSSPP_EXE_NAME: &str = "PPSSPPWindows64.exe";
 /// PPSSPP's portable memory-stick folder name beside the exe.
 pub const MEMSTICK_NAME: &str = "memstick";
+/// File inside the managed folder recording the installed
+/// pinned version. Written last, after the exe/assets move, so
+/// a crash mid-install leaves a stale/absent marker and the next
+/// Play repairs the install instead of trusting a partial one;
+/// a future pinned-version bump also reinstalls over older
+/// installs (the memstick is preserved either way).
+pub const VERSION_FILE_NAME: &str = ".ppsspp-version";
 
 /// Cap on the downloaded zip: the real one is ~26 MiB, so 128 MiB
 /// is generous headroom; anything larger is refused before the
@@ -90,13 +97,35 @@ pub fn memstick_dir(emulators_dir: &Path) -> PathBuf {
     managed_dir(emulators_dir).join(MEMSTICK_NAME)
 }
 
-/// The managed exe when a usable install already exists (the exe
-/// file itself; its `assets/` shipped beside it is trusted to the
-/// same completed install because the folder only appears whole
-/// via the staging move in `install`).
+/// The managed exe when a usable install already exists: the exe
+/// file, the `assets/` folder it needs beside it (a plain folder,
+/// not a link), and the stored version matching the pinned one.
+/// Anything less — a partial move, a hand-broken folder, or an
+/// older pinned version after a bump — is not usable, and
+/// `install` repairs it (preserving the memstick).
 pub fn usable_managed(emulators_dir: &Path) -> Option<PathBuf> {
     let exe = managed_exe_path(emulators_dir);
-    exe.is_file().then_some(exe)
+    if !exe.is_file() {
+        return None;
+    }
+    let assets = managed_dir(emulators_dir).join("assets");
+    let assets_ok = std::fs::symlink_metadata(&assets)
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false);
+    if !assets_ok {
+        return None;
+    }
+    if installed_version(emulators_dir).as_deref() != Some(PPSSPP_VERSION) {
+        return None;
+    }
+    Some(exe)
+}
+
+/// The pinned version recorded at install time, if the marker
+/// file is present and readable.
+fn installed_version(emulators_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(managed_dir(emulators_dir).join(VERSION_FILE_NAME)).ok()?;
+    Some(text.trim().to_string())
 }
 
 /// Extract with the shared Xenia extractor rules and caps,
@@ -136,6 +165,11 @@ fn move_into_place(staging: &Path, final_dir: &Path) -> Result<(), String> {
         .map(|e| e.path())
         .collect();
     entries.sort();
+    // The exe moves last: until it lands, the previous install
+    // (or its absence) still describes the folder, and a crash
+    // mid-move cannot leave a new exe beside stale assets being
+    // reported as a complete install.
+    entries.sort_by_key(|e| e.file_name().map(|n| n == PPSSPP_EXE_NAME).unwrap_or(false));
     for entry in entries {
         let Some(name) = entry.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             continue;
@@ -166,7 +200,10 @@ async fn lock_install() -> tokio::sync::MutexGuard<'static, ()> {
 }
 
 /// Install the pinned PPSSPP into `<emulators_dir>/ppsspp` unless
-/// the managed exe already exists. Serialized so two Plays cannot
+/// a usable managed install already exists (see `usable_managed`:
+/// exe + assets + recorded pinned version, so a partial move or
+/// an older pinned version is repaired/reinstalled here).
+/// Serialized so two Plays cannot
 /// share the download/staging files. `on_progress(downloaded,
 /// total)` reports download progress (`total` is 0 when the
 /// server sent no length). The existing memory stick is
@@ -180,8 +217,8 @@ pub async fn install(
         return Err("refusing to download PPSSPP from a non-HTTPS URL".to_string());
     }
     let exe = managed_exe_path(emulators_dir);
-    if exe.is_file() {
-        return Ok(exe);
+    if let Some(usable) = usable_managed(emulators_dir) {
+        return Ok(usable);
     }
     tokio::fs::create_dir_all(emulators_dir)
         .await
@@ -278,6 +315,14 @@ pub async fn install(
         tokio::fs::remove_file(&zip_tmp).await.ok();
         return Err(e);
     }
+    // Record the installed pinned version last: a crash anywhere
+    // above leaves the marker absent/stale, so the next Play
+    // reinstalls (repairing a partial move) instead of trusting
+    // the folder; a future version bump mismatches the same way.
+    let version_path = managed_dir(emulators_dir).join(VERSION_FILE_NAME);
+    tokio::fs::write(&version_path, PPSSPP_VERSION)
+        .await
+        .map_err(|e| format!("cannot record the PPSSPP version: {e}"))?;
     tokio::fs::remove_dir_all(&staging).await.ok();
     tokio::fs::remove_file(&zip_tmp).await.ok();
     Ok(exe)
@@ -341,6 +386,27 @@ mod tests {
         );
         assert_eq!(memstick_dir(root), Path::new("emulators/ppsspp/memstick"));
         assert!(usable_managed(root).is_none());
+    }
+
+    #[test]
+    fn usable_requires_exe_assets_and_the_recorded_pinned_version() {
+        let dir = tmpdir("usable");
+        let managed = managed_dir(&dir);
+        std::fs::create_dir_all(&managed).expect("managed dir");
+        // Exe alone (a partial move) is not usable.
+        std::fs::write(managed.join(PPSSPP_EXE_NAME), b"exe").expect("exe");
+        assert!(usable_managed(&dir).is_none(), "exe without assets");
+        // Assets alone do not complete it either (no version yet).
+        std::fs::create_dir_all(managed.join("assets")).expect("assets");
+        assert!(usable_managed(&dir).is_none(), "no recorded version");
+        // A stale recorded version (pre-bump install) is not usable:
+        // install() will reinstall over it, keeping the memstick.
+        std::fs::write(managed.join(VERSION_FILE_NAME), "0.0.0").expect("old version");
+        assert!(usable_managed(&dir).is_none(), "stale version");
+        // The pinned version completes the install.
+        std::fs::write(managed.join(VERSION_FILE_NAME), PPSSPP_VERSION).expect("version");
+        assert_eq!(usable_managed(&dir), Some(managed_exe_path(&dir)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
