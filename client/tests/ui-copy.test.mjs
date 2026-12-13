@@ -280,6 +280,8 @@ test("standalone Profile dialog fits its grown surface without clipping Save (#1
   assert.ok(css.includes('height: calc(var(--u) * 72)'), "standalone choice buttons compacted to 72u");
   assert.ok(css.includes('margin-top: calc(var(--u) * 12)'), "preview bar margin compacted");
   assert.ok(css.includes('padding-top: calc(var(--u) * 14)'), "preview bar padding compacted");
+  assert.ok(html.includes('<h3 id="panel-profile">Profile</h3><span class="status-chip">On this device</span>'), "profile chip wording matches v3 (#138 compare)");
+  assert.ok(!html.includes("<span>On this PC</span>"), "no On-this-PC wording left in Profile");
 });
 
 test("notice focus, Esc dismissal and letter-sheet focus return (#102 Lows 1-3)", () => {
@@ -333,7 +335,9 @@ test("game options sheet (X): rows, gated remove, saves and restore (#105, #79 s
   // Remove from this device starts disabled in markup; app.js
   // enables it only for a downloaded, non-downloading copy.
   assert.ok(/<button id="opt-remove"[^>]*disabled/.test(sheet), "remove row starts disabled until JS gates it");
-  assert.ok(sheet.includes("Only a downloaded copy can be removed from this device."), "plain gate note on remove");
+  assert.ok(!sheet.includes("opt-remove-note") && !sheet.includes("Only a downloaded copy can be removed"), "no helper paragraph under Remove (v3, #138 compare)");
+  assert.ok(!js.includes("optRemoveNote"), "no JS writes a remove helper note");
+  assert.ok(!sheet.includes("Restoring replaces this PC's save"), "no extra explanation line in Saves (v3, #138 compare)");
   // Nothing in the sheet deletes: no Delete/Delete-save control at all.
   assert.ok(!sheet.includes("Delete"), "no delete wording or button in the sheet");
   assert.ok(sheet.includes('id="saves-list"') && sheet.includes('id="saves-empty"'), "saves list + empty state");
@@ -580,7 +584,7 @@ test("Game Boy and Game Boy Color on the selection screen, typeset fallback (#11
 test("local user picker: name+color on this PC only, nothing sent to the server (#79 slice 8)", () => {
   assert.ok(html.includes('id="user-picker-dialog"'), "picker dialog exists");
   assert.ok(html.includes("Who is playing?"), "picker title");
-  assert.ok(html.includes("Users live only on this PC."), "local-only wording");
+  assert.ok(html.includes("Pick your user. No password."), "subtitle matches v3 (#138 compare)");
   assert.ok(html.includes('id="switch-user"'), "Switch user row in the profile pane");
   assert.ok(js.includes('field("switch-user")'), "switch user is wired");
   assert.ok(js.includes('readStore("retro-hub.users"'), "users persist in local storage");
@@ -591,7 +595,8 @@ test("local user picker: name+color on this PC only, nothing sent to the server 
   assert.ok(js.includes('localStorage.getItem("retro-hub.current-user") !== null'), "stored index 0 counts as a returning user (readStore would miss it)");
   assert.ok(js.includes("pad.buttons, 6) || RetroNav.edgePressed(padPrevButtons, pad.buttons, 7)) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !userPickerOpen"), "pad LT/RT letter sheet gated on the picker");
   assert.ok(js.includes("padPrevButtons, pad.buttons, 2) && !optionsOpen && !letterSheetOpen && !downloadsOpen && !userPickerOpen"), "pad X options gated on the picker");
-  assert.ok(html.includes("Everyone here shares the games and saves on this PC"), "shared games/saves copy");
+  assert.ok(css.includes(".user-picker-rows { display: flex; justify-content: flex-start;"), "picker cards left-aligned under the title (v3)");
+  assert.ok(js.includes("disc.textContent = (Array.from((user.name || \"\").trim())[0]"), "picker disc shows one letter, not initials (v3)");
   assert.ok(js.includes("if (document.contains(back)) back.focus();"), "closing returns focus to the opener (Switch user)");
   assert.ok(js.includes("if (userPickerOpen) { backUserPicker(); return; }"), "Esc/B steps back out of the picker");
   assert.ok(js.includes("if (userPickerOpen) { moveUserPickerFocus(dir); return; }"), "arrows move through the central mover");
