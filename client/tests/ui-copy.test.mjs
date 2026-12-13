@@ -605,6 +605,24 @@ test("RetroArch auto-install progress rides the launch view (#127)", () => {
   assert.ok(js.includes('["snes", "gba", "gb", "gbc", "nds"].includes(game.system_id)'), "mock installs only for RetroArch systems (incl. DS, #26)");
 });
 
+test("PSP (#26): system entry, PPSSPP install progress, no RetroArch saves samples", () => {
+  // Selection/stage entries are what groupSystems reads: without
+  // the SYSTEM_INFO key a PSP game would fall back to its raw id.
+  assert.ok(js.includes('psp: { name: "PlayStation Portable", maker: "Sony", year: 2004'), "PSP system info entry");
+  assert.ok(js.includes('psp: ["#17263a", "#7fb2d9"]'), "PSP stage room entry");
+  // The managed PPSSPP download rides the launch view like the
+  // Xenia/RetroArch installs, and the preview mock serves it.
+  assert.ok(js.includes('listen("ppsspp-progress"'), "frontend listens for the PPSSPP progress event");
+  assert.ok(js.includes('"Downloading the PPSSPP emulator, "'), "launch detail names the PPSSPP download");
+  assert.ok(js.includes('mockEmit("ppsspp-progress"'), "preview mock serves the same event");
+  assert.ok(js.includes('game.system_id === "psp"'), "mock installs PPSSPP for PSP only");
+  assert.ok(js.includes("27658759"), "mock serves the pinned PPSSPP size");
+  // PSP saves are emulator-local (managed memstick) with no sync
+  // samples in the preview mock, so the RetroArch-only guard list
+  // stays exactly as it was for DS.
+  assert.ok(js.includes('game.system_id !== "nds"'), "mock save samples stay RetroArch-only (no PSP, #26)");
+});
+
 test("v3 home/library port: top bar, stage footer, where-line, neutral covers (#138)", () => {
   // Top bar: no Settings button (avatar menu instead), round
   // avatar on the right, server indicator with real states.

@@ -1,6 +1,7 @@
 //! Launching the emulator with a client-owned profile (issue #27):
-//! Xbox 360 goes to Xenia Canary, the other configured systems to
-//! RetroArch when it is already installed. Play should show only
+//! Xbox 360 goes to Xenia Canary, PSP to the client-managed PPSSPP
+//! (issue #26), the other configured systems to RetroArch when it
+//! is already installed. Play should show only
 //! the game: fullscreen, no emulator menu/settings chrome, the pad
 //! working out of the box, and a clear way back on the pad.
 //!
@@ -97,6 +98,38 @@ pub fn pick_launch_target<'a>(
         return Ok(path);
     }
     Ok(&paths[0])
+}
+
+/// Which downloaded file to hand to PPSSPP (issue #26): the first
+/// PSP image (`.iso`/`.cso`/`.pbp`). A manifest with none is an
+/// error, never an arbitrary file: handing PPSSPP a readme (or a
+/// stray data file from an odd manifest) would fail inside the
+/// emulator with a confusing message instead of here, plainly.
+pub fn pick_psp_target<'a>(
+    manifest: &GameManifest,
+    paths: &'a [PathBuf],
+) -> Result<&'a PathBuf, String> {
+    if manifest.files.is_empty() || paths.is_empty() {
+        return Err("game has no files".to_string());
+    }
+    let is_psp_image = |name: &str| {
+        let base = name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(name)
+            .to_lowercase();
+        base.ends_with(".iso") || base.ends_with(".cso") || base.ends_with(".pbp")
+    };
+    if let Some((_, path)) = manifest
+        .files
+        .iter()
+        .map(|f| f.name.as_str())
+        .zip(paths.iter())
+        .find(|(n, _)| is_psp_image(n))
+    {
+        return Ok(path);
+    }
+    Err("game has no PSP image (.iso/.cso/.pbp) to launch".to_string())
 }
 
 /// Write one client profile file, creating its folder first. The
@@ -401,6 +434,28 @@ pub fn is_process_running(pid: u32) -> bool {
 /// goes back to the caller for `spawn_pad_exit_watcher`.
 pub fn launch_xenia(exe: &Path, target: &Path, profile: &Path) -> Result<Child, String> {
     spawn_emulator(exe, &xenia_args(target, profile), "Xenia")
+}
+
+/// PPSSPP arguments: the game, then fullscreen. There is no
+/// profile file to hand over: the pinned build runs in portable
+/// mode (no `installed.txt` ships), so its config and saves live
+/// in the `memstick` folder inside our managed folder — that
+/// folder IS the client-managed profile (`ppsspp.rs`). The
+/// `--fullscreen` flag is not saved back by PPSSPP
+/// (`DoNotSaveSetting` in its command-line parser), so nothing
+/// the player changes in PPSSPP's menus leaks into later Plays
+/// through this flag; their own settings still persist in the
+/// managed memstick, exactly as a portable install behaves.
+pub fn ppsspp_args(target: &Path) -> Vec<String> {
+    vec![target.display().to_string(), "--fullscreen".to_string()]
+}
+
+/// Launch the managed PPSSPP in fullscreen. The child handle
+/// goes back to the caller for `spawn_pad_exit_watcher` (the
+/// Back+Start way back, as with Xenia; PPSSPP's own pause menu
+/// is Esc/click for mouse users).
+pub fn launch_ppsspp(exe: &Path, target: &Path) -> Result<Child, String> {
+    spawn_emulator(exe, &ppsspp_args(target), "PPSSPP")
 }
 
 /// Launch RetroArch for one system with its core and our appended
@@ -773,6 +828,41 @@ mod tests {
     }
 
     #[test]
+    fn psp_target_prefers_psp_images_and_args_put_game_first() {
+        let names = ["readme.txt", "Game.cso"];
+        assert!(pick_psp_target(&manifest(&names), &paths(&names))
+            .expect("target")
+            .ends_with("Game.cso"));
+
+        let names = ["Game.pbp"];
+        assert!(pick_psp_target(&manifest(&names), &paths(&names))
+            .expect("target")
+            .ends_with("Game.pbp"));
+
+        let names = ["GAME.ISO", "other.txt"];
+        assert!(pick_psp_target(&manifest(&names), &paths(&names))
+            .expect("target")
+            .ends_with("GAME.ISO"));
+
+        // No PSP image in the manifest is an error, never an
+        // arbitrary file handed to PPSSPP (reviewer probe).
+        let names = ["only.bin"];
+        let err = pick_psp_target(&manifest(&names), &paths(&names))
+            .expect_err("no PSP image must error");
+        assert!(err.contains("no PSP image"), "{err}");
+        let names = ["readme.txt"];
+        assert!(pick_psp_target(&manifest(&names), &paths(&names)).is_err());
+
+        let err = pick_psp_target(&manifest(&[]), &[]).expect_err("empty must error");
+        assert_eq!(err, "game has no files");
+
+        // Game first, then the fullscreen flag; no profile file is
+        // handed over (the managed memstick is the profile).
+        let args = ppsspp_args(Path::new("C:/cache/1/Game.iso"));
+        assert_eq!(args, vec!["C:/cache/1/Game.iso", "--fullscreen"]);
+    }
+
+    #[test]
     fn profiles_are_written_under_the_client_folder_and_rewritten() {
         let dir = tmpdir("profiles");
         let profile_dir = dir.join("profiles");
@@ -951,6 +1041,7 @@ mod tests {
             Some("melonds_libretro.dll")
         );
         assert_eq!(retroarch_core_for_system("xbox360"), None);
+        assert_eq!(retroarch_core_for_system("psp"), None);
         assert_eq!(retroarch_core_for_system("ps2"), None);
 
         let exe = Path::new("C:/RetroArch/retroarch.exe");

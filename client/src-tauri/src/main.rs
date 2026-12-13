@@ -14,6 +14,7 @@ mod config;
 mod downloads;
 mod launch;
 mod library;
+mod ppsspp;
 mod retroarch;
 mod saves;
 mod update;
@@ -47,6 +48,13 @@ struct PlayResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct XeniaProgressEvent {
+    downloaded_bytes: u64,
+    total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PpssppProgressEvent {
     downloaded_bytes: u64,
     total_bytes: u64,
 }
@@ -154,6 +162,30 @@ async fn ensure_xenia(app: &AppHandle, cfg: &mut ClientConfig) -> Result<PathBuf
     cfg.xenia_path = exe.display().to_string();
     cfg.save(&config_path(app)?)?;
     Ok(exe)
+}
+
+/// Resolve the PPSSPP executable for PSP (issue #26): the
+/// client-managed install only. A hand-installed PPSSPP is never
+/// looked for, used or touched; when the managed exe is missing
+/// the pinned official build is downloaded into our own emulators
+/// folder (`ppsspp::install`), its memory stick preserved across
+/// reinstalls.
+async fn ensure_ppsspp(app: &AppHandle) -> Result<PathBuf, String> {
+    let root = emulators_root(app)?;
+    if let Some(exe) = ppsspp::usable_managed(&root) {
+        return Ok(exe);
+    }
+    let app2 = app.clone();
+    ppsspp::install(&root, &move |downloaded, total| {
+        let _ = app2.emit(
+            "ppsspp-progress",
+            PpssppProgressEvent {
+                downloaded_bytes: downloaded,
+                total_bytes: total,
+            },
+        );
+    })
+    .await
 }
 
 /// Resolve the RetroArch executable for one system (issue #127):
@@ -649,7 +681,12 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
     // a plain message instead of after a multi-GB download.
     let mut xenia_exe: Option<PathBuf> = None;
     let mut retroarch_exe: Option<PathBuf> = None;
-    if system_id == "xbox360" {
+    let mut ppsspp_exe: Option<PathBuf> = None;
+    if system_id == "psp" {
+        // Auto-install the managed PPSSPP on first Play (issue
+        // #26); a user's own PPSSPP setup is never used or touched.
+        ppsspp_exe = Some(ensure_ppsspp(&app).await?);
+    } else if system_id == "xbox360" {
         // Auto-install Xenia on first Play (or when the configured
         // path no longer exists); a valid manual path wins.
         xenia_exe = Some(ensure_xenia(&app, &mut cfg).await?);
@@ -685,9 +722,21 @@ async fn play_game(app: AppHandle, game_id: i64) -> Result<PlayResult, String> {
         eprintln!("cache: evicted old games {evicted:?} to fit the limit");
     }
 
-    let target = launch::pick_launch_target(&manifest, &paths)?.clone();
+    let target = if ppsspp_exe.is_some() {
+        launch::pick_psp_target(&manifest, &paths)?.clone()
+    } else {
+        launch::pick_launch_target(&manifest, &paths)?.clone()
+    };
     let profiles = emu_root.join("profiles");
-    if let Some(exe) = xenia_exe {
+    if let Some(exe) = ppsspp_exe {
+        let child = launch::launch_ppsspp(exe.as_path(), &target)?;
+        let pid = child.id();
+        launch::register_running(game_id, child);
+        // Hold Back+Start on the pad to close PPSSPP cleanly and
+        // land back here (the same pad way back as Xenia, #27);
+        // PPSSPP's profile/saves stay in the managed memstick.
+        launch::spawn_pad_exit_watcher(pid);
+    } else if let Some(exe) = xenia_exe {
         let profile = launch::write_xenia_profile(&profiles)?;
         let child = launch::launch_xenia(exe.as_path(), &target, &profile)?;
         let pid = child.id();

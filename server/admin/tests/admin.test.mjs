@@ -330,6 +330,10 @@ test("GB/GBC admin entries: short codes and hues, no shipped photo yet (#119)", 
   assert.ok(app.includes('nds: { short: "NDS" }'), "NDS short code");
   assert.ok(css.includes(".hue-nds { --h: 4; }"), "NDS hue");
   assert.ok(!app.includes("nds: true"), "NDS has no shipped photo");
+  // PSP (#26): typeset tile like GB/GBC/NDS, no shipped photo.
+  assert.ok(app.includes('psp: { short: "PSP" }'), "PSP short code");
+  assert.ok(css.includes(".hue-psp { --h: 210; }"), "PSP hue");
+  assert.ok(!app.includes("psp: true"), "PSP has no shipped photo");
 });
 
 test("manual cover controls: strings in both languages, upload + remove wired (#7)", () => {

@@ -118,6 +118,7 @@ fn thumbnail_repo(system_id: &str) -> Option<&'static str> {
         "gb" => Some("Nintendo_-_Game_Boy"),
         "gbc" => Some("Nintendo_-_Game_Boy_Color"),
         "nds" => Some("Nintendo_-_Nintendo_DS"),
+        "psp" => Some("Sony_-_PlayStation_Portable"),
         "xbox360" => Some("Microsoft_-_Xbox_360"),
         _ => None,
     }
@@ -1862,6 +1863,12 @@ mod tests {
         assert!(thumbnail_url("gbc", "Zelda (USA).gbc")
             .expect("gbc")
             .contains("Nintendo_-_Game_Boy_Color"));
+        assert!(thumbnail_url("psp", "Game (USA).iso")
+            .expect("psp")
+            .contains("Sony_-_PlayStation_Portable"));
+        assert!(thumbnail_art_url("psp", "Game (USA).cso")
+            .expect("psp art")
+            .contains("Named_Snaps"));
         assert!(thumbnail_url("xbox360", "Halo (USA).iso")
             .expect("x360")
             .contains("Microsoft_-_Xbox_360"));
