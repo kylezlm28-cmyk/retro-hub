@@ -367,6 +367,12 @@ test("game options sheet (X): rows, gated remove, saves and restore (#105, #79 s
   assert.ok(css.includes(".options-panel"), "sheet panel styling");
   assert.ok(css.includes(".option-row:disabled"), "gated remove row styling");
   assert.ok(css.includes("body:has(#options-sheet:not([hidden])) .library-legend"), "library legend hides under the sheet");
+  // #150: the Saves view scrolls inside the flex panel and the
+  // legend is pinned (flex: none), so a long saves/versions list
+  // cannot push the legend below the panel/viewport at 1080p/720p.
+  assert.ok(css.includes("#options-saves-view {\n  flex: 1 1 auto; min-height: 0; overflow-y: auto;"), "saves content is the scrolling flex child");
+  assert.ok(css.includes("display: flex; flex-direction: column; overflow: hidden;"), "saves panel stays viewport-high instead of growing with content");
+  assert.ok(css.includes("#options-saves-view:not([hidden])) .options-panel > .console-legend { flex: none;"), "saves legend never shrinks out of the panel");
 });
 
 test("remove from this device: Keep-first confirm, cache-only delete, gated (#79 slice 6, R2)", () => {
