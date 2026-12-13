@@ -2306,10 +2306,12 @@ button.menu-row:focus .row-value { color: #344940; }
 /* Saves content scrolls inside the sheet (like the downloads
    list) so the pinned legend stays inside the panel at 1080p
    and 720p, however many saves/versions there are (#150).
-   Native focus scrolling keeps gamepad/keyboard focus visible. */
+   Native focus scrolling keeps gamepad/keyboard focus visible.
+   Inline padding leaves room for the focus outline, which the
+   scrollport would otherwise clip on the left/right (#150 Low). */
 #options-sheet:has(#options-saves-view:not([hidden])) #options-saves-view {
   flex: 1 1 auto; min-height: 0; overflow-y: auto;
-  padding-bottom: calc(var(--u) * 6);
+  padding-inline: calc(var(--u) * 8); padding-bottom: calc(var(--u) * 6);
 }
 
 /* Confirmation pills: the safe choice holds the border until
