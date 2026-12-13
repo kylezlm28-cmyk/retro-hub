@@ -81,6 +81,7 @@ const hasPhoto = (id) => Object.prototype.hasOwnProperty.call(SYSTEM_PHOTOS, id)
 
 let SYSTEMS = [], GAMES = [], LOADED = false, LOAD_FAILED = false;
 let PROVIDERS = null, PROVIDERS_FAILED = false, PROVIDERS_INFLIGHT = false;
+let MACHINES = null, MACHINES_FAILED = false, MACHINES_INFLIGHT = false;
 const S = { view: "grid", sort: "name", dir: 1, pfq: "", pq: "", sq: "", psort: "name", attn: false };
 function ensureProviders() {
   if (PROVIDERS !== null || PROVIDERS_FAILED || PROVIDERS_INFLIGHT) return;
@@ -97,6 +98,31 @@ function ensureProviders() {
       if (parse().p[0] === "sources") render();
     });
 }
+function ensureMachines() {
+  if (MACHINES !== null || MACHINES_FAILED || MACHINES_INFLIGHT) return;
+  MACHINES_INFLIGHT = true;
+  fetch("/admin/api/machines")
+    .then((r) => {
+      if (r.status === 401) { location.href = "/admin/login"; throw new Error("unauthorized"); }
+      return r.ok ? r.json() : Promise.reject(new Error("machines " + r.status));
+    })
+    .then((rows) => { MACHINES = Array.isArray(rows) ? rows : []; })
+    .catch(() => { MACHINES_FAILED = true; })
+    .finally(() => {
+      MACHINES_INFLIGHT = false;
+      if (parse().p[0] === "machines") render();
+    });
+}
+function machinesWrite(id, method, body) {
+  return fetch("/admin/api/machines/" + encodeURIComponent(id) + "/systems", {
+    method,
+    headers: Object.assign(
+      { "x-admin-csrf": csrfToken() },
+      body ? { "content-type": "application/json" } : {},
+    ),
+    body: body ? JSON.stringify(body) : undefined,
+  }).then((r) => (r.ok ? r.json() : Promise.reject(new Error("machine write " + r.status))));
+}
 const sysById = () => Object.fromEntries(SYSTEMS.map((s) => [s.id, s]));
 const gamesOf = (sid) => GAMES.filter((g) => g.system_id === sid);
 const summaries = () => Logic.summarizeSystems(SYSTEMS, GAMES);
@@ -108,6 +134,7 @@ function topbar(active) {
     '<nav class="nav" aria-label="' + esc(t("nav.main")) + '">' +
     link("#/home", "home", "home") + link("#/platforms", "platforms", "grid") +
     link("#/search", "search", "search") + link("#/sources", "sources", "db") +
+    link("#/machines", "machines", "gamepad") +
     '</nav><button type="button" id="logout-btn" class="logoutbtn">' + esc(t("nav.logout")) + "</button></header>";
 }
 
@@ -650,6 +677,38 @@ function pSources() {
     '<p class="hint sourceshint">' + esc(t("sources.hint")) + "</p>" + body + "</main>";
 }
 
+function pMachines() {
+  ensureMachines();
+  let body;
+  if (MACHINES_FAILED) {
+    body = '<div class="empty"><b>' + esc(t("machines.loadFailedTitle")) + "</b>" + esc(t("sources.loadFailedHint")) +
+      '<br><button class="btn" data-act="retrymachines">' + esc(t("sources.retry")) + "</button></div>";
+  } else if (MACHINES === null) {
+    body = '<div class="empty"><b>' + esc(t("loading")) + "</b></div>";
+  } else if (!MACHINES.length) {
+    body = '<div class="empty"><b>' + esc(t("machines.empty")) + "</b></div>";
+  } else {
+    body = '<div class="machlist">' + MACHINES.map((m) => {
+      const custom = Array.isArray(m.selection);
+      const allowed = Array.isArray(m.allowed) ? m.allowed : [];
+      const checks = SYSTEMS.map((s) =>
+        '<label class="mach-sys"><input type="checkbox" data-machine="' + esc(m.id) + '" data-system="' + esc(s.id) + '"' +
+        (allowed.includes(s.id) ? " checked" : "") + "> " + esc(s.name || s.id) + "</label>",
+      ).join("");
+      return '<div class="srccard machcard"><span class="provhead">' + ico("gamepad") +
+        '<b class="mach-id">' + esc(m.id) + "</b>" +
+        '<span class="tag provtag" data-state="' + (custom ? "on" : "off") + '">' + esc(t(custom ? "machines.custom" : "machines.allSystems")) + "</span></span>" +
+        '<span class="mach-systems">' + checks + "</span>" +
+        '<span class="mach-actions">' +
+        '<button type="button" class="btn pri" data-machine-save="' + esc(m.id) + '">' + esc(t("machines.save")) + "</button>" +
+        '<button type="button" class="btn" data-machine-clear="' + esc(m.id) + '"' + (custom ? "" : " disabled") + ">" + esc(t("machines.clear")) + "</button>" +
+        "</span></div>";
+    }).join("") + "</div>";
+  }
+  return '<main class="page"><div class="pagehead"><h1>' + esc(t("machines.title")) + "</h1></div>" +
+    '<p class="hint sourceshint">' + esc(t("machines.hint")) + "</p>" + body + "</main>";
+}
+
 function pNotFound() {
   return topbar() + '<main class="page"><div class="pagehead"><h1>' + esc(t("notFound.title")) + "</h1></div>" +
     emptyBox("notFound.heading", "notFound.hint", ["home", "notFound.back"]) + "</main>";
@@ -691,6 +750,7 @@ function render() {
     html = topbar("search") + pSearch(); document.title = t("title.search");
   }
   else if (r === "sources") { html = topbar("sources") + pSources(); document.title = t("title.sources"); }
+  else if (r === "machines") { html = topbar("machines") + pMachines(); document.title = t("title.machines"); }
   else if (r === "platforms") { html = topbar("platforms") + pPlatforms(); document.title = t("title.platforms"); }
   else if (r === "platform") {
     const s = sysById()[p[1]];
@@ -820,6 +880,27 @@ document.addEventListener("click", (e) => {
     }).catch(() => toast(t("meta.restoreFailed")));
     return;
   }
+  if (e.target.closest && e.target.closest("[data-machine-save]")) {
+    const id = e.target.closest("[data-machine-save]").dataset.machineSave;
+    const systems = $$('input[type="checkbox"][data-machine]').filter(
+      (el) => el.dataset.machine === id && el.checked,
+    ).map((el) => el.dataset.system);
+    machinesWrite(id, "PUT", { systems }).then((data) => {
+      MACHINES = data;
+      render();
+      toast(t("machines.saved"));
+    }).catch(() => toast(t("machines.failed")));
+    return;
+  }
+  if (e.target.closest && e.target.closest("[data-machine-clear]")) {
+    const id = e.target.closest("[data-machine-clear]").dataset.machineClear;
+    machinesWrite(id, "DELETE", null).then((data) => {
+      MACHINES = data;
+      render();
+      toast(t("machines.cleared"));
+    }).catch(() => toast(t("machines.failed")));
+    return;
+  }
   if (e.target.closest && e.target.closest("#cover-remove")) {
     const id = Number(e.target.closest("#cover-remove").dataset.gameId);
     coverWrite(id, "DELETE", undefined, null).then((data) => {
@@ -880,6 +961,7 @@ document.addEventListener("click", (e) => {
     }
     case "clearsearch": S.sq = ""; render(); { const f2 = $("#sq"); if (f2) f2.focus({ preventScroll: true }); } break;
     case "retryproviders": PROVIDERS_FAILED = false; PROVIDERS = null; render(); break;
+    case "retrymachines": MACHINES_FAILED = false; MACHINES = null; render(); break;
     case "resetf": S.pfq = ""; render(); break;
     case "attn": S.attn = !S.attn; render(); break;
     case "retrydetail": DETAIL_FAILED.delete(Number(d.id)); render(); break;

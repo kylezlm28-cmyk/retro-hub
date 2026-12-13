@@ -772,6 +772,176 @@ pub async fn delete_cover_override(
     cover_response(&state, id).await
 }
 
+// --- Per-machine system visibility (issue #7 slice 1) ---
+//
+// Machines are known by the id the paired client presents
+// (`x-machine-id`, same validation as the saves channel).
+// `selection` absent = no admin choice stored (all systems,
+// the historical default); a stored list restricts that
+// machine's games listing to those systems. Reads need the
+// admin session (route guard in main.rs); writes also need
+// the CSRF check. Nothing here touches pairing/token auth.
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MachineResponse {
+    pub id: String,
+    /// The stored selection, or null when none is stored.
+    pub selection: Option<Vec<String>>,
+    /// What the machine sees now: the selection, or every
+    /// registered system when no selection is stored.
+    pub allowed: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MachineSystemsBody {
+    pub systems: Vec<String>,
+}
+
+async fn machines_response(
+    state: &AppState,
+) -> Result<Json<Vec<MachineResponse>>, axum::response::Response> {
+    let all_ids: Vec<String> = crate::db::list_systems(&state.pool)
+        .await
+        .map(|systems| systems.into_iter().map(|s| s.id).collect())
+        .map_err(|e| {
+            eprintln!("machine list load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    let rows = crate::db::load_all_machines(&state.pool)
+        .await
+        .map_err(|e| {
+            eprintln!("machine list load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| {
+                let selection = match &row.selection {
+                    crate::db::MachineSelection::None => None,
+                    crate::db::MachineSelection::Selected(ids) => Some(ids.clone()),
+                };
+                MachineResponse {
+                    allowed: selection.clone().unwrap_or_else(|| all_ids.clone()),
+                    id: row.machine_id,
+                    selection,
+                }
+            })
+            .collect(),
+    ))
+}
+
+/// `GET /admin/api/machines` — known machines and their
+/// stored system selections.
+pub async fn list_machines(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<MachineResponse>>, axum::response::Response> {
+    machines_response(&state).await
+}
+
+fn machine_id_or_400(id: &str) -> Result<(), axum::response::Response> {
+    if crate::saves::valid_id(id) {
+        Ok(())
+    } else {
+        Err(err_response(
+            axum::http::StatusCode::BAD_REQUEST,
+            "invalid machine id",
+        ))
+    }
+}
+
+/// `PUT /admin/api/machines/{id}/systems` — store the shown
+/// systems for one machine (empty list = sees none). Unknown
+/// system ids are refused and change nothing. Session + CSRF.
+pub async fn put_machine_systems(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Extension(sess): Extension<crate::admin_auth::SessionInfo>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<MachineSystemsBody>,
+) -> Result<Json<Vec<MachineResponse>>, axum::response::Response> {
+    crate::admin_auth::require_write_csrf(&headers, &sess)?;
+    machine_id_or_400(&id)?;
+    let all_ids: Vec<String> = crate::db::list_systems(&state.pool)
+        .await
+        .map(|systems| systems.into_iter().map(|s| s.id).collect())
+        .map_err(|e| {
+            eprintln!("machine systems load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    for wanted in &body.systems {
+        if !all_ids.contains(wanted) {
+            return Err(err_response(
+                axum::http::StatusCode::BAD_REQUEST,
+                &format!("unknown system: {wanted}"),
+            ));
+        }
+    }
+    // Canonical order (the registered-systems order), deduped.
+    let selected: Vec<String> = all_ids
+        .into_iter()
+        .filter(|candidate| body.systems.contains(candidate))
+        .collect();
+    crate::db::upsert_machine_selection(&state.pool, &id, &selected, now_unix())
+        .await
+        .map_err(|e| {
+            eprintln!("machine selection write failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    machines_response(&state).await
+}
+
+/// `DELETE /admin/api/machines/{id}/systems` — clear the
+/// stored selection, back to the allow-all default. The
+/// machine stays known. Session + CSRF.
+pub async fn delete_machine_systems(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Extension(sess): Extension<crate::admin_auth::SessionInfo>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<Vec<MachineResponse>>, axum::response::Response> {
+    crate::admin_auth::require_write_csrf(&headers, &sess)?;
+    machine_id_or_400(&id)?;
+    let known = crate::db::load_machine(&state.pool, &id)
+        .await
+        .map_err(|e| {
+            eprintln!("machine load failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?
+        .is_some();
+    if !known {
+        return Err(err_response(
+            axum::http::StatusCode::NOT_FOUND,
+            "machine not found",
+        ));
+    }
+    crate::db::clear_machine_selection(&state.pool, &id)
+        .await
+        .map_err(|e| {
+            eprintln!("machine selection clear failed: {e}");
+            err_response(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error",
+            )
+        })?;
+    machines_response(&state).await
+}
+
 /// Classify a save file name. Distinguishable only by filename:
 /// RetroArch battery saves are `.srm`, save states are
 /// `.state` / `.state.auto`; everything else is `other`. Nothing

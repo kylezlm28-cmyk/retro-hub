@@ -14,7 +14,7 @@ mod systems;
 use std::path::{Path, PathBuf};
 
 use axum::extract::{Query, State};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use retro_hub_core::{Game, Health, SystemInfo};
 use serde::Deserialize;
@@ -98,8 +98,44 @@ async fn list_systems(
     })
 }
 
+/// The requesting machine's stored system selection, from the
+/// `x-machine-id` header the paired client already sends on
+/// its saves channel (issue #7 slice 1). `None` = allow all:
+/// no/invalid header, unknown machine, no selection stored,
+/// or a failed lookup — visibility fails open to the
+/// historical default, never closed by accident. A valid id
+/// is noted as seen so the admin panel can list the machine.
+async fn machine_allowed_systems(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Option<Vec<String>> {
+    let machine_id = headers
+        .get("x-machine-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|id| saves::valid_id(id))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if let Err(e) = db::register_machine_seen(&state.pool, machine_id, now).await {
+        eprintln!("machine visibility: register seen failed: {e}");
+    }
+    match db::load_machine(&state.pool, machine_id).await {
+        Ok(Some(db::MachineRow {
+            selection: db::MachineSelection::Selected(ids),
+            ..
+        })) => Some(ids),
+        Ok(_) => None,
+        Err(e) => {
+            eprintln!("machine visibility: selection load failed: {e}");
+            None
+        }
+    }
+}
+
 async fn list_games(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Query(query): Query<GamesQuery>,
 ) -> Result<Json<Vec<Game>>, (axum::http::StatusCode, String)> {
     let mut games = db::list_games(&state.pool, query.system.as_deref())
@@ -111,6 +147,13 @@ async fn list_games(
                 "internal error".to_string(),
             )
         })?;
+    // Per-machine visibility (issue #7 slice 1): a stored
+    // selection hides other systems' games from this machine's
+    // listing only — no selection (or no machine id) keeps the
+    // historical allow-all listing unchanged.
+    if let Some(allowed) = machine_allowed_systems(&state, &headers).await {
+        games.retain(|g| allowed.contains(&g.system_id));
+    }
     // Merge optional display metadata; games without an entry keep
     // the fields absent (None fields are skipped in the JSON). The
     // sidecar wins; the opt-in online provider (off by default)
@@ -333,6 +376,15 @@ fn app_with_surface(state: AppState, surface: AdminSurface) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(
                     metadata::MAX_IMAGE_BYTES as usize,
                 )),
+        )
+        // Per-machine system visibility (issue #7 slice 1):
+        // session-guarded, CSRF-checked writes, small body.
+        .route("/admin/api/machines", get(admin_data::list_machines))
+        .route(
+            "/admin/api/machines/{id}/systems",
+            put(admin_data::put_machine_systems)
+                .delete(admin_data::delete_machine_systems)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
         )
         .route("/admin/api/logout", post(admin_auth::logout))
         .route(
@@ -1831,6 +1883,288 @@ mod tests {
             .expect("title row");
         assert_eq!(title, "Cover Game");
         let _ = std::fs::remove_dir_all(&covers_dir);
+    }
+
+    /// Issue #7 slice 1: per-machine system visibility. No
+    /// header / unknown machine / no selection = allow all
+    /// (unchanged default); a stored selection hides other
+    /// systems from that machine's listing only; an empty
+    /// stored selection hides everything; clearing restores
+    /// the default. Writes need session + CSRF and known
+    /// systems. Pairing/token auth is untouched.
+    #[tokio::test]
+    async fn machine_systems_selection_filters_listing_default_allow_all() {
+        let pool = SqlitePool::connect("sqlite::memory:?cache=shared")
+            .await
+            .expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        seed_admin_session(&pool).await;
+        for (system, rel) in [
+            ("snes", "mach-a.sfc"),
+            ("gba", "mach-b.gba"),
+            ("xbox360", "mach-c.iso"),
+        ] {
+            sqlx::query(
+                "INSERT INTO games (system_id, title, rel_path, kind, size_bytes, modified_unix, sha256, hash_state) \
+                 VALUES (?, 'Game', ?, 'file', 10, 0, NULL, 'deferred')",
+            )
+            .bind(system)
+            .bind(rel)
+            .execute(&pool)
+            .await
+            .expect("insert game");
+        }
+        let app = app(AppState {
+            pool: pool.clone(),
+            root: PathBuf::from("."),
+            token: None,
+            pairing: pairing::shared_disabled(),
+            metadata: std::sync::Arc::new(metadata::MetadataStore::empty()),
+            online: std::sync::Arc::new(providers::OnlineProvider::disabled()),
+            keyless: std::sync::Arc::new(keyless::KeylessMatcher::disabled()),
+            hash_locks: Default::default(),
+            admin: Default::default(),
+            manual_covers_dir: PathBuf::from("manual-covers"),
+        });
+        async fn call(
+            app: Router,
+            method: &str,
+            uri: String,
+            headers: Vec<(&str, String)>,
+            body: &str,
+        ) -> (StatusCode, Vec<u8>) {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("host", "127.0.0.1");
+            if !body.is_empty() {
+                req = req.header("content-type", "application/json");
+            }
+            for (k, v) in &headers {
+                req = req.header(*k, v.as_str());
+            }
+            let response = app
+                .oneshot(req.body(Body::from(body.to_string())).expect("request"))
+                .await
+                .expect("response");
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body")
+                .to_vec();
+            (status, bytes)
+        }
+        async fn listed_systems(app: Router, machine: Option<&str>) -> Vec<String> {
+            let headers = match machine {
+                Some(id) => vec![("x-machine-id", id.to_string())],
+                None => vec![],
+            };
+            let (status, bytes) = call(app, "GET", "/api/games".to_string(), headers, "").await;
+            assert_eq!(status, StatusCode::OK);
+            let games: serde_json::Value = serde_json::from_slice(&bytes).expect("list json");
+            let mut systems: Vec<String> = games
+                .as_array()
+                .expect("list")
+                .iter()
+                .map(|g| g["system_id"].as_str().expect("system").to_string())
+                .collect();
+            systems.sort();
+            systems
+        }
+        let cookie = "rh_admin=test-session-token";
+        let authed = || {
+            vec![
+                ("cookie", cookie.to_string()),
+                ("x-admin-csrf", "test-csrf".to_string()),
+            ]
+        };
+        let all_three = vec!["gba".to_string(), "snes".to_string(), "xbox360".to_string()];
+
+        // Default unchanged: no header lists everything.
+        assert_eq!(listed_systems(app.clone(), None).await, all_three);
+        // Unknown machine header: still everything, and the
+        // machine is noted as seen with no selection stored.
+        assert_eq!(
+            listed_systems(app.clone(), Some("mach-new1")).await,
+            all_three
+        );
+        let seen = db::load_machine(&pool, "mach-new1")
+            .await
+            .expect("load")
+            .expect("seen row registered");
+        assert_eq!(seen.selection, db::MachineSelection::None);
+        // Malformed machine id is ignored, never a filter.
+        assert_eq!(
+            listed_systems(app.clone(), Some("bad id!")).await,
+            all_three
+        );
+
+        let uri = "/admin/api/machines/mach-new1/systems".to_string();
+        // Session guard and CSRF on the write.
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            vec![],
+            r#"{"systems":["snes"]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            vec![("cookie", cookie.to_string())],
+            r#"{"systems":["snes"]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        // Unknown system and malformed machine id are refused
+        // and change nothing.
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed(),
+            r#"{"systems":["atari2600"]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            "/admin/api/machines/bad.id/systems".to_string(),
+            authed(),
+            r#"{"systems":["snes"]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            db::load_machine(&pool, "mach-new1")
+                .await
+                .expect("load")
+                .expect("row")
+                .selection,
+            db::MachineSelection::None,
+            "refusals stored nothing"
+        );
+
+        // Store a selection: only that machine's listing narrows.
+        let (status, bytes) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed(),
+            r#"{"systems":["snes","snes"]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let machines: serde_json::Value = serde_json::from_slice(&bytes).expect("machines json");
+        let mine = machines
+            .as_array()
+            .expect("machines")
+            .iter()
+            .find(|m| m["id"] == "mach-new1")
+            .expect("machine listed");
+        assert_eq!(mine["selection"], serde_json::json!(["snes"]), "deduped");
+        assert_eq!(mine["allowed"], serde_json::json!(["snes"]));
+        assert_eq!(
+            listed_systems(app.clone(), Some("mach-new1")).await,
+            vec!["snes".to_string()]
+        );
+        assert_eq!(listed_systems(app.clone(), None).await, all_three);
+        assert_eq!(
+            listed_systems(app.clone(), Some("mach-other")).await,
+            all_three,
+            "other machines are unaffected"
+        );
+
+        // An empty stored selection hides everything from that
+        // machine (distinct from no selection at all).
+        let (status, _) = call(
+            app.clone(),
+            "PUT",
+            uri.clone(),
+            authed(),
+            r#"{"systems":[]}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(listed_systems(app.clone(), Some("mach-new1"))
+            .await
+            .is_empty());
+
+        // Clearing returns to the allow-all default; the
+        // machine stays known. Unknown machine clear is 404.
+        let (status, _) = call(app.clone(), "DELETE", uri.clone(), authed(), "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            listed_systems(app.clone(), Some("mach-new1")).await,
+            all_three
+        );
+        assert_eq!(
+            db::load_machine(&pool, "mach-new1")
+                .await
+                .expect("load")
+                .expect("row")
+                .selection,
+            db::MachineSelection::None
+        );
+        let (status, _) = call(
+            app.clone(),
+            "DELETE",
+            "/admin/api/machines/mach-ghost/systems".to_string(),
+            authed(),
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // The machines list itself is session-guarded.
+        let (status, _) = call(
+            app.clone(),
+            "GET",
+            "/admin/api/machines".to_string(),
+            vec![],
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    /// Issue #7 slice 1: a stored machine selection lives in
+    /// the SQLite store, so it survives a restart (new pool
+    /// over the same file).
+    #[tokio::test]
+    async fn machine_selection_survives_reconnect() {
+        let dir = std::env::temp_dir().join(format!(
+            "retro-hub-machpersist-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let url = format!("sqlite://{}?mode=rwc", dir.join("machines.db").display());
+        {
+            let pool = SqlitePool::connect(&url).await.expect("pool 1");
+            db::init_schema(&pool).await.expect("schema");
+            db::upsert_machine_selection(&pool, "mach-persist", &["gba".to_string()], 42)
+                .await
+                .expect("store");
+            pool.close().await;
+        }
+        let pool = SqlitePool::connect(&url).await.expect("pool 2");
+        let row = db::load_machine(&pool, "mach-persist")
+            .await
+            .expect("load")
+            .expect("row after reconnect");
+        assert_eq!(
+            row.selection,
+            db::MachineSelection::Selected(vec!["gba".to_string()])
+        );
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// S4 (issue #38): a keyless cache row fills listing fields

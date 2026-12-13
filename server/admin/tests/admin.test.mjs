@@ -363,3 +363,30 @@ test("manual cover controls: strings in both languages, upload + remove wired (#
   assert.ok(app.includes("COVER_BUST.set(id"), "apply/remove busts the image cache");
   assert.ok(app.includes("coverImgSrc(game)"), "tiles use the bustable source");
 });
+
+test("machines screen: strings in both languages, endpoint and writes wired (#7 slice 1)", () => {
+  for (const lang of ["en", "pt-BR"]) {
+    const { t } = I18n.createTranslator(lang);
+    for (const key of ["nav.machines", "title.machines", "machines.title", "machines.hint", "machines.empty", "machines.allSystems", "machines.custom", "machines.save", "machines.clear", "machines.saved", "machines.cleared", "machines.failed"]) {
+      assert.notEqual(t(key), key, `${lang} has ${key}`);
+      assert.ok(t(key).trim().length > 0, `${lang}.${key} is not empty`);
+    }
+  }
+  assert.equal(I18n.createTranslator("en").t("machines.save"), "Save for this machine");
+  assert.equal(I18n.createTranslator("pt-BR").t("machines.save"), "Salvar para esta máquina");
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const app = readFileSync(join(dir, "..", "app.js"), "utf8");
+  const css = readFileSync(join(dir, "..", "style.css"), "utf8");
+  assert.ok(app.includes('link("#/machines", "machines", "gamepad")'), "nav entry present");
+  assert.ok(app.includes('r === "machines"'), "route present");
+  assert.ok(app.includes('fetch("/admin/api/machines")'), "machines endpoint consumed");
+  assert.ok(app.includes('"/admin/api/machines/" + encodeURIComponent(id) + "/systems"'), "per-machine endpoint used");
+  assert.ok(app.includes('machinesWrite(id, "PUT"'), "save writes with PUT");
+  assert.ok(app.includes('machinesWrite(id, "DELETE"'), "clear writes with DELETE");
+  assert.ok(app.includes('"x-admin-csrf": csrfToken()') || app.includes('"x-admin-csrf"'), "writes carry the CSRF token");
+  assert.ok(app.includes("data-machine-save"), "save button present");
+  assert.ok(app.includes("data-machine-clear"), "clear button present");
+  assert.ok(app.includes("machines.allSystems"), "allow-all state labeled, never shown as a restriction");
+  assert.ok(css.includes(".mach-systems"), "toggle row styled");
+  assert.ok(css.includes(".machlist"), "machine list styled");
+});
