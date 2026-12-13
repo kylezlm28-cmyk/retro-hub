@@ -2273,7 +2273,7 @@ button.menu-row:focus .row-value { color: #344940; }
   justify-self: stretch; align-self: stretch; margin: 0; width: auto; height: 100%;
   padding: calc(var(--u) * 104) calc(var(--u) * 96) calc(var(--u) * 48);
   border: 0; border-radius: 0; background: transparent;
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; overflow: hidden;
 }
 .options-panel h2 { font-size: calc(var(--u) * 40); font-weight: 700; letter-spacing: -.02em; line-height: 1.14; }
 #options-menu-view h2 { margin: 0; }
@@ -2302,7 +2302,15 @@ button.menu-row:focus .row-value { color: #344940; }
   margin: calc(var(--u) * 14) 0 0; padding-top: calc(var(--u) * 16); border-top: 1px solid var(--edge);
   justify-content: center; color: #ffffff; font-size: calc(var(--u) * 28);
 }
-#options-sheet:has(#options-saves-view:not([hidden])) .options-panel > .console-legend { margin-top: auto; padding-top: calc(var(--u) * 20); justify-content: center; color: #ffffff; }
+#options-sheet:has(#options-saves-view:not([hidden])) .options-panel > .console-legend { flex: none; margin-top: auto; padding-top: calc(var(--u) * 20); justify-content: center; color: #ffffff; }
+/* Saves content scrolls inside the sheet (like the downloads
+   list) so the pinned legend stays inside the panel at 1080p
+   and 720p, however many saves/versions there are (#150).
+   Native focus scrolling keeps gamepad/keyboard focus visible. */
+#options-sheet:has(#options-saves-view:not([hidden])) #options-saves-view {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding-bottom: calc(var(--u) * 6);
+}
 
 /* Confirmation pills: the safe choice holds the border until
    focused, then turns solid white like the prototype. */
