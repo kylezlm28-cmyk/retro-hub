@@ -326,7 +326,7 @@ mod tests {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
         // The real archive sizes measured 2026-12-12.
         assert_eq!(PPSSPP_BYTES, 27_658_759);
-        assert!(PPSSPP_BYTES < MAX_DOWNLOAD_BYTES);
+        const { assert!(PPSSPP_BYTES < MAX_DOWNLOAD_BYTES) }
         assert!(!download_exceeds_cap(MAX_DOWNLOAD_BYTES));
         assert!(download_exceeds_cap(MAX_DOWNLOAD_BYTES + 1));
     }
