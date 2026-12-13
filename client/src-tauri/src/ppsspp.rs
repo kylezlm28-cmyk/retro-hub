@@ -433,7 +433,9 @@ mod tests {
             "config survives"
         );
         assert!(!managed.join("memstick/decoy.txt").exists());
-        // A fresh install into a missing folder works the same way.
+        // A fresh install into a missing folder works the same way
+        // (the first move consumed the staging entries, so restage).
+        std::fs::write(staging.join("PPSSPPWindows64.exe"), b"new exe").expect("restage exe");
         let fresh = dir.join("fresh");
         move_into_place(&staging, &fresh).expect("fresh place");
         assert!(fresh.join("PPSSPPWindows64.exe").is_file());
