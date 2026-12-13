@@ -101,6 +101,14 @@ pub async fn list_games(cfg: &ClientConfig, system: Option<&str>) -> Result<Vec<
     if let Some(system) = system.filter(|s| !s.is_empty()) {
         request = request.query(&[("system", system)]);
     }
+    // Per-machine visibility (issue #7 slice 1): present this
+    // install's existing machine id so the server can apply
+    // the admin's stored system selection for it. No id yet
+    // (saves mint one lazily) = no header = allow-all, exactly
+    // as before this slice.
+    if !cfg.machine_id.trim().is_empty() {
+        request = request.header("x-machine-id", &cfg.machine_id);
+    }
     let response = authed(request, cfg)
         .send()
         .await
@@ -897,6 +905,47 @@ mod tests {
                 .to_lowercase()
                 .contains("authorization: bearer secret"),
             "image fetch uses the paired channel: {image_request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_games_sends_machine_id_only_when_set() {
+        // Issue #7 slice 1: the listing presents this install's
+        // existing machine id so the server can apply its
+        // stored system selection. Unset id = no header =
+        // allow-all, exactly as before.
+        let (base, server) = serve_list_and_images_n("[]".to_string(), 1).await;
+        let cfg = ClientConfig {
+            server_url: base,
+            token: "secret".to_string(),
+            machine_id: "0123456789abcdef0123456789abcdef".to_string(),
+            ..ClientConfig::default()
+        };
+        let games = list_games(&cfg, None).await.expect("list with id");
+        assert!(games.is_empty());
+        let requests = server.await.expect("server");
+        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0]
+                .to_lowercase()
+                .contains("x-machine-id: 0123456789abcdef0123456789abcdef"),
+            "machine header sent on the listing: {}",
+            requests[0]
+        );
+
+        let (base, server) = serve_list_and_images_n("[]".to_string(), 1).await;
+        let cfg = ClientConfig {
+            server_url: base,
+            token: "secret".to_string(),
+            ..ClientConfig::default()
+        };
+        let games = list_games(&cfg, None).await.expect("list without id");
+        assert!(games.is_empty());
+        let requests = server.await.expect("server");
+        assert!(
+            !requests[0].to_lowercase().contains("x-machine-id"),
+            "no machine header when unset: {}",
+            requests[0]
         );
     }
 

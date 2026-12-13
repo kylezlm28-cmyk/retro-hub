@@ -117,7 +117,9 @@ fn now_unix() -> i64 {
 }
 
 /// Machine and upload ids: short opaque tokens, never paths.
-fn valid_id(value: &str) -> bool {
+/// Shared with the per-machine visibility slice (#7), which
+/// trusts the same presented machine id.
+pub(crate) fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && value

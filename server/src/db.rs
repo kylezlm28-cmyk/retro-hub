@@ -155,6 +155,20 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
+    // Per-machine system visibility (issue #7 slice 1): one row
+    // per machine id the paired channel has presented. A NULL
+    // system_ids means "seen, but no selection stored" (all
+    // systems allowed, the historical default); a JSON array
+    // (possibly empty) is the admin's stored selection.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS machine_systems (
+             machine_id TEXT PRIMARY KEY,
+             system_ids TEXT,
+             updated_unix INTEGER NOT NULL
+         )",
+    )
+    .execute(pool)
+    .await?;
     // Databases created before those columns existed: add them
     // in place (duplicate-column errors mean already migrated).
     for alter in [
@@ -531,6 +545,154 @@ pub async fn delete_cover_override(pool: &SqlitePool, game_id: i64) -> Result<()
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// One known machine's system visibility (issue #7 slice 1).
+/// `selection: None` = seen by the server but no admin
+/// selection stored (all systems allowed); `Selected(ids)` is
+/// the stored selection, empty meaning the machine sees no
+/// systems.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineRow {
+    pub machine_id: String,
+    pub selection: MachineSelection,
+    #[allow(dead_code)]
+    pub updated_unix: i64,
+}
+
+/// The stored selection column, decoded from its JSON text (or
+/// NULL). A corrupt value decodes to no selection rather than
+/// locking a machine out: visibility must fail open to the
+/// historical default, never closed by accident.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MachineSelection {
+    None,
+    Selected(Vec<String>),
+}
+
+fn parse_selection(text: &Option<String>) -> MachineSelection {
+    match text.as_deref() {
+        None => MachineSelection::None,
+        Some(raw) => match serde_json::from_str::<Vec<String>>(raw) {
+            Ok(ids) => MachineSelection::Selected(ids),
+            Err(_) => MachineSelection::None,
+        },
+    }
+}
+
+struct MachineRowRaw {
+    machine_id: String,
+    system_ids: Option<String>,
+    #[allow(dead_code)]
+    updated_unix: i64,
+}
+
+fn machine_row(raw: MachineRowRaw) -> MachineRow {
+    MachineRow {
+        machine_id: raw.machine_id,
+        selection: parse_selection(&raw.system_ids),
+        updated_unix: raw.updated_unix,
+    }
+}
+
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for MachineRowRaw {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        Ok(MachineRowRaw {
+            machine_id: row.try_get("machine_id")?,
+            system_ids: row.try_get("system_ids")?,
+            updated_unix: row.try_get("updated_unix")?,
+        })
+    }
+}
+
+pub async fn load_machine(
+    pool: &SqlitePool,
+    machine_id: &str,
+) -> Result<Option<MachineRow>, sqlx::Error> {
+    let row = sqlx::query_as::<_, MachineRowRaw>(
+        "SELECT machine_id, system_ids, updated_unix FROM machine_systems WHERE machine_id = ?",
+    )
+    .bind(machine_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(machine_row))
+}
+
+pub async fn load_all_machines(pool: &SqlitePool) -> Result<Vec<MachineRow>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, MachineRowRaw>(
+        "SELECT machine_id, system_ids, updated_unix FROM machine_systems ORDER BY machine_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(machine_row).collect())
+}
+
+/// Note a machine the paired channel presented, without giving
+/// it a selection: first sight only, later listings do not
+/// rewrite the row.
+pub async fn register_machine_seen(
+    pool: &SqlitePool,
+    machine_id: &str,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO machine_systems (machine_id, system_ids, updated_unix) \
+         VALUES (?, NULL, ?)",
+    )
+    .bind(machine_id)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Store a machine's selection (validated by the caller against
+/// the registered systems). An empty list is a real selection:
+/// the machine sees no systems.
+pub async fn upsert_machine_selection(
+    pool: &SqlitePool,
+    machine_id: &str,
+    system_ids: &[String],
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let encoded = serde_json::to_string(system_ids).unwrap_or_else(|_| "[]".to_string());
+    sqlx::query(
+        "INSERT INTO machine_systems (machine_id, system_ids, updated_unix) \
+         VALUES (?, ?, ?) \
+         ON CONFLICT(machine_id) DO UPDATE SET \
+             system_ids = excluded.system_ids, updated_unix = excluded.updated_unix",
+    )
+    .bind(machine_id)
+    .bind(encoded)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Clear a machine's selection back to the allow-all default.
+/// The row stays (the machine remains known); a machine with
+/// no row at all is likewise allow-all.
+pub async fn clear_machine_selection(
+    pool: &SqlitePool,
+    machine_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE machine_systems SET system_ids = NULL, updated_unix = ? WHERE machine_id = ?",
+    )
+    .bind(now_unix_fallback())
+    .bind(machine_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn now_unix_fallback() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// The games row with metadata-provider merges NOT applied and
