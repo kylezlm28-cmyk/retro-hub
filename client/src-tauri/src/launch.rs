@@ -353,6 +353,8 @@ pub fn retroarch_candidates(emulators_root: &Path) -> Vec<PathBuf> {
 /// First executable named `name` found in the `PATH` folders, as
 /// an absolute path. Used on Linux to launch a system-installed
 /// emulator (PPSSPP, #155) the same way a terminal would.
+/// Windows-only builds never call it (managed installs there).
+#[cfg(not(windows))]
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     std::env::split_paths(&path_var)
@@ -1181,8 +1183,14 @@ mod tests {
             if !home.trim().is_empty() {
                 let user_bin = Path::new(&home).join(".local/bin/retroarch");
                 assert!(candidates.contains(&user_bin), "{candidates:?}");
+                // It is a fallback after the managed folder, but
+                // PATH may legitimately list ~/.local/bin early
+                // (the GitHub runner does), so no exact position.
                 let pos = candidates.iter().position(|p| p == &user_bin).expect("pos");
-                assert_eq!(pos, candidates.len() - 1, "user bin is the last fallback");
+                assert!(
+                    pos >= 2,
+                    "user bin after managed candidates: {candidates:?}"
+                );
             }
         }
         assert_eq!(RETROARCH_EXE, "retroarch");
