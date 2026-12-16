@@ -36,6 +36,11 @@
 //!   `RetroArch-Win64/cores/<core>.dll` for every core (197 files,
 //!   ~1.4 GiB out — only the two we launch are ever written).
 
+// The pinned Windows download/install path below is compiled
+// only into Windows builds (see `install`); on Linux the helpers
+// stay available to the unit tests but are dead in the binary.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -479,17 +484,15 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
 /// extractors refuse. Anything else that is not a plain file or
 /// directory is skipped by the caller too.
 fn entry_is_link(md: &std::fs::Metadata) -> bool {
-    if md.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if has_link_attributes(md.file_attributes()) {
-            return true;
-        }
+        md.file_type().is_symlink() || has_link_attributes(md.file_attributes())
     }
-    false
+    #[cfg(not(windows))]
+    {
+        md.file_type().is_symlink()
+    }
 }
 
 /// Prune a parked folder of files the new install already has,
@@ -759,6 +762,38 @@ pub async fn install(
     system_id: &str,
     on_progress: &(dyn Fn(u64, u64, &str) + Send + Sync),
 ) -> Result<PathBuf, String> {
+    // Linux (#155): pinned downloads are the Windows builds; no
+    // Linux archive is pinned/verified yet. An existing usable
+    // install (managed folder, or a distro RetroArch from PATH
+    // with this system's `.so` core beside it, see
+    // `launch::retroarch_candidates`) still wins untouched;
+    // otherwise Play fails plainly here instead of downloading
+    // a Windows build.
+    #[cfg(not(windows))]
+    {
+        let _ = on_progress;
+        if let Some(exe) = usable_existing(emulators_dir, system_id) {
+            return Ok(exe);
+        }
+        let core_hint = launch::retroarch_core_for_system(system_id)
+            .map(|core| format!(" with its `{core}` core"))
+            .unwrap_or_default();
+        Err(format!(
+            "RetroArch auto-install is not available on Linux yet; install RetroArch \
+             from your distro{core_hint} to play this system"
+        ))
+    }
+    #[cfg(windows)]
+    install_pinned_windows(emulators_dir, system_id, on_progress).await
+}
+
+/// Windows pinned download + install (see the module docs).
+#[cfg(windows)]
+async fn install_pinned_windows(
+    emulators_dir: &Path,
+    system_id: &str,
+    on_progress: &(dyn Fn(u64, u64, &str) + Send + Sync),
+) -> Result<PathBuf, String> {
     // One install at a time (#129 review): the temp and staging
     // paths below are shared, and the usable check must be
     // re-taken under the lock so a racing Play downloads nothing.
@@ -953,21 +988,42 @@ mod tests {
                 "melonds_libretro.dll"
             ]
         );
-        // The pinned cores are exactly the cores launch can ask for.
-        assert_eq!(
-            launch::retroarch_core_for_system("snes"),
-            Some(PINNED_CORES[0])
-        );
-        for sys in ["gba", "gb", "gbc"] {
+        // The pinned cores are exactly the cores launch can ask
+        // for. PINNED_CORES names the Windows bundle's `.dll`
+        // files (the only bundle downloaded, on Windows); on
+        // Linux launch asks for the same stems as `.so` files
+        // from a distro install (#155), so compare stems there.
+        #[cfg(windows)]
+        {
             assert_eq!(
-                launch::retroarch_core_for_system(sys),
-                Some(PINNED_CORES[1])
+                launch::retroarch_core_for_system("snes"),
+                Some(PINNED_CORES[0])
+            );
+            for sys in ["gba", "gb", "gbc"] {
+                assert_eq!(
+                    launch::retroarch_core_for_system(sys),
+                    Some(PINNED_CORES[1])
+                );
+            }
+            assert_eq!(
+                launch::retroarch_core_for_system("nds"),
+                Some(PINNED_CORES[2])
             );
         }
-        assert_eq!(
-            launch::retroarch_core_for_system("nds"),
-            Some(PINNED_CORES[2])
-        );
+        #[cfg(not(windows))]
+        {
+            let stem = |sys: &str| {
+                launch::retroarch_core_for_system(sys)
+                    .expect("core")
+                    .trim_end_matches(".so")
+                    .to_string()
+            };
+            assert_eq!(stem("snes"), "snes9x_libretro");
+            assert_eq!(stem("gba"), "mgba_libretro");
+            assert_eq!(stem("gb"), "mgba_libretro");
+            assert_eq!(stem("gbc"), "mgba_libretro");
+            assert_eq!(stem("nds"), "melonds_libretro");
+        }
     }
 
     #[test]

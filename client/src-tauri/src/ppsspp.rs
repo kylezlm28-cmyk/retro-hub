@@ -37,9 +37,15 @@
 //! the archive directly from upstream at Play time and nothing is
 //! bundled in Retro Hub releases.
 
+// The pinned Windows download/install path below is compiled
+// only into Windows builds (see `install`); on Linux the helpers
+// stay available to the unit tests but are dead in the binary.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+#[cfg_attr(not(windows), allow(unused_imports))]
 use tokio::io::AsyncWriteExt;
 
 use crate::xenia;
@@ -105,20 +111,24 @@ pub fn memstick_dir(emulators_dir: &Path) -> PathBuf {
 /// `install` repairs it (preserving the memstick).
 pub fn usable_managed(emulators_dir: &Path) -> Option<PathBuf> {
     let exe = managed_exe_path(emulators_dir);
-    if !exe.is_file() {
-        return None;
+    let managed_ok = exe.is_file()
+        && std::fs::symlink_metadata(managed_dir(emulators_dir).join("assets"))
+            .map(|m| m.is_dir() && !m.file_type().is_symlink())
+            .unwrap_or(false)
+        && installed_version(emulators_dir).as_deref() == Some(PPSSPP_VERSION);
+    if managed_ok {
+        return Some(exe);
     }
-    let assets = managed_dir(emulators_dir).join("assets");
-    let assets_ok = std::fs::symlink_metadata(&assets)
-        .map(|m| m.is_dir() && !m.file_type().is_symlink())
-        .unwrap_or(false);
-    if !assets_ok {
-        return None;
+    // Linux (#155): there is no pinned Linux download yet (no
+    // verified URL/hash to pin), so a distro-installed `ppsspp`
+    // found on PATH plays PSP games instead. Windows keeps the
+    // managed-only rule above: a hand-installed PPSSPP there is
+    // never looked for, used or touched.
+    #[cfg(not(windows))]
+    if let Some(system) = crate::launch::find_on_path("ppsspp") {
+        return Some(system);
     }
-    if installed_version(emulators_dir).as_deref() != Some(PPSSPP_VERSION) {
-        return None;
-    }
-    Some(exe)
+    None
 }
 
 /// The pinned version recorded at install time, if the marker
@@ -209,6 +219,30 @@ async fn lock_install() -> tokio::sync::MutexGuard<'static, ()> {
 /// server sent no length). The existing memory stick is
 /// preserved (see `move_into_place`).
 pub async fn install(
+    emulators_dir: &Path,
+    on_progress: &(dyn Fn(u64, u64) + Send + Sync),
+) -> Result<PathBuf, String> {
+    // Linux (#155): the pinned download is the Windows build; no
+    // Linux archive is pinned/verified yet, so auto-install is
+    // disabled cleanly. `ensure_ppsspp` uses a system `ppsspp`
+    // from PATH first (see `usable_managed`), and PSP Play fails
+    // plainly with this message when neither exists.
+    #[cfg(not(windows))]
+    {
+        let _ = (emulators_dir, on_progress);
+        Err(
+            "PPSSPP auto-install is not available on Linux yet; install PPSSPP from your \
+             distro (the `ppsspp` command) to play PSP games"
+                .to_string(),
+        )
+    }
+    #[cfg(windows)]
+    install_pinned_windows(emulators_dir, on_progress).await
+}
+
+/// Windows pinned download + install (see the module docs).
+#[cfg(windows)]
+async fn install_pinned_windows(
     emulators_dir: &Path,
     on_progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<PathBuf, String> {

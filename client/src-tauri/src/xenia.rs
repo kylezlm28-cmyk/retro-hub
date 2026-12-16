@@ -16,10 +16,16 @@
 //!   (`sha256sum` matched `1adbb2c1...0796`); the zip contains
 //!   `xenia_canary.exe` at its root plus `LICENSE`.
 
+// The pinned Windows download/install path below is compiled
+// only into Windows builds (see `install`); on Linux the helpers
+// stay available to the unit tests but are dead in the binary.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+#[cfg_attr(not(windows), allow(unused_imports))]
 use tokio::io::AsyncWriteExt;
 
 pub const XENIA_VERSION: &str = "02d2cb5";
@@ -267,6 +273,31 @@ pub(crate) fn https_only_client() -> Result<reqwest::Client, String> {
 /// `on_progress(downloaded, total)` reports download progress
 /// (`total` is 0 when the server sent no length).
 pub async fn install(
+    emulators_dir: &Path,
+    on_progress: &(dyn Fn(u64, u64) + Send + Sync),
+) -> Result<PathBuf, String> {
+    // Linux (#155): Xenia Canary has no official Linux build
+    // pinned here, so the Windows auto-install is disabled
+    // cleanly. A manually configured Xenia path in Settings is
+    // still honoured by `ensure_xenia` (main.rs) when the file
+    // exists; Xbox 360 Play otherwise fails plainly here.
+    #[cfg(not(windows))]
+    {
+        let _ = (emulators_dir, on_progress);
+        Err(
+            "Xenia auto-install is not available on Linux yet; Xbox 360 games cannot be \
+             played on Linux yet (set a manual Xenia path in Settings if you have a \
+             Linux build)"
+                .to_string(),
+        )
+    }
+    #[cfg(windows)]
+    install_pinned_windows(emulators_dir, on_progress).await
+}
+
+/// Windows pinned download + install (see the module docs).
+#[cfg(windows)]
+async fn install_pinned_windows(
     emulators_dir: &Path,
     on_progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<PathBuf, String> {

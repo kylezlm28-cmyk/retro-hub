@@ -23,6 +23,13 @@
 //! published; it does not prove publisher identity (builds are
 //! unsigned for now, accepted on #35).
 
+// On Linux the in-app updater is disabled (#155: the release
+// asset it knows is the Windows NSIS installer, and no Linux
+// self-update design exists yet); the pure check/download
+// helpers below stay compiled for the Windows build and the
+// unit tests, but are dead in the Linux binary.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -330,6 +337,18 @@ fn download_client(
 /// failure (offline, rate-limited, bad feed) comes back as
 /// `unavailable` so startup can fail open and Settings can explain.
 pub async fn check() -> UpdateStatus {
+    // Linux (#155): no in-app update path yet (the known release
+    // asset is the Windows NSIS installer). Say so plainly
+    // instead of offering a Windows setup file; `unavailable`
+    // keeps startup failing open and Settings showing the text.
+    #[cfg(not(windows))]
+    {
+        unavailable(
+            "In-app updates are not available on Linux yet; download new versions manually."
+                .to_string(),
+        )
+    }
+    #[cfg(windows)]
     check_from(&format!("{API_BASE}{RELEASES_FEED_PATH}")).await
 }
 
@@ -557,6 +576,17 @@ pub async fn download<F>(
 where
     F: Fn(u64, u64),
 {
+    // Linux (#155): see `check`; never download the Windows
+    // installer there.
+    #[cfg(not(windows))]
+    {
+        let _ = (tag, installer_name, &on_progress);
+        Err(
+            "In-app updates are not available on Linux yet; download new versions manually"
+                .to_string(),
+        )
+    }
+    #[cfg(windows)]
     download_from(API_BASE, tag, installer_name, false, on_progress).await
 }
 
@@ -837,7 +867,11 @@ pub fn install(path: &str, expected_sha256: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        Err("installing an update is only available on Windows".to_string())
+        Err(
+            "installing an update in-app is not available on Linux yet; download the new \
+             version manually"
+                .to_string(),
+        )
     }
 }
 
@@ -856,8 +890,19 @@ pub fn show_in_folder(path: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = canonical;
-        Err("opening the download folder is only available on Windows".to_string())
+        // Linux (#155): open the containing folder with the
+        // desktop handler. The path is the already-confined
+        // canonical file; `xdg-open` gets it as one argument
+        // (no shell), and its parent is what the user browses.
+        let folder = canonical.parent().unwrap_or(canonical.as_path());
+        std::process::Command::new("xdg-open")
+            .arg(folder)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("cannot open the folder: {e}"))?;
+        Ok(())
     }
 }
 

@@ -1,13 +1,17 @@
 name: release
 
-# Builds runnable Windows test artifacts (issue #14). The build job
-# is read-only: it produces the Tauri NSIS installer and the server
-# executable, checksums them, and uploads them as a workflow
-# artifact. Only the publish job (tag builds only) may write, and
+# Builds runnable Windows and Linux test artifacts (issue #14;
+# Linux slice issue #155). The build jobs are read-only: they
+# produce the Tauri installers/bundles and the server executable,
+# checksum them, and upload them as workflow artifacts. The
+# pull_request trigger exists so PR CI proves both bundle builds
+# (and produces their artifacts) before merge; publish stays
+# tag-only. Only the publish job (tag builds only) may write, and
 # only to create/update the GitHub release for that tag.
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
     tags: ["v*"]
 
@@ -101,9 +105,107 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-linux:
+    name: build (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # Tauri's Linux system dependencies (WebKitGTK/GTK stack),
+      # the same set the Tauri v2 prerequisites document lists,
+      # plus patchelf for the AppImage bundler (#155).
+      - name: install Tauri Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      # Version source of truth (issue #88), mirrored from the
+      # Windows job above: fail fast on drift instead of shipping
+      # a bundle that looks older or newer than it is.
+      - name: check tag matches app version (tag builds)
+        env:
+          TAG: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          app_version=$(python3 -c "import json; print(json.load(open('client/src-tauri/tauri.conf.json'))['version'])")
+          cargo_version=$(grep -E '^version\s*=' Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "$cargo_version" != "$app_version" ]; then
+            echo "Cargo.toml version $cargo_version != app version $app_version (tauri.conf.json). Bump them together."
+            exit 1
+          fi
+          if [ "$IS_TAG" = "true" ]; then
+            tag_core=$(echo "$TAG" | sed -E 's/^v//' | cut -d- -f1)
+            if [ "$tag_core" != "$app_version" ]; then
+              echo "Tag $TAG (core $tag_core) != app version $app_version. Bump them together, then re-tag."
+              exit 1
+            fi
+          fi
+          echo "App version $app_version matches Cargo.toml; tag check passed/skipped per IS_TAG=$IS_TAG"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: build server (release)
+        run: cargo build --release --locked -p retro-hub-server
+      # AppImage is the primary portable artifact; deb comes
+      # along when the same bundler run produces it (#155).
+      - name: build client bundles (AppImage + deb, tauri-action)
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: ./client/src-tauri
+          args: --bundles appimage,deb
+      - name: collect binaries and checksums
+        run: |
+          mkdir -p dist-linux
+          cp target/release/retro-hub-server dist-linux/
+          app_version=$(python3 -c "import json; print(json.load(open('client/src-tauri/tauri.conf.json'))['version'])")
+          appimages=$(find target/release/bundle/appimage client/src-tauri/target/release/bundle/appimage -name "*_${app_version}*.AppImage" -type f 2>/dev/null || true)
+          count=$(printf '%s\n' "$appimages" | grep -c . || true)
+          if [ "$count" != "1" ]; then
+            echo "Expected exactly one AppImage for version $app_version, found $count: $appimages"
+            exit 1
+          fi
+          cp "$appimages" dist-linux/
+          debs=$(find target/release/bundle/deb client/src-tauri/target/release/bundle/deb -name "*_${app_version}*.deb" -type f 2>/dev/null || true)
+          if [ -n "$debs" ]; then
+            deb_count=$(printf '%s\n' "$debs" | grep -c . || true)
+            if [ "$deb_count" != "1" ]; then
+              echo "Expected at most one deb for version $app_version, found $deb_count: $debs"
+              exit 1
+            fi
+            cp "$debs" dist-linux/
+          fi
+          # GitHub renames spaces to dots in asset names on upload;
+          # publish under the dotted name so SHA256SUMS.txt (written
+          # from these file names) matches the published asset
+          # (issue #88, same rule as the Windows job).
+          cd dist-linux
+          for f in *\ *; do
+            [ -e "$f" ] || continue
+            mv -- "$f" "$(printf '%s' "$f" | tr ' ' '.')"
+          done
+          ls -l
+          # Every collected file (AppImage names are dotted by
+          # now, so no spaces), sorted; works with or without deb.
+          # SHA256SUMS.txt itself is excluded: the redirect creates
+          # it before `ls` runs, and a self-entry never verifies.
+          ls -1 | grep -vx 'SHA256SUMS.txt' | sort | while read -r f; do sha256sum "$f"; done > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retro-hub-linux-test
+          path: dist-linux/
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
     name: publish release (tag only)
-    needs: build
+    needs: [build, build-linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -114,21 +216,38 @@ jobs:
         with:
           name: retro-hub-windows-test
           path: dist-windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: retro-hub-linux-test
+          path: dist-linux
       - name: create or update the GitHub release for this tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          cd dist-windows
-          ls -l
-          args=(--title "Retro Hub $TAG (Windows test build)")
+          ls -l dist-windows dist-linux
+          # One upload set: the Windows files keep their historic
+          # names; the Linux checksums file is renamed so it
+          # cannot collide with the Windows one (both artifacts
+          # carry a SHA256SUMS.txt with their own lines).
+          mkdir dist-upload
+          cp dist-windows/* dist-upload/
+          for f in dist-linux/*; do
+            base=$(basename "$f")
+            if [ "$base" = "SHA256SUMS.txt" ]; then
+              base="SHA256SUMS-linux.txt"
+            fi
+            cp "$f" "dist-upload/$base"
+          done
+          ls -l dist-upload
+          args=(--title "Retro Hub $TAG (Windows and Linux test build)")
           case "$TAG" in
             *-*) args+=(--prerelease) ;;
           esac
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ./* --clobber
+            gh release upload "$TAG" dist-upload/* --clobber
           else
-            gh release create "$TAG" ./* "${args[@]}" \
-              --notes "Windows test build for $TAG. See docs/FIRST-RUN.md. Verify downloads with SHA256SUMS.txt."
+            gh release create "$TAG" dist-upload/* "${args[@]}" \
+              --notes "Windows and Linux test build for $TAG. See docs/FIRST-RUN.md. Verify Windows downloads with SHA256SUMS.txt and Linux downloads with SHA256SUMS-linux.txt."
           fi
