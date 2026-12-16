@@ -21,7 +21,11 @@ use retro_hub_core::GameManifest;
 /// Profile file names inside the client's `profiles/` folder.
 pub const XENIA_PROFILE_FILE: &str = "xenia.config.toml";
 pub const RETROARCH_PROFILE_FILE: &str = "retroarch.cfg";
+/// RetroArch executable file name on this platform (#155).
+#[cfg(windows)]
 pub const RETROARCH_EXE: &str = "retroarch.exe";
+#[cfg(not(windows))]
+pub const RETROARCH_EXE: &str = "retroarch";
 
 /// Xenia Canary profile template. Only settings with documented
 /// effect are pinned: fullscreen (the `fullscreen` cvar lives in
@@ -56,13 +60,20 @@ input_quit_gamepad_combo = \"4\"
 input_exit_emulator = \"escape\"
 ";
 
-/// XInput button bits for the pad way back to Retro Hub.
+/// XInput button bits for the pad way back to Retro Hub. The
+/// pad watcher that polls them is Windows-only, so outside
+/// Windows they are only exercised by the unit tests (#155).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const XINPUT_GAMEPAD_BACK: u16 = 0x0002;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const XINPUT_GAMEPAD_START: u16 = 0x0010;
 /// Both buttons together mean "player wants out"; they must stay
 /// held this long so a stray press in a menu does not quit.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const PAD_EXIT_BUTTONS: u16 = XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_START;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const PAD_EXIT_HOLD: Duration = Duration::from_millis(1200);
+#[cfg_attr(not(windows), allow(dead_code))]
 const PAD_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Which downloaded file to hand to the emulator: an extracted
@@ -250,6 +261,9 @@ pub fn xenia_args(target: &Path, profile: &Path) -> Vec<String> {
 
 /// RetroArch core library file for a system, as installed under
 /// `<retroarch dir>/cores/`. `None` = no RetroArch wiring (yet).
+/// Core libraries are `.dll` builds on Windows and `.so` builds
+/// everywhere else (#155); the stems are the pinned core names.
+#[cfg(windows)]
 pub fn retroarch_core_for_system(system_id: &str) -> Option<&'static str> {
     match system_id {
         "snes" => Some("snes9x_libretro.dll"),
@@ -260,6 +274,19 @@ pub fn retroarch_core_for_system(system_id: &str) -> Option<&'static str> {
         // its BIOS/firmware files are optional in the core info,
         // so none are bundled or fetched.
         "nds" => Some("melonds_libretro.dll"),
+        _ => None,
+    }
+}
+
+/// Non-Windows twin of `retroarch_core_for_system` (#155): the
+/// same cores as `.so` libraries, as a distro RetroArch install
+/// (or a downloaded Linux cores bundle) lays them out.
+#[cfg(not(windows))]
+pub fn retroarch_core_for_system(system_id: &str) -> Option<&'static str> {
+    match system_id {
+        "snes" => Some("snes9x_libretro.so"),
+        "gba" | "gb" | "gbc" => Some("mgba_libretro.so"),
+        "nds" => Some("melonds_libretro.so"),
         _ => None,
     }
 }
@@ -290,6 +317,7 @@ pub fn retroarch_candidates(emulators_root: &Path) -> Vec<PathBuf> {
         emulators_root.join("retroarch").join(RETROARCH_EXE),
         emulators_root.join(RETROARCH_EXE),
     ];
+    #[cfg(windows)]
     for var in ["ProgramFiles", "ProgramFiles(x86)"] {
         if let Ok(base) = std::env::var(var) {
             if !base.trim().is_empty() {
@@ -297,7 +325,39 @@ pub fn retroarch_candidates(emulators_root: &Path) -> Vec<PathBuf> {
             }
         }
     }
+    // Linux (#155): a distro or user install found through PATH
+    // (usually `/usr/bin` or `~/.local/bin`), then the usual
+    // per-user bin folder as a fallback when PATH is minimal
+    // (e.g. launched from a desktop file with a trimmed PATH).
+    #[cfg(not(windows))]
+    {
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                candidates.push(dir.join(RETROARCH_EXE));
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                candidates.push(
+                    Path::new(&home)
+                        .join(".local")
+                        .join("bin")
+                        .join(RETROARCH_EXE),
+                );
+            }
+        }
+    }
     candidates
+}
+
+/// First executable named `name` found in the `PATH` folders, as
+/// an absolute path. Used on Linux to launch a system-installed
+/// emulator (PPSSPP, #155) the same way a terminal would.
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    std::env::split_paths(&path_var)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
 }
 
 pub fn find_retroarch(emulators_root: &Path) -> Option<PathBuf> {
@@ -1029,29 +1089,46 @@ mod tests {
 
     #[test]
     fn retroarch_cores_and_args_match_the_installed_layout() {
+        // Core libraries carry the platform suffix (#155): .dll on
+        // Windows, .so elsewhere; the stems stay the pinned names.
+        #[cfg(windows)]
+        let ext = "dll";
+        #[cfg(not(windows))]
+        let ext = "so";
+        let core = |stem: &str| format!("{stem}_libretro.{ext}");
         assert_eq!(
-            retroarch_core_for_system("snes"),
-            Some("snes9x_libretro.dll")
+            retroarch_core_for_system("snes").map(|c| c.to_string()),
+            Some(core("snes9x"))
         );
-        assert_eq!(retroarch_core_for_system("gba"), Some("mgba_libretro.dll"));
-        assert_eq!(retroarch_core_for_system("gb"), Some("mgba_libretro.dll"));
-        assert_eq!(retroarch_core_for_system("gbc"), Some("mgba_libretro.dll"));
         assert_eq!(
-            retroarch_core_for_system("nds"),
-            Some("melonds_libretro.dll")
+            retroarch_core_for_system("gba").map(|c| c.to_string()),
+            Some(core("mgba"))
+        );
+        assert_eq!(
+            retroarch_core_for_system("gb").map(|c| c.to_string()),
+            Some(core("mgba"))
+        );
+        assert_eq!(
+            retroarch_core_for_system("gbc").map(|c| c.to_string()),
+            Some(core("mgba"))
+        );
+        assert_eq!(
+            retroarch_core_for_system("nds").map(|c| c.to_string()),
+            Some(core("melonds"))
         );
         assert_eq!(retroarch_core_for_system("xbox360"), None);
         assert_eq!(retroarch_core_for_system("psp"), None);
         assert_eq!(retroarch_core_for_system("ps2"), None);
 
         let exe = Path::new("C:/RetroArch/retroarch.exe");
-        let core = retroarch_core_path(exe, "snes9x_libretro.dll");
+        let core_path = retroarch_core_path(exe, &core("snes9x"));
         // Path separators differ per OS (Windows joins with `\`).
         let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
-        assert_eq!(slashes(&core), "C:/RetroArch/cores/snes9x_libretro.dll");
+        let expected_core = format!("C:/RetroArch/cores/{}", core("snes9x"));
+        assert_eq!(slashes(&core_path), expected_core);
 
         let args = retroarch_args(
-            &core,
+            &core_path,
             Path::new("C:/cache/2/game.sfc"),
             Path::new("C:/profiles/retroarch.cfg"),
         );
@@ -1060,7 +1137,7 @@ mod tests {
             args,
             vec![
                 "-L",
-                "C:/RetroArch/cores/snes9x_libretro.dll",
+                expected_core.as_str(),
                 "--appendconfig",
                 "C:/profiles/retroarch.cfg",
                 "--fullscreen",
@@ -1072,6 +1149,11 @@ mod tests {
     #[test]
     fn retroarch_is_found_in_the_managed_folder_first() {
         let dir = tmpdir("ra-find");
+        // On Windows nothing else is searched with an empty
+        // emulators folder; on Linux a system RetroArch in PATH
+        // legitimately counts as installed (#155), so only the
+        // managed-first preference below is asserted there.
+        #[cfg(windows)]
         assert!(find_retroarch(&dir).is_none(), "nothing installed yet");
         let managed = dir.join("retroarch").join(RETROARCH_EXE);
         std::fs::create_dir_all(managed.parent().expect("parent")).expect("ra dir");
@@ -1081,6 +1163,38 @@ mod tests {
         assert_eq!(candidates[0], dir.join("retroarch").join(RETROARCH_EXE));
         assert_eq!(candidates[1], dir.join(RETROARCH_EXE));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn linux_candidates_include_path_and_user_bin() {
+        // #155: a distro RetroArch is found through PATH; the
+        // per-user bin folder is a fallback after it.
+        let candidates = retroarch_candidates(Path::new("/emu"));
+        assert!(
+            candidates
+                .iter()
+                .any(|p| p == &PathBuf::from("/usr/bin/retroarch") || p.ends_with("retroarch")),
+            "PATH candidates present: {candidates:?}"
+        );
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                let user_bin = Path::new(&home).join(".local/bin/retroarch");
+                assert!(candidates.contains(&user_bin), "{candidates:?}");
+                let pos = candidates.iter().position(|p| p == &user_bin).expect("pos");
+                assert_eq!(pos, candidates.len() - 1, "user bin is the last fallback");
+            }
+        }
+        assert_eq!(RETROARCH_EXE, "retroarch");
+        assert_eq!(
+            retroarch_core_for_system("snes"),
+            Some("snes9x_libretro.so")
+        );
+        // PATH lookup resolves a real system binary to an absolute
+        // path and reports a missing name as absent (#155).
+        let sh = find_on_path("sh").expect("sh is on PATH");
+        assert!(sh.is_absolute() && sh.ends_with("sh"), "{sh:?}");
+        assert!(find_on_path("retro-hub-no-such-binary-155").is_none());
     }
 
     #[test]
@@ -1116,11 +1230,12 @@ mod tests {
     #[test]
     fn retroarch_launch_without_core_fails_plainly() {
         let dir = tmpdir("ra-missing");
-        let exe = dir.join("retroarch.exe");
+        let exe = dir.join(RETROARCH_EXE);
         std::fs::write(&exe, b"fake exe").expect("exe");
         let err = launch_retroarch(&exe, "snes", Path::new("game.sfc"), Path::new("p.cfg"))
             .expect_err("missing core must fail before spawning");
-        assert!(err.contains("snes9x_libretro.dll"), "{err}");
+        let expected_core = retroarch_core_for_system("snes").expect("snes core");
+        assert!(err.contains(expected_core), "{err}");
         let err = launch_retroarch(&exe, "xbox360", Path::new("g.iso"), Path::new("p.cfg"))
             .expect_err("xbox360 is Xenia, not RetroArch");
         assert!(err.contains("no emulator is configured"), "{err}");
