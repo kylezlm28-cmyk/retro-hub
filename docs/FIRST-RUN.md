@@ -183,30 +183,38 @@ every launch, so hand edits to it do not stick.
 ## 4. Install and configure the client
 
 1. Run the `Retro Hub ...-setup.exe` installer.
-2. Open Retro Hub. In **Settings**:
+2. Open Retro Hub. On first launch the app shows the first-access
+   pairing screen (**Connect to your server**):
    - **Server URL:** `http://127.0.0.1:3000` (default, same PC),
      or the proxy address from step 1 when the client runs on
      another PC on the home LAN.
    - **Pairing code:** the code from the server console or
-     service log (step 1). The normal flow is: enter the
-     **Server URL**, enter the **Pairing code**, and press
-     **Pair with server**: the client stores the pairing result
-     for you and never shows it. (Only if the server answers
+     service log (step 1). Enter the **Server URL**, enter the
+     **Pairing code**, and press **Pair with server**: the client
+     stores the pairing result for you and never shows it, then
+     opens the library right away. (Only if the server answers
      that pairing is disabled, because its owner set the override
      from the environment table, do you use the collapsed
-     **Advanced sign-in** section instead: open it and type the
-     sign-in value the server owner gave you into
-     **Manual sign-in**. Leave **Manual sign-in** empty to pair
-     normally. The value is then stored plain-text in the
+     **Advanced sign-in** section in Settings instead: open it and
+     type the sign-in value the server owner gave you into
+     **Manual sign-in**. The value is then stored plain-text in the
      client's local config file, sent only as an
      `Authorization: Bearer` header, and never shown back.)
+   - Once paired, Settings > Server shows the paired server and no
+     longer asks for a pairing code. To change server or pair again,
+     open Settings > Server > Advanced, choose disconnect/re-pair
+     and confirm; this clears the pairing and returns to the
+     first-access screen for a fresh code.
    - **Xenia executable:** leave blank for the automatic download
-     (step 3), or type a full path to override it.
+     (step 3), or type a full path to override it in Settings.
    - **Cache limit (MiB):** default `20480` (~20 GiB); `0` means
      unlimited. Downloaded games live in the app cache folder
      (shown under Settings); oldest games are evicted past the
      limit. Xbox 360 games are several GB each.
-3. Click **Save settings**, then **Refresh**.
+3. After pairing the library loads by itself. If the server cannot be
+   reached or the pairing is rejected, the screen names the cause and
+   offers **Retry** and **Settings**; in Settings, Paired changes later
+   go through **Save settings**.
 
 **Updates:** the client checks for a newer build at startup. If
 one is available, a small icon appears in the top bar — there is
@@ -302,21 +310,26 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    `emulators\xenia-02d2cb5` nos dados do app e preenche o caminho
    nas configurações sozinho. Um caminho digitado em **Xenia
    executable** continua valendo como manual.
-5. **Cliente:** instale o setup, abra o Retro Hub e em
-   **Settings** use o fluxo normal: **Server URL**
-   `http://127.0.0.1:3000` (mesma PC; para outra PC na LAN
-   doméstica, o endereço do proxy do passo 1 em inglês),
-   **Pairing code** do console ou do log do servidor, e clique
-   em **Pair with server**: a credencial de pareamento é salva
-   sozinha e nunca é mostrada. Só se o servidor responder que o
-   pareamento está desligado (503) é que você abre a seção
-   recolhida **Advanced sign-in** e digita em **Manual sign-in** o
-   valor que o dono do servidor passou. Ajuste o
-   limite do cache (padrão ~20 GiB; jogos de Xbox 360 têm vários
-   GB). Se algo estiver errado (sem pareamento, servidor
-   desligado, código recusado 401, pareamento bloqueado 429,
-   biblioteca vazia), a mensagem do cliente explica o problema;
-   siga esse texto primeiro.
+5. **Cliente:** instale o setup e abra o Retro Hub. No primeiro
+   acesso o app mostra a tela de pareamento (**Connect to your
+   server**): informe **Server URL** `http://127.0.0.1:3000`
+   (mesma PC; para outra PC na LAN doméstica, o endereço do proxy
+   do passo 1 em inglês), o **Pairing code** do console ou do log
+   do servidor, e clique em **Pair with server**: a credencial de
+   pareamento é salva sozinha e nunca é mostrada, e a biblioteca
+   abre em seguida. Só se o servidor responder que o pareamento
+   está desligado (503) é que você abre a seção recolhida
+   **Advanced sign-in** em Settings e digita em **Manual sign-in**
+   o valor que o dono do servidor passou. Depois de pareado, a
+   aba Server de Settings mostra o servidor pareado e não pede
+   mais código; para trocar de servidor ou parear de novo, use o
+   Advanced dessa aba e confirme o disconnect/re-pair (isso apaga o
+   pareamento e volta à tela inicial de pareamento com um código
+   novo). Ajuste o limite do cache em Settings (padrão ~20 GiB;
+   jogos de Xbox 360 têm vários GB). Se algo estiver errado (sem
+   pareamento, servidor desligado, código recusado 401, pareamento
+   bloqueado 429, biblioteca vazia), a tela de erro diz a causa e
+   oferece Retry e Settings; siga esse texto primeiro.
 6. **Play:** Xbox 360 roda pelo Xenia Canary. SNES e GBA rodam
    pelo RetroArch, mas só se ele já estiver instalado nesta PC
    (o cliente não baixa o RetroArch nem os cores

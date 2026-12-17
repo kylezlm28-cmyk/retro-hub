@@ -252,6 +252,42 @@ test("loadErrorCopy phrases the actionable states in pairing words only", () => 
   assert.equal(RetroNav.loadErrorCopy(null), null);
 });
 
+test("pairErrorKind matches the real pair_server failure messages (#158)", () => {
+  assert.equal(RetroNav.pairErrorKind("server URL must look like http://192.168.1.10:3000"), "invalid_url");
+  assert.equal(RetroNav.pairErrorKind("pairing code must be 8 digits (like the server printed, e.g. 4821-7730)"), "invalid_code");
+  assert.equal(RetroNav.pairErrorKind("Too many wrong pairing codes: the server locked pairing for a few minutes. Wait, then try the code printed by the server."), "rate_limited");
+  assert.equal(RetroNav.pairErrorKind("Pairing expired or invalid, pair again with a new code (401). Restart the server to print a new code, then try again."), "unauthorized");
+  assert.equal(RetroNav.pairErrorKind("Pairing is disabled on this server (503). Use Advanced sign-in in Settings if the server owner gave you a sign-in value."), "unavailable");
+  assert.equal(RetroNav.pairErrorKind("Cannot reach the server at http://192.168.2.4:8080. Is retro-hub-server running?"), "unreachable");
+  assert.equal(RetroNav.pairErrorKind("Pairing failed: not found on the server (404)."), "not_found");
+  assert.equal(RetroNav.pairErrorKind("Pairing failed: server answered 500 Internal Server Error."), "server_error");
+  assert.equal(RetroNav.pairErrorKind("cannot read pairing response: bad json"), "bad_response");
+  assert.equal(RetroNav.pairErrorKind("server answered pairing without a sign-in value"), "bad_response");
+  assert.equal(RetroNav.pairErrorKind("anything else"), "server_error");
+});
+
+test("loadErrorScreen names the cause and offers Retry + Settings for paired failures (#158)", () => {
+  for (const kind of ["unauthorized", "unavailable", "unreachable", "server_error", "bad_response", "not_found", "config_error", "wat"]) {
+    const screen = RetroNav.loadErrorScreen(kind, "detail");
+    assert.ok(screen.title.length > 0, `${kind} has a title`);
+    assert.ok(screen.text.length > 0, `${kind} explains the cause`);
+    assert.deepEqual(screen.actions, ["retry", "settings"], `${kind} offers both actions`);
+    assert.ok(["retry", "settings"].includes(screen.primary), `${kind} has a primary`);
+    assert.ok(!/\btoken\b/i.test(screen.title + " " + screen.text), `${kind} avoids token wording`);
+  }
+  assert.equal(RetroNav.loadErrorScreen("unreachable", "Cannot reach the server at http://x:3000. Is retro-hub-server running?").title, "Cannot reach the server");
+  assert.match(RetroNav.loadErrorScreen("unreachable", "Cannot reach the server at http://x:3000. Is retro-hub-server running?").text, /^Tried http:\/\/x:3000/);
+  assert.equal(RetroNav.loadErrorScreen("unauthorized", "").title, "Pairing expired or invalid");
+  assert.equal(RetroNav.loadErrorScreen("unauthorized", "").primary, "settings");
+  assert.equal(RetroNav.loadErrorScreen("server_error", "Could not load the library: server answered 500.").title, "Server error");
+  assert.match(RetroNav.loadErrorScreen("server_error", "Could not load the library: server answered 500.").text, /500/);
+  assert.equal(RetroNav.loadErrorScreen("bad_response", "cannot read game list: bad json").title, "Unexpected response from the server");
+  assert.equal(RetroNav.loadErrorScreen("config_error", "cannot find config folder").title, "Could not read settings");
+  const missing = RetroNav.loadErrorScreen("token_missing", "");
+  assert.equal(missing.title, "Not paired");
+  assert.deepEqual(missing.actions, ["settings"]);
+});
+
 test("padLayout names PlayStation and Xbox pads, generic otherwise (#81)", () => {
   assert.equal(RetroNav.padLayout({ id: "Wireless Controller (STANDARD GAMEPAD Vendor: 054c)" }), "playstation", "Sony vendor id names a bare Wireless Controller");
   assert.equal(RetroNav.padLayout({ id: "Xbox Wireless Controller (Bluetooth LE)" }), "xbox", "Bluetooth Xbox is not PlayStation");

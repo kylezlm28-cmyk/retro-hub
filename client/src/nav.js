@@ -286,6 +286,108 @@
     }
   }
 
+  // Pairing failures (issue #158): pair_server currently rejects
+  // with a message string, so classify it into the states the
+  // first-access form shows (invalid input, unreachable, rejected
+  // code, locked, pairing disabled, unexpected server reply).
+  function pairErrorKind(message) {
+    const text = String(message || "").toLowerCase();
+    if (text.includes("server url must look like")) return "invalid_url";
+    if (text.includes("pairing code must be 8 digits")) return "invalid_code";
+    if (text.includes("too many wrong pairing codes") || text.includes("(429)")) return "rate_limited";
+    if (text.includes("expired or invalid") || text.includes("(401)")) return "unauthorized";
+    if (text.includes("pairing is disabled") || text.includes("(503)")) return "unavailable";
+    if (text.includes("cannot reach the server")) return "unreachable";
+    if (text.includes("cannot read pairing response") || text.includes("without a sign-in value")) return "bad_response";
+    if (text.includes("not found") || text.includes("(404)")) return "not_found";
+    return "server_error";
+  }
+
+  // Full-screen load-error copy for a paired (or failing) client
+  // (issue #158): every state names its cause and offers Retry and
+  // Settings; login/expired/unavailable prefer Settings because
+  // re-pairing or the sign-in override lives there.
+  function loadErrorScreen(kind, message) {
+    const msg = typeof message === "string" ? message.trim() : "";
+    const screen = (title, text, icon, primary) => ({
+      kind: kind || "error",
+      title,
+      text,
+      icon,
+      actions: ["retry", "settings"],
+      primary,
+    });
+    switch (kind) {
+      case "token_missing":
+        return {
+          kind,
+          title: "Not paired",
+          text: "Enter the server URL and pairing code from the server window to connect.",
+          icon: "link",
+          actions: ["settings"],
+          primary: "settings",
+        };
+      case "unauthorized":
+        return screen(
+          "Pairing expired or invalid",
+          "The server rejected this PC's pairing. Pair again with a new code in Settings > Server > Advanced.",
+          "lock",
+          "settings",
+        );
+      case "unavailable":
+        return screen(
+          "Pairing is disabled on this server",
+          "Pairing is disabled on this server. Use Advanced sign-in in Settings if the server owner gave you a sign-in value.",
+          "lock",
+          "settings",
+        );
+      case "unreachable":
+        return screen(
+          "Cannot reach the server",
+          msg
+            ? msg.replace(/^Cannot reach the server at /i, "Tried ")
+            : "The server did not answer. Check that retro-hub-server is running and the server address in Settings.",
+          "offline",
+          "retry",
+        );
+      case "server_error":
+        return screen(
+          "Server error",
+          msg || "The server answered with an error.",
+          "alert",
+          "retry",
+        );
+      case "bad_response":
+        return screen(
+          "Unexpected response from the server",
+          msg || "The server answered with data this app could not read.",
+          "alert",
+          "retry",
+        );
+      case "not_found":
+        return screen(
+          "Server path not found",
+          msg || "The server answered not found. Check the server address in Settings.",
+          "alert",
+          "settings",
+        );
+      case "config_error":
+        return screen(
+          "Could not read settings",
+          msg || "The app could not read its settings file.",
+          "alert",
+          "retry",
+        );
+      default:
+        return screen(
+          "Could not load the library",
+          msg || "The library could not be loaded.",
+          "alert",
+          "retry",
+        );
+    }
+  }
+
   // Launch steps (issue #94, slice 7 of #79), as words on the
   // existing play_game progress events: Preparing covers emulator
   // and game downloads, Checking starts the moment the progress
@@ -625,6 +727,8 @@
     clampedUserIndex,
     withUserAdded,
     loadErrorCopy,
+    pairErrorKind,
+    loadErrorScreen,
     LAUNCH_STEPS,
     launchStepFor,
     noticeIconFor,
