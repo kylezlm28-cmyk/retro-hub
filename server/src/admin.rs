@@ -10,7 +10,7 @@
 //! `/api/systems` + `/api/games` endpoints and /admin/api/*.
 
 use axum::body::Body;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::{header, HeaderValue, Response, StatusCode};
 use axum::response::IntoResponse;
 
@@ -65,7 +65,19 @@ pub async fn login_page() -> Response<Body> {
     asset_response(LOGIN_HTML, "text/html; charset=utf-8", "no-store")
 }
 
-pub async fn setup_page() -> Response<Body> {
+/// `/admin/setup` is open only while no admin account exists;
+/// once the account is registered the page closes and redirects
+/// to the login form (#157).
+pub async fn setup_page(State(state): State<crate::AppState>) -> Response<Body> {
+    if crate::admin_auth::account_exists(&state.pool).await {
+        let mut resp = Response::new(Body::empty());
+        *resp.status_mut() = StatusCode::SEE_OTHER;
+        resp.headers_mut()
+            .insert(header::LOCATION, HeaderValue::from_static("/admin/login"));
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return resp;
+    }
     asset_response(SETUP_HTML, "text/html; charset=utf-8", "no-store")
 }
 

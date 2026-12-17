@@ -487,66 +487,55 @@ async fn keyless_startup_housekeeping(keyless: &keyless::KeylessMatcher, pool: &
     keyless.init_store(pool).await;
 }
 
-/// Shell-only admin password reset (issue #118, S6): prompts
-/// twice without echo (never via argv), stores the new hash,
-/// and clears every session and any pending setup code.
-/// Web password change stays unavailable until TLS-or-loopback.
-/// Prompt without echo on a TTY; when no TTY is available
-/// (scripts, service shells), fall back to stdin lines.
-fn read_password_prompt(prompt: &str) -> Result<String, Box<dyn std::error::Error>> {
-    match rpassword::prompt_password(prompt) {
-        Ok(pw) => Ok(pw),
-        Err(_) => {
-            use std::io::Write;
-            eprint!("{prompt}");
-            let _ = std::io::stderr().flush();
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line)?;
-            Ok(line.trim_end_matches(['\r', '\n']).to_string())
-        }
-    }
+/// Shell-only admin recovery (issues #118, #157): clears the
+/// admin account and every session so the owner can register a
+/// new username and password from an allowed admin host through
+/// `/admin/setup`. Web account changes stay unavailable until
+/// TLS-or-loopback.
+async fn clear_admin_account_at(database_url: &str) -> Result<u64, Box<dyn std::error::Error>> {
+    let pool = SqlitePool::connect(database_url).await?;
+    db::init_schema(&pool).await?;
+    admin_auth::harden_db_permissions(database_url);
+    let removed = admin_auth::clear_admin_account(&pool).await?;
+    pool.close().await;
+    Ok(removed)
 }
 
-async fn run_admin_password_reset() -> Result<(), Box<dyn std::error::Error>> {
+async fn run_clear_admin_account() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "sqlite://retro-hub.db?mode=rwc".to_string());
     // Never create a database here: a lost DATABASE_URL under
-    // sudo must stop loudly, not reset a brand-new empty file.
+    // sudo must stop loudly, not clear a brand-new empty file.
     if let Err(e) = admin_auth::require_existing_db_file(&database_url) {
         eprintln!("{e}");
         std::process::exit(2);
     }
-    let pool = SqlitePool::connect(&database_url).await?;
-    db::init_schema(&pool).await?;
-    admin_auth::harden_db_permissions(&database_url);
-    let first = read_password_prompt("New admin password (at least 12 characters): ")?;
-    let second = read_password_prompt("Repeat new admin password: ")?;
-    if first != second {
-        eprintln!("passwords do not match; nothing changed");
-        std::process::exit(2);
+    let removed = clear_admin_account_at(&database_url).await?;
+    if removed > 0 {
+        println!("Admin account cleared. All admin sessions have been signed out.");
+    } else {
+        println!("No admin account existed. All admin sessions have been signed out.");
     }
-    if first.len() < admin_auth::MIN_PASSWORD_LEN {
-        eprintln!("password too short (minimum 12 characters); nothing changed");
-        std::process::exit(2);
-    }
-    if first.len() > admin_auth::MAX_PASSWORD_LEN {
-        eprintln!("password too long; nothing changed");
-        std::process::exit(2);
-    }
-    let hash = tokio::task::spawn_blocking(move || admin_auth::hash_password(&first))
-        .await
-        .map_err(|e| e.to_string())??;
-    admin_auth::store_password_hash(&pool, &hash).await?;
-    let data_dir = admin_auth::data_dir_from_database_url(&database_url);
-    let _ = std::fs::remove_file(admin_auth::setup_code_path(&data_dir));
-    println!("Admin password set. All admin sessions have been signed out.");
+    println!(
+        "Open /admin/setup from an allowed admin host to register the username and password again."
+    );
     Ok(())
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args().nth(1).as_deref() == Some("set-admin-password") {
-        return run_admin_password_reset().await;
+    match std::env::args().nth(1).as_deref() {
+        Some("clear-admin-account") => return run_clear_admin_account().await,
+        Some("-h" | "--help") => {
+            println!("usage: retro-hub-server [clear-admin-account]");
+            return Ok(());
+        }
+        Some(other) => {
+            eprintln!("unknown command: {other}");
+            eprintln!("usage: retro-hub-server [clear-admin-account]");
+            std::process::exit(2);
+        }
+        None => {}
     }
     let database_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "sqlite://retro-hub.db?mode=rwc".to_string());
@@ -664,25 +653,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    // Admin login (issue #118, S6): fail closed until a first
-    // password is set through the setup page. The one-time
-    // setup code lives only in a 0600 file (never logged).
+    // Admin login (issue #118, S6; username + password since
+    // #157): fail closed until the first allowed admin visit
+    // registers the single account through /admin/setup.
     let admin_hosts =
         admin_auth::hosts_from_env(std::env::var("RETRO_HUB_ADMIN_HOSTS").ok().as_deref());
-    // Setup code goes next to the database (writable by the
-    // service user), never under the library root, which may
-    // be read-only to the service.
-    let data_dir = admin_auth::data_dir_from_database_url(&database_url);
-    match admin_auth::ensure_setup_code(&pool, &data_dir).await {
-        Ok(path) => {
-            if !admin_auth::password_exists(&pool).await {
-                println!(
-                    "web admin locked: no password yet. Setup code file: {} (open /admin/setup within 15 minutes)",
-                    path.display()
-                );
-            }
-        }
-        Err(e) => eprintln!("admin setup code unavailable: {e}"),
+    if !admin_auth::account_exists(&pool).await {
+        println!(
+            "web admin locked: no admin account yet. Open /admin/setup from an allowed admin host to choose the username and password."
+        );
     }
 
     // Split admin listener (issue #130): with
@@ -718,7 +697,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         hash_locks: Default::default(),
         admin: std::sync::Arc::new(admin_auth::AdminAuthState {
             hosts: admin_hosts,
-            data_dir: data_dir.clone(),
             ..Default::default()
         }),
         manual_covers_dir: metadata_dir.join("manual-covers"),
@@ -2378,5 +2356,56 @@ mod tests {
             );
         }
         let _ = pool;
+    }
+
+    /// Issue #157 recovery: `clear-admin-account` clears the
+    /// account row and every session in the existing database
+    /// file, so `/admin/setup` can register again.
+    #[tokio::test]
+    async fn clear_admin_account_cli_helper_clears_file_database() {
+        let dir = std::env::temp_dir().join(format!(
+            "retro-hub-clear-account-{}-{}",
+            std::process::id(),
+            admin_auth::sha256_hex("clear-account-test")
+                .get(..8)
+                .unwrap()
+        ));
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let db = dir.join("retro-hub.db");
+        let url = format!("sqlite://{}?mode=rwc", db.display());
+        let pool = SqlitePool::connect(&url).await.expect("pool");
+        db::init_schema(&pool).await.expect("schema");
+        let hash = admin_auth::hash_password("long enough password").expect("hash");
+        assert!(admin_auth::create_account(&pool, "caio", &hash)
+            .await
+            .expect("account"));
+        sqlx::query(
+            "INSERT INTO admin_sessions (token_hash, csrf_hash, created_unix, expires_unix) \
+             VALUES ('t', 'c', 0, 9999999999)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        let removed = clear_admin_account_at(&url).await.expect("clear");
+        assert_eq!(removed, 1);
+        let pool = SqlitePool::connect(&url).await.expect("pool");
+        let accounts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_account")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(accounts, 0);
+        assert_eq!(sessions, 0);
+        assert_eq!(
+            clear_admin_account_at(&url).await.expect("second clear"),
+            0,
+            "recovery command is idempotent"
+        );
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

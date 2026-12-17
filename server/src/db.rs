@@ -62,13 +62,18 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
-    // Admin login (issue #118, S6): one shared password hash,
-    // server-side sessions (token + CSRF hashes only), and the
-    // single pending first-setup code (hash, expiry, attempts).
+    // Admin login (issue #118, S6; username + password since
+    // #157): one admin account (id = 1) with a username and
+    // Argon2id password hash, plus server-side sessions (token +
+    // CSRF hashes only). The old admin_password / admin_setup
+    // tables from earlier databases are left untouched but no
+    // longer read, so a rollback still finds its old rows.
     sqlx::query(
-        "CREATE TABLE IF NOT EXISTS admin_password (
+        "CREATE TABLE IF NOT EXISTS admin_account (
              id INTEGER PRIMARY KEY CHECK (id = 1),
-             hash TEXT NOT NULL
+             username TEXT NOT NULL,
+             password_hash TEXT NOT NULL,
+             created_unix INTEGER NOT NULL
          )",
     )
     .execute(pool)
@@ -79,16 +84,6 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
              csrf_hash TEXT NOT NULL,
              created_unix INTEGER NOT NULL,
              expires_unix INTEGER NOT NULL
-         )",
-    )
-    .execute(pool)
-    .await?;
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS admin_setup (
-             id INTEGER PRIMARY KEY CHECK (id = 1),
-             code_hash TEXT NOT NULL,
-             expires_unix INTEGER NOT NULL,
-             attempts INTEGER NOT NULL DEFAULT 0
          )",
     )
     .execute(pool)

@@ -15,7 +15,6 @@ reqwest = { version = "0.12", default-features = false, features = [
     "rustls-tls-webpki-roots",
     "json",
 ] }
-rpassword = "7"
 retro-hub-core = { path = "../core", version = "0.1.0" }
 serde.workspace = true
 serde_json.workspace = true

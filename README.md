@@ -8,13 +8,14 @@
 > - Only pre-release test builds exist (tags like `v0.1.1-test` on the
 >   Releases page). There is no stable release and no support promise.
 > - Expect breaking changes and bugs.
-> - **Not security-hardened.** The admin web UI is read-only and has
->   **no authentication**. It is meant for a trusted home LAN only:
->   never expose this server to the internet. The server listens
->   only on loopback (127.0.0.1, not configurable); from another PC
->   it is reached through a reverse proxy in front of it (plain
->   HTTP, unsupported and unhardened, never internet-facing), or
->   run the client on the same PC. See `docs/FIRST-RUN.md`.
+> - **Not security-hardened.** The admin web UI is read-only and has a
+>   single admin account (username and password, with host allowlist
+>   and session login; see `docs/ADMIN-LOGIN.md`). It is meant for a
+>   trusted home LAN only: never expose this server to the internet.
+>   The server listens only on loopback (127.0.0.1, not configurable);
+>   from another PC it is reached through a reverse proxy in front of
+>   it (plain HTTP, unsupported and unhardened, never internet-facing),
+>   or run the client on the same PC. See `docs/FIRST-RUN.md`.
 > - The Windows installer is **unsigned**; a SmartScreen warning is
 >   expected. Verify `SHA256SUMS.txt` before running anything.
 
@@ -24,8 +25,10 @@
   Game Boy, Game Boy Color and Game Boy Advance layouts), hashing
   small files and deferring large ones.
 - Read-only admin UI (platforms, game grid, per-game overview,
-  files and metadata) in English and Brazilian Portuguese, picked
-  from the browser language or with `?lang=en` / `?lang=pt-BR`.
+  files and metadata) with a single admin account (username + password,
+  first-run registration at `/admin/setup`), in English and Brazilian
+  Portuguese, picked from the browser language or with `?lang=en` /
+  `?lang=pt-BR`.
 - Optional metadata sidecar file, optional Wikidata facts lookup,
   and optional keyless matching/covers via local DAT files,
   Hasheous and libretro-thumbnails (see Quick start: both online
@@ -45,8 +48,7 @@
 - Emulator install/launch beyond Xenia: Play works for Xbox 360
   only. SNES and GBA games can be browsed and matched, but Play
   hands them to Xenia, which cannot run them.
-- Admin authentication and general hardening, a signed installer,
-  and stable releases.
+- General hardening, a signed installer, and stable releases.
 - Non-Windows clients (out of scope for now; initial focus is
   Windows, see the PRD).
 
@@ -94,9 +96,13 @@ cargo run --locked -p retro-hub-server
 The server scans `./library` at startup, creates `retro-hub.db`,
 prints a single-use pairing code, and serves on
 `http://127.0.0.1:3000` (admin UI at
-`http://127.0.0.1:3000/admin`). Restart it after changing the
-library folder. On first run it generates its own download token
-into `retro-hub-token.txt` (never printed); pairing is covered in
+`http://127.0.0.1:3000/admin`). On first access the admin asks you to
+create the single admin account (username and password of at least 12
+characters) at `/admin/setup` from an allowed admin host; later visits
+sign in at `/admin/login`, and recovery is the `clear-admin-account`
+command. See [ADMIN-LOGIN.md](docs/ADMIN-LOGIN.md). Restart it after
+changing the library folder. On first run it generates its own download
+token into `retro-hub-token.txt` (never printed); pairing is covered in
 [FIRST-RUN.md](docs/FIRST-RUN.md).
 
 Environment variables actually read by the server:
@@ -112,6 +118,8 @@ Environment variables actually read by the server:
 | `RETRO_HUB_METADATA_ONLINE` | unset | Set `1` to fill missing facts from Wikidata (sends game titles to wikidata.org) |
 | `RETRO_HUB_METADATA_KEYLESS` | unset | Set `1`/`true`/`yes` to enable DAT + Hasheous matching and locally stored covers (sends file hashes and canonical game names to hasheous.org and to the libretro-thumbnails repository) |
 | `RETRO_HUB_DAT_DIR` | `dats` next to the metadata file | Folder with operator-supplied DAT files (`.xml`/`.dat`) for keyless matching |
+| `RETRO_HUB_ADMIN_HOSTS` | loopback only | Comma-separated `host` or `host:port` admin host allowlist (for example the LAN proxy address `192.168.2.4:8080` and the tailnet name); hosts outside it cannot reach the admin pages or register |
+| `RETRO_HUB_ADMIN_ADDR` | unset | Loopback `IP:port` for the split admin listener (for example `127.0.0.1:3012` behind Tailscale Serve); the main listener then refuses `/admin` |
 
 ### Client
 
@@ -127,7 +135,7 @@ reference build (it also builds the server exe).
 ## Architecture
 
 ```text
-Browser (admin UI, read-only, no auth)
+Browser (admin UI, read-only, username + password login)
         |
         v
 retro-hub-server (axum + SQLite) ---- scans ROM folder, serves games

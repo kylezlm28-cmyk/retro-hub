@@ -1,15 +1,27 @@
 "use strict";
-// Admin login/setup forms (issue #118, S6). Plain fetch POSTs
-// (the admin CSP forbids inline scripts and form posts); the
-// server answers JSON and sets the session cookie. Strings come
-// from the shared i18n table (English/pt-BR by system language,
-// ?lang= override like the main admin); the English text baked
-// into the HTML stays as the no-script fallback.
+// Admin login/setup forms (issue #118, S6; username + password
+// registration since #157). Plain fetch POSTs (the admin CSP
+// forbids inline scripts and form posts); the server answers JSON
+// and sets the session cookie. Strings come from the shared i18n
+// table (English/pt-BR by system language, ?lang= override like
+// the main admin); the English text baked into the HTML stays as
+// the no-script fallback.
 let translateAuth = (key) =>
   ({
     "auth.unreachable": "Could not reach the server. Is it running?",
     "auth.genericFailure": "Sign-in failed.",
   })[key] || key;
+const AUTH_ERROR_KEYS = {
+  "password too short": "auth.errorPasswordShort",
+  "username required": "auth.errorUsernameRequired",
+  "invalid username": "auth.errorUsernameInvalid",
+  "account already exists": "auth.errorAccountExists",
+  "invalid username or password": "auth.errorInvalidLogin",
+  "wrong password": "auth.errorInvalidLogin",
+  "setup required": "auth.errorSetupRequired",
+  "try again later": "auth.errorTryAgain",
+  "busy, try again": "auth.errorTryAgain",
+};
 document.addEventListener("DOMContentLoaded", () => {
   const I18n = window.RetroAdminI18n;
   if (I18n) {
@@ -48,12 +60,13 @@ document.addEventListener("DOMContentLoaded", () => {
       location.href = "/admin/";
       return true;
     }
-    let msg = translateAuth("auth.genericFailure");
+    let serverError = "";
     try {
       const data = await resp.json();
-      if (data && data.error) msg = String(data.error);
+      if (data && data.error) serverError = String(data.error);
     } catch (_) { /* keep the generic line */ }
-    showError(msg);
+    const key = AUTH_ERROR_KEYS[serverError];
+    showError(key ? translateAuth(key) : translateAuth("auth.genericFailure"));
     return false;
   };
   const loginForm = document.getElementById("login-form");
@@ -61,6 +74,7 @@ document.addEventListener("DOMContentLoaded", () => {
     loginForm.addEventListener("submit", (e) => {
       e.preventDefault();
       post("/admin/api/login", {
+        username: document.getElementById("login-username").value,
         password: document.getElementById("login-password").value,
       });
     });
@@ -70,7 +84,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setupForm.addEventListener("submit", (e) => {
       e.preventDefault();
       post("/admin/api/setup", {
-        code: document.getElementById("setup-code").value,
+        username: document.getElementById("setup-username").value,
         password: document.getElementById("setup-password").value,
       });
     });

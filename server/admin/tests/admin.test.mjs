@@ -278,17 +278,34 @@ test("letterOf buckets titles for the letter rail", () => {
   assert.equal(Logic.letterOf("1942"), "#");
 });
 
-test("login/setup pages are bilingual via the shared table (#122 follow-up)", () => {
+test("login/setup pages are bilingual via the shared table (#122, #157)", () => {
   const en = I18n.createTranslator("en");
   const pt = I18n.createTranslator("pt-BR");
   assert.equal(en.t("auth.signIn"), "Sign in");
   assert.equal(pt.t("auth.signIn"), "Entrar");
-  assert.equal(pt.t("auth.password"), "Senha de administrador");
-  assert.equal(pt.t("auth.setupHeading"), "Defina a senha de administrador");
-  assert.equal(pt.t("auth.setPassword"), "Definir senha e entrar");
+  assert.equal(en.t("auth.username"), "Username");
+  assert.equal(pt.t("auth.username"), "Usuário");
+  assert.equal(en.t("auth.password"), "Password");
+  assert.equal(pt.t("auth.password"), "Senha");
+  assert.equal(en.t("auth.setupHeading"), "Create the admin account");
+  assert.equal(pt.t("auth.setupHeading"), "Crie a conta de administrador");
+  assert.equal(en.t("auth.passwordRule"), "At least 12 characters.");
+  assert.equal(pt.t("auth.passwordRule"), "Pelo menos 12 caracteres.");
+  assert.equal(en.t("auth.createAccount"), "Create admin account and sign in");
+  assert.equal(pt.t("auth.createAccount"), "Criar conta e entrar");
   assert.equal(pt.t("auth.unreachable"), "Não foi possível alcançar o servidor. Ele está em execução?");
   assert.equal(en.t("auth.genericFailure"), "Sign-in failed.");
   assert.equal(pt.t("auth.genericFailure"), "Falha ao entrar.");
+  assert.equal(en.t("auth.errorPasswordShort"), "Password must be at least 12 characters.");
+  assert.equal(pt.t("auth.errorInvalidLogin"), "Usuário ou senha incorretos.");
+  // The setup-code flow is gone: no old keys or copy remain.
+  assert.equal(en.t("auth.setupCode"), "auth.setupCode");
+  assert.equal(en.t("auth.setPassword"), "auth.setPassword");
+  for (const lang of ["en", "pt-BR"]) {
+    for (const [key, value] of Object.entries(I18n.STRINGS[lang])) {
+      assert.ok(!/setup code|código de configuração/i.test(String(value)), `${lang}.${key} still mentions a setup code`);
+    }
+  }
   // Both pages load i18n.js before auth.js, mark every string
   // with data-i18n, and carry no inline script/style (CSP).
   const dir = dirname(fileURLToPath(import.meta.url));
@@ -304,12 +321,36 @@ test("login/setup pages are bilingual via the shared table (#122 follow-up)", ()
     assert.ok(!/<script>(?![^>]*\bsrc=)/.test(html), `${page} has no inline script`);
     assert.ok(!html.includes("<script>"), `${page} has no bare inline script tag`);
     assert.ok(!html.includes('style="'), `${page} has no inline style`);
+    assert.ok(!html.includes("setup-code"), `${page} has no setup code field`);
+    assert.ok(!/setup code/i.test(html), `${page} has no setup code copy`);
   }
+  const login = readFileSync(join(dir, "..", "login.html"), "utf8");
+  assert.ok(login.includes('id="login-username"'), "login asks for username");
+  assert.ok(login.includes('id="login-password"'), "login asks for password");
+  const setup = readFileSync(join(dir, "..", "setup.html"), "utf8");
+  assert.ok(setup.includes('id="setup-username"'), "setup asks for username");
+  assert.ok(setup.includes('id="setup-password"'), "setup asks for password");
+  assert.ok(
+    setup.includes('minlength="12"') &&
+      setup.includes('aria-describedby="setup-password-rule"') &&
+      setup.includes('id="setup-password-rule"') &&
+      setup.includes('data-i18n="auth.passwordRule"'),
+    "setup shows the 12-character rule next to the password field",
+  );
+  assert.ok(
+    setup.indexOf('id="setup-password"') < setup.indexOf('id="setup-password-rule"'),
+    "rule sits right after the password input",
+  );
   const auth = readFileSync(join(dir, "..", "auth.js"), "utf8");
   assert.ok(auth.includes("RetroAdminI18n"), "auth.js uses the shared i18n table");
   assert.ok(auth.includes("pickLanguage"), "auth.js picks the language like app.js");
   assert.ok(auth.includes("data-i18n"), "auth.js applies data-i18n strings");
   assert.ok(auth.includes("auth.unreachable"), "auth.js localizes the unreachable error");
+  assert.ok(auth.includes('document.getElementById("login-username").value'), "login posts username");
+  assert.ok(auth.includes('document.getElementById("setup-username").value'), "setup posts username");
+  assert.ok(!auth.includes("setup-code"), "auth.js no longer reads a setup code");
+  assert.ok(!/\bcode\s*:/.test(auth), "auth.js no longer posts a code field");
+  assert.ok(auth.includes("auth.errorInvalidLogin"), "login errors map to localized copy");
 });
 
 test("GB/GBC admin entries: short codes and hues, no shipped photo yet (#119)", () => {

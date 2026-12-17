@@ -1,18 +1,22 @@
-//! Admin web login (issue #118, S6 slices 1-2; plan on #7).
+//! Admin web login (issue #118, S6 slices 1-2; plan on #7;
+//! username + password registration since #157).
 //!
-//! One shared admin password (Argon2id), fail-closed first
-//! setup, server-side sessions (only token hashes stored,
-//! 8h absolute expiry), and the hardening from the approved
-//! plan: Host allowlist, Origin/Sec-Fetch-Site checks,
-//! POST-only logout with a CSRF token, global login backoff
-//! (the LAN proxy makes every client look like 127.0.0.1, so
-//! per-address lockout is meaningless and `X-Forwarded-For`
-//! is never trusted), capped Argon2 concurrency, and length
-//! caps checked before any hashing. Password change over the
-//! web stays shell-only (`set-admin-password`) until a
-//! TLS-or-loopback decision lands. No write features here.
+//! One admin account with a username and an Argon2id password,
+//! fail-closed first-run registration while no account exists,
+//! server-side sessions (only token hashes stored, 8h absolute
+//! expiry), and the hardening from the approved plan: Host
+//! allowlist, Origin/Sec-Fetch-Site checks, POST-only logout
+//! with a CSRF token, global login and setup backoff (the LAN
+//! proxy makes every client look like 127.0.0.1, so per-address
+//! lockout is meaningless and `X-Forwarded-For` is never
+//! trusted), capped Argon2 concurrency, and length caps checked
+//! before any hashing. Account creation and failed logins are
+//! logged with time, origin and username, never passwords.
+//! Recovery is shell-only (`clear-admin-account`) until a
+//! TLS-or-loopback decision lands; the owner then registers
+//! again from an allowed admin host. No write features here.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
@@ -28,13 +32,11 @@ use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 pub const SESSION_TTL_SECS: i64 = 8 * 60 * 60;
-pub const SETUP_TTL_SECS: i64 = 15 * 60;
-pub const SETUP_MAX_ATTEMPTS: i64 = 5;
 pub const MIN_PASSWORD_LEN: usize = 12;
 pub const MAX_PASSWORD_LEN: usize = 128;
+pub const MAX_USERNAME_LEN: usize = 64;
 pub const LOGIN_BODY_LIMIT: usize = 8192;
 const COOKIE_NAME: &str = "rh_admin";
-const SETUP_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 #[derive(Clone)]
 pub struct SessionInfo {
@@ -108,11 +110,8 @@ pub struct AdminAuthState {
     /// Lowercased allowlist entries: full `host` or `host:port`.
     pub hosts: Vec<String>,
     pub backoff: std::sync::Mutex<Backoff>,
+    pub setup_backoff: std::sync::Mutex<Backoff>,
     pub argon_permits: Arc<tokio::sync::Semaphore>,
-    /// Writable directory next to the database file: home of the
-    /// one-time setup code file. Deliberately NOT under the
-    /// library, which may be read-only to the service user.
-    pub data_dir: PathBuf,
 }
 
 impl Default for AdminAuthState {
@@ -120,8 +119,8 @@ impl Default for AdminAuthState {
         AdminAuthState {
             hosts: loopback_hosts(),
             backoff: std::sync::Mutex::new(Backoff::default()),
+            setup_backoff: std::sync::Mutex::new(Backoff::default()),
             argon_permits: Arc::new(tokio::sync::Semaphore::new(2)),
-            data_dir: PathBuf::from("."),
         }
     }
 }
@@ -171,14 +170,6 @@ fn random_hex(bytes: usize) -> String {
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn random_setup_code() -> String {
-    let mut buf = [0u8; 12];
-    getrandom::fill(&mut buf).expect("os randomness");
-    buf.iter()
-        .map(|b| SETUP_ALPHABET[(*b as usize) % SETUP_ALPHABET.len()] as char)
-        .collect()
-}
-
 pub fn hash_password(password: &str) -> Result<String, String> {
     let mut salt_bytes = [0u8; 16];
     getrandom::fill(&mut salt_bytes).expect("os randomness");
@@ -198,37 +189,88 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
     }
 }
 
-pub async fn password_exists(pool: &SqlitePool) -> bool {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM admin_password")
+pub struct AdminAccount {
+    pub username: String,
+    pub password_hash: String,
+}
+
+/// Trim a username and reject empty, control-character or
+/// overlong input (never silently rewrite it beyond the trim).
+pub fn normalize_username(raw: &str) -> Result<String, &'static str> {
+    let username = raw.trim();
+    if username.is_empty() {
+        return Err("username required");
+    }
+    if username.chars().count() > MAX_USERNAME_LEN || username.chars().any(|c| c.is_control()) {
+        return Err("invalid username");
+    }
+    Ok(username.to_string())
+}
+
+pub async fn account_exists(pool: &SqlitePool) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM admin_account")
         .fetch_one(pool)
         .await
         .map(|n| n > 0)
         .unwrap_or(false)
 }
 
-async fn password_hash(pool: &SqlitePool) -> Option<String> {
-    sqlx::query_scalar::<_, String>("SELECT hash FROM admin_password WHERE id = 1")
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
+async fn admin_account(pool: &SqlitePool) -> Option<AdminAccount> {
+    sqlx::query_as::<_, (String, String)>(
+        "SELECT username, password_hash FROM admin_account WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .map(|(username, password_hash)| AdminAccount {
+        username,
+        password_hash,
+    })
 }
 
-/// Store a new password hash and clear every session and any
-/// pending setup code (used by first setup and shell reset).
-pub async fn store_password_hash(pool: &SqlitePool, hash: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO admin_password (id, hash) VALUES (1, ?)
-         ON CONFLICT(id) DO UPDATE SET hash = excluded.hash",
+/// Create the single admin account atomically: the conditional
+/// INSERT wins only while no account exists, so duplicate or
+/// parallel registrations cannot overwrite it. Returns `false`
+/// when another account already exists. On success it also
+/// clears every old session.
+pub async fn create_account(
+    pool: &SqlitePool,
+    username: &str,
+    password_hash: &str,
+) -> Result<bool, sqlx::Error> {
+    let inserted = sqlx::query(
+        "INSERT INTO admin_account (id, username, password_hash, created_unix)
+         SELECT 1, ?, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM admin_account WHERE id = 1)",
     )
-    .bind(hash)
+    .bind(username)
+    .bind(password_hash)
+    .bind(now_unix())
     .execute(pool)
-    .await?;
+    .await?
+    .rows_affected();
+    if inserted == 1 {
+        sqlx::query("DELETE FROM admin_sessions")
+            .execute(pool)
+            .await?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+/// Clear the admin account and every session (recovery CLI).
+/// Returns the number of account rows removed (0 or 1).
+pub async fn clear_admin_account(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+    let removed = sqlx::query("DELETE FROM admin_account WHERE id = 1")
+        .execute(pool)
+        .await?
+        .rows_affected();
     sqlx::query("DELETE FROM admin_sessions")
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM admin_setup").execute(pool).await?;
-    Ok(())
+    Ok(removed)
 }
 
 /// The SQLite file named by a `sqlite://...` DATABASE_URL, if
@@ -244,25 +286,10 @@ pub fn sqlite_file_path(database_url: &str) -> Option<PathBuf> {
     Some(PathBuf::from(file))
 }
 
-/// Writable data directory next to the database file: the
-/// database's parent dir, or `.` when the URL names no file
-/// (relative `retro-hub.db`, in-memory). The service user owns
-/// this dir even when the library dir is read-only.
-pub fn data_dir_from_database_url(database_url: &str) -> PathBuf {
-    match sqlite_file_path(database_url) {
-        Some(file) => file
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from(".")),
-        None => PathBuf::from("."),
-    }
-}
-
-/// The database file a password reset may touch: it must
+/// The database file a recovery reset may touch: it must
 /// already exist. Refusing a missing file stops a reset run
 /// with a lost `DATABASE_URL` (e.g. under `sudo`) from silently
-/// creating a new empty database while the real password
+/// creating a new empty database while the real admin account
 /// stays unchanged.
 pub fn require_existing_db_file(database_url: &str) -> Result<PathBuf, String> {
     match sqlite_file_path(database_url) {
@@ -281,13 +308,9 @@ pub fn require_existing_db_file(database_url: &str) -> Result<PathBuf, String> {
     }
 }
 
-pub fn setup_code_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("admin-setup-code")
-}
-
-/// Constant-time equality for secret comparisons (setup-code
-/// and CSRF hashes): folds length and every byte into one
-/// accumulator, no early exit.
+/// Constant-time equality for secret/credential comparisons
+/// (CSRF hashes and usernames): folds length and every byte into
+/// one accumulator, no early exit.
 pub fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut diff: u8 = (a.len() ^ b.len()) as u8;
@@ -310,70 +333,6 @@ pub async fn prune_expired_sessions(pool: &SqlitePool) -> Result<(), sqlx::Error
     Ok(())
 }
 
-/// Ensure a usable setup code exists when no password is set:
-/// regenerate when missing/expired/exhausted or when the
-/// `0600` code file vanished. `data_dir` is the writable dir
-/// next to the database (never the library root). Returns the
-/// code file path. The code itself is never logged.
-pub async fn ensure_setup_code(pool: &SqlitePool, data_dir: &Path) -> Result<PathBuf, String> {
-    let path = setup_code_path(data_dir);
-    if password_exists(pool).await {
-        let _ = std::fs::remove_file(&path);
-        sqlx::query("DELETE FROM admin_setup")
-            .execute(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-        return Ok(path);
-    }
-    let now = now_unix();
-    let row: Option<(String, i64, i64)> =
-        sqlx::query_as("SELECT code_hash, expires_unix, attempts FROM admin_setup WHERE id = 1")
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-    if let Some((_, expires, attempts)) = row {
-        if expires > now && attempts < SETUP_MAX_ATTEMPTS && path.is_file() {
-            return Ok(path);
-        }
-    }
-    let code = random_setup_code();
-    sqlx::query(
-        "INSERT INTO admin_setup (id, code_hash, expires_unix, attempts) VALUES (1, ?, ?, 0)
-         ON CONFLICT(id) DO UPDATE SET code_hash = excluded.code_hash,
-             expires_unix = excluded.expires_unix, attempts = 0",
-    )
-    .bind(sha256_hex(&code))
-    .bind(now + SETUP_TTL_SECS)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    write_setup_code_file(&path, &code)?;
-    Ok(path)
-}
-
-fn write_setup_code_file(path: &Path, code: &str) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(|e| e.to_string())?;
-        writeln!(f, "{code}").map_err(|e| e.to_string())
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, format!("{code}\n")).map_err(|e| e.to_string())
-    }
-}
-
 /// Best-effort `0600` on the SQLite file named by DATABASE_URL.
 pub fn harden_db_permissions(database_url: &str) {
     #[cfg(unix)]
@@ -385,27 +344,6 @@ pub fn harden_db_permissions(database_url: &str) {
     }
     #[cfg(not(unix))]
     let _ = database_url;
-}
-
-struct SetupRow {
-    code_hash: String,
-    expires: i64,
-    attempts: i64,
-}
-
-async fn setup_row(pool: &SqlitePool) -> Option<SetupRow> {
-    sqlx::query_as::<_, (String, i64, i64)>(
-        "SELECT code_hash, expires_unix, attempts FROM admin_setup WHERE id = 1",
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-    .map(|(code_hash, expires, attempts)| SetupRow {
-        code_hash,
-        expires,
-        attempts,
-    })
 }
 
 async fn create_session(pool: &SqlitePool) -> Result<(String, String), String> {
@@ -671,7 +609,7 @@ pub async fn guard(
             if path.starts_with("/admin/api/") {
                 json_error(StatusCode::UNAUTHORIZED, "unauthorized")
             } else {
-                let target = if password_exists(&state.pool).await {
+                let target = if account_exists(&state.pool).await {
                     "/admin/login"
                 } else {
                     "/admin/setup"
@@ -693,16 +631,41 @@ pub async fn guard(
 }
 
 #[derive(Deserialize)]
-pub struct PasswordBody {
+pub struct CredentialsBody {
+    pub username: String,
     pub password: String,
-    #[serde(default)]
-    pub code: Option<String>,
 }
 
 #[derive(Serialize)]
 struct LoginResponse {
     ok: bool,
     csrf: String,
+}
+
+/// Human-readable request origin for auth logs: the Origin header
+/// when present, otherwise the Host, otherwise "unknown". Parsed
+/// as data only and printed escaped with `{:?}`; a password is
+/// never passed to this function.
+fn request_origin(headers: &HeaderMap) -> String {
+    headers
+        .get(header::ORIGIN)
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+fn auth_event_line(event: &str, headers: &HeaderMap, username: &str, now: i64) -> String {
+    let username: String = username.chars().take(MAX_USERNAME_LEN).collect();
+    format!(
+        "admin auth event={event} time_unix={now} origin={:?} username={:?}",
+        request_origin(headers),
+        username
+    )
+}
+
+fn log_auth_event(event: &str, headers: &HeaderMap, username: &str) {
+    eprintln!("{}", auth_event_line(event, headers, username, now_unix()));
 }
 
 async fn argon_permit(state: &crate::AppState) -> Option<tokio::sync::OwnedSemaphorePermit> {
@@ -742,7 +705,7 @@ pub async fn login(
     State(state): State<crate::AppState>,
     Extension(peer): Extension<PeerAddr>,
     headers: HeaderMap,
-    Json(body): Json<PasswordBody>,
+    Json(body): Json<CredentialsBody>,
 ) -> Response<Body> {
     if !host_allowed(&state, &headers) {
         return json_error(StatusCode::FORBIDDEN, "host not allowed");
@@ -762,24 +725,43 @@ pub async fn login(
             return r;
         }
     }
-    let Some(hash) = password_hash(&state.pool).await else {
+    let username = match normalize_username(&body.username) {
+        Ok(username) => username,
+        Err(msg) => {
+            state
+                .admin
+                .backoff
+                .lock()
+                .expect("backoff lock")
+                .record_failure(now_unix());
+            log_auth_event("login_failed", &headers, &body.username);
+            return json_error(StatusCode::BAD_REQUEST, msg);
+        }
+    };
+    let Some(account) = admin_account(&state.pool).await else {
+        log_auth_event("login_failed", &headers, &username);
         return json_error(StatusCode::UNAUTHORIZED, "setup required");
     };
     let Some(_permit) = argon_permit(&state).await else {
         return json_error(StatusCode::TOO_MANY_REQUESTS, "busy, try again");
     };
     let password = body.password.clone();
-    let ok = tokio::task::spawn_blocking(move || verify_password(&hash, &password))
+    let hash = account.password_hash.clone();
+    let username_ok = ct_eq(&account.username, &username);
+    // Run Argon2 even when the username is wrong, so both wrong
+    // cases cost the same and the answer does not reveal which.
+    let password_ok = tokio::task::spawn_blocking(move || verify_password(&hash, &password))
         .await
         .unwrap_or(false);
-    if !ok {
+    if !(username_ok && password_ok) {
         state
             .admin
             .backoff
             .lock()
             .expect("backoff lock")
             .record_failure(now_unix());
-        return json_error(StatusCode::UNAUTHORIZED, "wrong password");
+        log_auth_event("login_failed", &headers, &username);
+        return json_error(StatusCode::UNAUTHORIZED, "invalid username or password");
     }
     state
         .admin
@@ -797,12 +779,14 @@ pub async fn login(
     }
 }
 
-/// POST /admin/api/setup — only while no password exists.
+/// POST /admin/api/setup — first-run registration, only while
+/// no admin account exists. The conditional INSERT in
+/// `create_account` makes the first valid request win.
 pub async fn setup(
     State(state): State<crate::AppState>,
     Extension(peer): Extension<PeerAddr>,
     headers: HeaderMap,
-    Json(body): Json<PasswordBody>,
+    Json(body): Json<CredentialsBody>,
 ) -> Response<Body> {
     if !host_allowed(&state, &headers) {
         return json_error(StatusCode::FORBIDDEN, "host not allowed");
@@ -810,31 +794,51 @@ pub async fn setup(
     if !browser_post_ok(&headers) {
         return json_error(StatusCode::FORBIDDEN, "bad origin");
     }
-    if password_exists(&state.pool).await {
-        return json_error(StatusCode::CONFLICT, "password already set");
+    if account_exists(&state.pool).await {
+        return json_error(StatusCode::CONFLICT, "account already exists");
     }
-    let code = match body.code.as_deref() {
-        Some(c) if !c.trim().is_empty() => c.trim().to_string(),
-        _ => return json_error(StatusCode::BAD_REQUEST, "setup code required"),
+    {
+        let mut backoff = state
+            .admin
+            .setup_backoff
+            .lock()
+            .expect("setup backoff lock");
+        if !backoff.allowed(now_unix()) {
+            let mut r = json_error(StatusCode::TOO_MANY_REQUESTS, "try again later");
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, header::HeaderValue::from_static("10"));
+            return r;
+        }
+    }
+    let username = match normalize_username(&body.username) {
+        Ok(username) => username,
+        Err(msg) => {
+            state
+                .admin
+                .setup_backoff
+                .lock()
+                .expect("setup backoff lock")
+                .record_failure(now_unix());
+            return json_error(StatusCode::BAD_REQUEST, msg);
+        }
     };
-    if body.password.len() < MIN_PASSWORD_LEN {
+    if body.password.chars().count() < MIN_PASSWORD_LEN {
+        state
+            .admin
+            .setup_backoff
+            .lock()
+            .expect("setup backoff lock")
+            .record_failure(now_unix());
         return json_error(StatusCode::BAD_REQUEST, "password too short");
     }
     if body.password.len() > MAX_PASSWORD_LEN {
+        state
+            .admin
+            .setup_backoff
+            .lock()
+            .expect("setup backoff lock")
+            .record_failure(now_unix());
         return json_error(StatusCode::BAD_REQUEST, "invalid request");
-    }
-    // Attempt-capped, expiring code check (hash compared hashed).
-    let Some(row) = setup_row(&state.pool).await else {
-        return json_error(StatusCode::FORBIDDEN, "setup code required");
-    };
-    if row.expires <= now_unix() || row.attempts >= SETUP_MAX_ATTEMPTS {
-        return json_error(StatusCode::FORBIDDEN, "setup code expired or used up");
-    }
-    if !ct_eq(&sha256_hex(&code), &row.code_hash) {
-        let _ = sqlx::query("UPDATE admin_setup SET attempts = attempts + 1 WHERE id = 1")
-            .execute(&state.pool)
-            .await;
-        return json_error(StatusCode::UNAUTHORIZED, "wrong setup code");
     }
     let Some(_permit) = argon_permit(&state).await else {
         return json_error(StatusCode::TOO_MANY_REQUESTS, "busy, try again");
@@ -844,11 +848,21 @@ pub async fn setup(
         Ok(Ok(h)) => h,
         _ => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     };
-    if let Err(e) = store_password_hash(&state.pool, &hash).await {
-        eprintln!("password store failed: {e}");
-        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
+    match create_account(&state.pool, &username, &hash).await {
+        Ok(true) => {}
+        Ok(false) => return json_error(StatusCode::CONFLICT, "account already exists"),
+        Err(e) => {
+            eprintln!("admin account store failed: {e}");
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
+        }
     }
-    let _ = std::fs::remove_file(setup_code_path(&state.admin.data_dir));
+    state
+        .admin
+        .setup_backoff
+        .lock()
+        .expect("setup backoff lock")
+        .record_success();
+    log_auth_event("account_created", &headers, &username);
     let secure = forwarded_https(peer.0, &headers);
     match create_session(&state.pool).await {
         Ok((token, csrf)) => auth_response(&token, &csrf, secure),
@@ -959,7 +973,26 @@ mod tests {
         assert!(!verify_password("not-a-hash", "correct horse battery"));
     }
 
-    // --- integration: route matrix, setup, login, logout (#118) ---
+    #[test]
+    fn normalize_username_trims_and_rejects_bad_values() {
+        assert_eq!(normalize_username("  caio  ").expect("trim"), "caio");
+        let max = "a".repeat(MAX_USERNAME_LEN);
+        assert_eq!(
+            normalize_username(&max).expect("max length").len(),
+            MAX_USERNAME_LEN
+        );
+        assert_eq!(normalize_username("   ").unwrap_err(), "username required");
+        assert_eq!(
+            normalize_username("caio\nbob").unwrap_err(),
+            "invalid username"
+        );
+        assert_eq!(
+            normalize_username(&"a".repeat(MAX_USERNAME_LEN + 1)).unwrap_err(),
+            "invalid username"
+        );
+    }
+
+    // --- integration: route matrix, registration, login, logout (#118, #157) ---
     use axum::body::Body;
     use axum::http::{Method, Request, StatusCode as SC};
     use tower::ServiceExt;
@@ -982,9 +1015,12 @@ mod tests {
         dir
     }
 
-    fn test_app(pool: SqlitePool, root: PathBuf) -> axum::Router {
-        let data_dir = root.clone();
-        crate::app(crate::AppState {
+    fn test_app_admin(pool: SqlitePool, root: PathBuf) -> (axum::Router, Arc<AdminAuthState>) {
+        let admin = Arc::new(AdminAuthState {
+            hosts: hosts_from_env(Some("192.0.2.10:8080,homeserver.tail2d81db.ts.net")),
+            ..Default::default()
+        });
+        let app = crate::app(crate::AppState {
             pool,
             root,
             token: Some("client-secret".to_string()),
@@ -993,15 +1029,14 @@ mod tests {
             online: Arc::new(crate::providers::OnlineProvider::disabled()),
             keyless: Arc::new(crate::keyless::KeylessMatcher::disabled()),
             hash_locks: Default::default(),
-            admin: Arc::new(AdminAuthState {
-                hosts: hosts_from_env(Some("192.0.2.10:8080,homeserver.tail2d81db.ts.net")),
-                // Tests pass one temp dir as both library root
-                // (unused by auth) and writable data dir.
-                data_dir,
-                ..Default::default()
-            }),
+            admin: admin.clone(),
             manual_covers_dir: std::path::PathBuf::from("manual-covers"),
-        })
+        });
+        (app, admin)
+    }
+
+    fn test_app(pool: SqlitePool, root: PathBuf) -> axum::Router {
+        test_app_admin(pool, root).0
     }
 
     async fn call(
@@ -1059,60 +1094,81 @@ mod tests {
         v.split(';').next().unwrap().trim().to_string()
     }
 
+    fn creds(username: &str, password: &str) -> String {
+        serde_json::json!({ "username": username, "password": password }).to_string()
+    }
+
+    async fn register(
+        app: &axum::Router,
+        username: &str,
+        password: &str,
+    ) -> (SC, HeaderMap, String) {
+        call(
+            app,
+            Method::POST,
+            "/admin/api/setup",
+            &[],
+            &creds(username, password),
+        )
+        .await
+    }
+
+    async fn login_req(
+        app: &axum::Router,
+        username: &str,
+        password: &str,
+    ) -> (SC, HeaderMap, String) {
+        call(
+            app,
+            Method::POST,
+            "/admin/api/login",
+            &[],
+            &creds(username, password),
+        )
+        .await
+    }
+
+    fn reset_backoff(state: &AdminAuthState) {
+        state.backoff.lock().unwrap().record_success();
+        state.setup_backoff.lock().unwrap().record_success();
+    }
+
     #[tokio::test]
-    async fn setup_is_fail_closed_then_login_and_cookie_work() {
+    async fn registration_is_fail_closed_then_login_and_cookie_work() {
         let pool = test_pool().await;
         let root = test_root("flow");
-        let app = test_app(pool.clone(), root.clone());
-        // No password yet: setup code file exists, admin closed.
-        let code_path = ensure_setup_code(&pool, &root).await.expect("setup code");
-        let code = std::fs::read_to_string(&code_path).expect("read code");
-        let code = code.trim().to_string();
-        assert_eq!(code.len(), 12);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&code_path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600, "setup code file is owner-only");
-        }
+        let (app, admin) = test_app_admin(pool.clone(), root.clone());
         let (st, _, _) = call(&app, Method::GET, "/admin/api/providers", &[], "").await;
-        assert_eq!(st, SC::UNAUTHORIZED, "api closed before setup");
+        assert_eq!(st, SC::UNAUTHORIZED, "api closed before registration");
         let (st, hdrs, _) = call(&app, Method::GET, "/admin", &[], "").await;
-        assert_eq!(st, SC::SEE_OTHER, "page redirects before setup");
+        assert_eq!(st, SC::SEE_OTHER, "page redirects before registration");
         assert_eq!(hdrs.get(header::LOCATION).unwrap(), "/admin/setup");
-        // Wrong code counts an attempt; short password rejected.
-        let (st, _, _) = call(
-            &app,
-            Method::POST,
-            "/admin/api/setup",
-            &[],
-            r#"{"code":"WRONGWRONG12","password":"long enough password"}"#,
-        )
-        .await;
-        assert_eq!(st, SC::UNAUTHORIZED);
-        let attempts: i64 = sqlx::query_scalar("SELECT attempts FROM admin_setup WHERE id = 1")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(attempts, 1);
-        let (st, _, _) = call(
-            &app,
-            Method::POST,
-            "/admin/api/setup",
-            &[],
-            &format!(r#"{{"code":"{code}","password":"short"}}"#),
-        )
-        .await;
+        let (st, _, body) = call(&app, Method::GET, "/admin/setup", &[], "").await;
+        assert_eq!(st, SC::OK);
+        assert!(body.contains("id=\"setup-username\""), "username field");
+        assert!(body.contains("id=\"setup-password\""), "password field");
+        assert!(
+            body.contains("id=\"setup-password-rule\"") && body.contains("auth.passwordRule"),
+            "12-character rule is shown next to the password field"
+        );
+        assert!(
+            !body.to_ascii_lowercase().contains("setup code"),
+            "setup code is gone"
+        );
+        // Short password rejected, nothing created.
+        let (st, _, body) = register(&app, "caio", "short").await;
         assert_eq!(st, SC::BAD_REQUEST);
-        // Right code + password: session cookie, file gone.
-        let (st, hdrs, body) = call(
-            &app,
-            Method::POST,
-            "/admin/api/setup",
-            &[],
-            &format!(r#"{{"code":"{code}","password":"long enough password"}}"#),
-        )
-        .await;
+        assert!(body.contains("password too short"), "{body}");
+        assert!(!account_exists(&pool).await);
+        reset_backoff(&admin);
+        // Username required.
+        let (st, _, body) = register(&app, "   ", "long enough password").await;
+        assert_eq!(st, SC::BAD_REQUEST);
+        assert!(body.contains("username required"), "{body}");
+        assert!(!account_exists(&pool).await);
+        reset_backoff(&admin);
+        // First valid registration wins and signs in immediately.
+        let (st, hdrs, body) = register(&app, " caio ", "long enough password").await;
         assert_eq!(st, SC::OK, "{body}");
         let raw_cookie = hdrs
             .get(header::SET_COOKIE)
@@ -1124,18 +1180,25 @@ mod tests {
         assert!(raw_cookie.contains("HttpOnly"), "{raw_cookie}");
         assert!(raw_cookie.contains("SameSite=Strict"), "{raw_cookie}");
         let cookie = cookie_pair(&hdrs);
-        assert!(!code_path.exists(), "setup file deleted after use");
-        assert!(password_exists(&pool).await);
-        // Setup route now conflicts; cookie opens the moved API.
-        let (st, _, _) = call(
-            &app,
-            Method::POST,
-            "/admin/api/setup",
-            &[],
-            &format!(r#"{{"code":"{code}","password":"long enough password"}}"#),
-        )
-        .await;
-        assert_eq!(st, SC::CONFLICT);
+        assert!(account_exists(&pool).await);
+        let stored: String = sqlx::query_scalar("SELECT username FROM admin_account WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, "caio", "username stored trimmed");
+        // Setup page is closed after registration.
+        let (st, hdrs, _) = call(&app, Method::GET, "/admin/setup", &[], "").await;
+        assert_eq!(st, SC::SEE_OTHER);
+        assert_eq!(hdrs.get(header::LOCATION).unwrap(), "/admin/login");
+        // Setup route conflicts and cannot overwrite the account.
+        let (st, _, body) = register(&app, "intruder", "another long password").await;
+        assert_eq!(st, SC::CONFLICT, "{body}");
+        let stored: String = sqlx::query_scalar("SELECT username FROM admin_account WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, "caio", "second registration did not overwrite");
+        // Session opens the admin API.
         let (st, _, _) = call(
             &app,
             Method::GET,
@@ -1157,26 +1220,167 @@ mod tests {
         // Client-facing APIs unaffected by the admin session.
         let (st, _, _) = call(&app, Method::GET, "/api/systems", &[], "").await;
         assert_eq!(st, SC::OK);
-        // Wrong password -> global backoff -> immediate retry 429.
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn duplicate_and_concurrent_registration_have_a_single_winner() {
+        let pool = test_pool().await;
+        let root = test_root("race");
+        let (app, admin) = test_app_admin(pool.clone(), root.clone());
+        let first = creds("alice", "alice long password");
+        let second = creds("bob", "bob long password ok");
+        let (a, b) = tokio::join!(
+            call(&app, Method::POST, "/admin/api/setup", &[], &first),
+            call(&app, Method::POST, "/admin/api/setup", &[], &second),
+        );
+        let statuses = [a.0, b.0];
+        assert!(
+            statuses.contains(&SC::OK) && statuses.contains(&SC::CONFLICT),
+            "exactly one request wins: {:?}",
+            statuses
+        );
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_account")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1, "single admin row");
+        let winner: String = sqlx::query_scalar("SELECT username FROM admin_account WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let (winner_name, winner_pass, loser_name, loser_pass) = if a.0 == SC::OK {
+            (
+                "alice",
+                "alice long password",
+                "bob",
+                "bob long password ok",
+            )
+        } else {
+            (
+                "bob",
+                "bob long password ok",
+                "alice",
+                "alice long password",
+            )
+        };
+        assert_eq!(winner, winner_name);
+        let (st, _, body) = login_req(&app, winner_name, winner_pass).await;
+        assert_eq!(st, SC::OK, "{body}");
+        reset_backoff(&admin);
+        let (st, _, body) = login_req(&app, loser_name, loser_pass).await;
+        assert_eq!(st, SC::UNAUTHORIZED, "{body}");
+        let (st, _, body) = register(&app, "carol", "carol long password").await;
+        assert_eq!(st, SC::CONFLICT, "{body}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn host_outside_allowlist_cannot_register() {
+        let pool = test_pool().await;
+        let root = test_root("host");
+        let app = test_app(pool.clone(), root.clone());
+        let body = creds("caio", "long enough password");
         let (st, _, _) = call(
             &app,
             Method::POST,
-            "/admin/api/login",
-            &[],
-            r#"{"password":"definitely wrong password"}"#,
+            "/admin/api/setup",
+            &[("host", "evil.example")],
+            &body,
         )
         .await;
-        assert_eq!(st, SC::UNAUTHORIZED);
-        let (st, hdrs2, _) = call(
+        assert_eq!(st, SC::FORBIDDEN);
+        assert!(!account_exists(&pool).await, "evil host created nothing");
+        let (st, _, _) = call(
             &app,
             Method::POST,
-            "/admin/api/login",
-            &[],
-            r#"{"password":"long enough password"}"#,
+            "/admin/api/setup",
+            &[("origin", "https://evil.example")],
+            &body,
         )
         .await;
-        assert_eq!(st, SC::TOO_MANY_REQUESTS, "backoff blocks instant retry");
-        assert!(hdrs2.get(header::RETRY_AFTER).is_some());
+        assert_eq!(st, SC::FORBIDDEN, "cross-origin setup refused");
+        assert!(!account_exists(&pool).await);
+        let (st, _, _) = call(
+            &app,
+            Method::GET,
+            "/admin/setup",
+            &[("host", "evil.example")],
+            "",
+        )
+        .await;
+        assert_eq!(st, SC::FORBIDDEN);
+        // The configured LAN host can still register.
+        let (st, _, body) = call(
+            &app,
+            Method::POST,
+            "/admin/api/setup",
+            &[("host", "192.0.2.10:8080")],
+            &creds("caio", "long enough password"),
+        )
+        .await;
+        assert_eq!(st, SC::OK, "{body}");
+        assert!(account_exists(&pool).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn password_under_12_rejected_and_setup_is_rate_limited() {
+        let pool = test_pool().await;
+        let root = test_root("short");
+        let (app, admin) = test_app_admin(pool.clone(), root.clone());
+        let (st, _, body) = register(&app, "caio", "12345678901").await;
+        assert_eq!(st, SC::BAD_REQUEST, "11 chars rejected");
+        assert!(body.contains("password too short"), "{body}");
+        assert!(!account_exists(&pool).await);
+        // A rejected setup submit counts toward the setup backoff.
+        let (st, hdrs, _) = register(&app, "caio", "123456789012").await;
+        assert_eq!(st, SC::TOO_MANY_REQUESTS, "immediate retry blocked");
+        assert!(hdrs.get(header::RETRY_AFTER).is_some());
+        reset_backoff(&admin);
+        let (st, _, body) = register(&app, "caio", "123456789012").await;
+        assert_eq!(st, SC::OK, "12 chars accepted: {body}");
+        assert!(account_exists(&pool).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn wrong_username_or_password_rejected_and_login_after_registration() {
+        let pool = test_pool().await;
+        let root = test_root("wrong");
+        let (app, admin) = test_app_admin(pool.clone(), root.clone());
+        let (st, _, body) = register(&app, "caio", "long enough password").await;
+        assert_eq!(st, SC::OK, "{body}");
+        reset_backoff(&admin);
+        let (st, _, body) = login_req(&app, "someone-else", "long enough password").await;
+        assert_eq!(st, SC::UNAUTHORIZED);
+        assert!(body.contains("invalid username or password"), "{body}");
+        // Global login backoff still blocks an immediate retry.
+        let (st, hdrs, _) = login_req(&app, "caio", "long enough password").await;
+        assert_eq!(st, SC::TOO_MANY_REQUESTS);
+        assert!(hdrs.get(header::RETRY_AFTER).is_some());
+        reset_backoff(&admin);
+        let (st, _, body) = login_req(&app, "caio", "definitely wrong password").await;
+        assert_eq!(st, SC::UNAUTHORIZED);
+        assert!(body.contains("invalid username or password"), "{body}");
+        reset_backoff(&admin);
+        let (st, hdrs, body) = login_req(&app, "caio", "long enough password").await;
+        assert_eq!(st, SC::OK, "{body}");
+        let cookie = cookie_pair(&hdrs);
+        let csrf: String = serde_json::from_str::<serde_json::Value>(&body).unwrap()["csrf"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(csrf.len() >= 32);
+        let (st, _, _) = call(
+            &app,
+            Method::GET,
+            "/admin/api/providers",
+            &[("cookie", &cookie)],
+            "",
+        )
+        .await;
+        assert_eq!(st, SC::OK, "login after registration opens the admin");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1186,14 +1390,14 @@ mod tests {
         let root = test_root("logout");
         let app = test_app(pool.clone(), root.clone());
         let hash = hash_password("long enough password").expect("hash");
-        store_password_hash(&pool, &hash).await.expect("store");
+        assert!(create_account(&pool, "admin", &hash).await.expect("store"));
         // Bad Origin and bad Host are rejected before any hashing.
         let (st, _, _) = call(
             &app,
             Method::POST,
             "/admin/api/login",
             &[("origin", "https://evil.example")],
-            r#"{"password":"long enough password"}"#,
+            &creds("admin", "long enough password"),
         )
         .await;
         assert_eq!(st, SC::FORBIDDEN);
@@ -1202,29 +1406,22 @@ mod tests {
             Method::POST,
             "/admin/api/login",
             &[("host", "evil.example")],
-            r#"{"password":"long enough password"}"#,
+            &creds("admin", "long enough password"),
         )
         .await;
         assert_eq!(st, SC::FORBIDDEN);
         // The exact proxied host (configured) is allowed.
-        let (st, _, _) = call(
+        let (st, _, body) = call(
             &app,
             Method::POST,
             "/admin/api/login",
             &[("host", "192.0.2.10:8080")],
-            r#"{"password":"long enough password"}"#,
+            &creds("admin", "long enough password"),
         )
         .await;
-        assert!(st == SC::OK, "proxied host allowed, got {st}");
+        assert!(st == SC::OK, "proxied host allowed, got {st}: {body}");
         // Fresh login for cookie + csrf pair.
-        let (st, hdrs, body) = call(
-            &app,
-            Method::POST,
-            "/admin/api/login",
-            &[],
-            r#"{"password":"long enough password"}"#,
-        )
-        .await;
+        let (st, hdrs, body) = login_req(&app, "admin", "long enough password").await;
         assert_eq!(st, SC::OK, "{body}");
         let cookie = cookie_pair(&hdrs);
         let csrf: String = serde_json::from_str::<serde_json::Value>(&body).unwrap()["csrf"]
@@ -1303,90 +1500,129 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn setup_code_expires_and_attempt_cap_bites() {
+    async fn creating_account_clears_sessions_and_clear_account_allows_registration_again() {
         let pool = test_pool().await;
-        let root = test_root("expire");
-        let app = test_app(pool.clone(), root.clone());
-        let code_path = ensure_setup_code(&pool, &root).await.expect("code");
-        let code = std::fs::read_to_string(&code_path)
-            .unwrap()
-            .trim()
-            .to_string();
-        sqlx::query("UPDATE admin_setup SET expires_unix = 10 WHERE id = 1")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let (st, _, _) = call(
-            &app,
-            Method::POST,
-            "/admin/api/setup",
-            &[],
-            &format!(r#"{{"code":"{code}","password":"long enough password"}}"#),
-        )
-        .await;
-        assert_eq!(st, SC::FORBIDDEN, "expired code refused");
-        sqlx::query("UPDATE admin_setup SET expires_unix = 9999999999, attempts = 5 WHERE id = 1")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let (st, _, _) = call(
-            &app,
-            Method::POST,
-            "/admin/api/setup",
-            &[],
-            &format!(r#"{{"code":"{code}","password":"long enough password"}}"#),
-        )
-        .await;
-        assert_eq!(st, SC::FORBIDDEN, "attempt-capped code refused");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[tokio::test]
-    async fn storing_a_password_clears_sessions_and_setup() {
-        let pool = test_pool().await;
-        sqlx::query(
-            "INSERT INTO admin_setup (id, code_hash, expires_unix, attempts) VALUES (1, 'h', 9999999999, 0)",
-        ).execute(&pool).await.unwrap();
+        let root = test_root("recover");
         sqlx::query(
             "INSERT INTO admin_sessions (token_hash, csrf_hash, created_unix, expires_unix) \
-             VALUES ('t', 'c', 0, 9999999999)",
+             VALUES ('stale', 'c', 0, 9999999999)",
         )
         .execute(&pool)
         .await
         .unwrap();
-        store_password_hash(&pool, "argon2id$placeholder")
-            .await
-            .expect("store");
+        let hash = hash_password("long enough password").expect("hash");
+        assert!(create_account(&pool, "caio", &hash).await.expect("create"));
         let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_sessions")
             .fetch_one(&pool)
             .await
             .unwrap();
-        let setups: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_setup")
+        assert_eq!(sessions, 0, "old sessions cleared on account creation");
+        assert!(!create_account(&pool, "other", &hash)
+            .await
+            .expect("duplicate"));
+        let (app, admin) = test_app_admin(pool.clone(), root.clone());
+        let (st, hdrs, body) = login_req(&app, "caio", "long enough password").await;
+        assert_eq!(st, SC::OK, "{body}");
+        let cookie = cookie_pair(&hdrs);
+        // The recovery step clears the account and sessions.
+        let removed = clear_admin_account(&pool).await.expect("clear");
+        assert_eq!(removed, 1);
+        assert!(!account_exists(&pool).await);
+        let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_sessions")
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(sessions, 0);
-        assert_eq!(setups, 0);
+        let (st, hdrs, _) = call(&app, Method::GET, "/admin", &[("cookie", &cookie)], "").await;
+        assert_eq!(st, SC::SEE_OTHER);
+        assert_eq!(hdrs.get(header::LOCATION).unwrap(), "/admin/setup");
+        let (st, _, _) = call(&app, Method::GET, "/admin/setup", &[], "").await;
+        assert_eq!(st, SC::OK, "setup page reopens after recovery");
+        let (st, _, _) = login_req(&app, "caio", "long enough password").await;
+        assert_eq!(st, SC::UNAUTHORIZED, "old account cannot log in");
+        let (st, _, body) = register(&app, "newowner", "new long password").await;
+        assert_eq!(st, SC::OK, "{body}");
+        reset_backoff(&admin);
+        let (st, hdrs, body) = login_req(&app, "newowner", "new long password").await;
+        assert_eq!(st, SC::OK, "{body}");
+        assert!(!cookie_pair(&hdrs).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn old_password_and_setup_tables_open_and_are_ignored() {
+        let pool = test_pool().await;
+        // Old database shape from before #157.
+        sqlx::query(
+            "CREATE TABLE admin_password (id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE admin_setup (id INTEGER PRIMARY KEY CHECK (id = 1), code_hash TEXT NOT NULL, \
+             expires_unix INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO admin_password (id, hash) VALUES (1, 'legacy-hash')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO admin_setup (id, code_hash, expires_unix, attempts) VALUES (1, 'old', 9999999999, 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        crate::db::init_schema(&pool).await.expect("old db opens");
+        assert!(
+            !account_exists(&pool).await,
+            "legacy password-only row is not an account"
+        );
+        let legacy_hash: String =
+            sqlx::query_scalar("SELECT hash FROM admin_password WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(legacy_hash, "legacy-hash", "legacy table left intact");
+        let hash = hash_password("long enough password").expect("hash");
+        assert!(create_account(&pool, "caio", &hash)
+            .await
+            .expect("register"));
+        let legacy_hash: String =
+            sqlx::query_scalar("SELECT hash FROM admin_password WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(legacy_hash, "legacy-hash", "legacy data still intact");
     }
 
     #[test]
-    fn data_dir_comes_from_database_url_and_localhost_dot_is_allowed() {
+    fn request_origin_prefers_origin_then_host() {
+        let origin = hdrs_with(&[
+            ("origin", "https://homeserver.tail2d81db.ts.net"),
+            ("host", "homeserver.tail2d81db.ts.net:443"),
+        ]);
         assert_eq!(
-            data_dir_from_database_url("sqlite:///var/lib/retro-hub/retro-hub.db?mode=rwc"),
-            PathBuf::from("/var/lib/retro-hub")
+            request_origin(&origin),
+            "https://homeserver.tail2d81db.ts.net"
         );
-        assert_eq!(
-            data_dir_from_database_url("sqlite://retro-hub.db?mode=rwc"),
-            PathBuf::from(".")
+        let host = hdrs_with(&[("host", "192.0.2.10:8080")]);
+        assert_eq!(request_origin(&host), "192.0.2.10:8080");
+        assert_eq!(request_origin(&HeaderMap::new()), "unknown");
+        let line = auth_event_line("login_failed", &origin, "caio", 1234);
+        assert!(line.contains("time_unix=1234"), "{line}");
+        assert!(
+            line.contains("origin=\"https://homeserver.tail2d81db.ts.net\""),
+            "{line}"
         );
-        assert_eq!(
-            data_dir_from_database_url("sqlite::memory:"),
-            PathBuf::from(".")
-        );
-        assert_eq!(
-            setup_code_path(Path::new("/data")),
-            PathBuf::from("/data/admin-setup-code")
-        );
+        assert!(line.contains("username=\"caio\""), "{line}");
+    }
+
+    #[test]
+    fn localhost_dot_is_allowed() {
         let hosts = loopback_hosts();
         assert!(hosts.iter().any(|h| h == "localhost."));
         assert_eq!(host_name("localhost.:3000"), "localhost.");
@@ -1463,6 +1699,7 @@ mod tests {
             .unwrap()
             .contains("default-src 'self'"));
         assert!(body.contains("auth.signIn"), "auth strings ship in i18n.js");
+        assert!(body.contains("auth.username"), "username strings ship");
         for uri in ["/admin/login", "/admin/setup"] {
             let (st, _, _) = call(&app, Method::GET, uri, &[("host", "evil.example")], "").await;
             assert_eq!(st, SC::FORBIDDEN, "evil host on {uri}");
@@ -1480,47 +1717,20 @@ mod tests {
             );
             assert!(body.contains("/admin/i18n.js"), "{uri} loads i18n.js");
             assert!(!body.contains("<script>"), "{uri} has no inline script");
+            assert!(
+                !body.to_ascii_lowercase().contains("setup code"),
+                "{uri} has no setup code field"
+            );
             let (st, _, _) = call(&app, Method::GET, uri, &[("host", "localhost.:3000")], "").await;
             assert_eq!(st, SC::OK, "trailing-dot localhost on {uri}");
         }
+        let (_, _, setup_body) = call(&app, Method::GET, "/admin/setup", &[], "").await;
+        assert!(setup_body.contains("setup-username"));
+        assert!(setup_body.contains("setup-password-rule"));
+        let (_, _, login_body) = call(&app, Method::GET, "/admin/login", &[], "").await;
+        assert!(login_body.contains("login-username"));
+        assert!(login_body.contains("login-password"));
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// QA blocker on #122: the library dir is read-only to the
-    /// service on the live host, so the setup code must land in
-    /// the writable data dir next to the DB, never under it.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn setup_code_writes_to_data_dir_when_library_is_read_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let pool = test_pool().await;
-        let base = test_root("readonly-lib");
-        let library = base.join("library");
-        let data_dir = base.join("data");
-        std::fs::create_dir_all(&library).expect("library");
-        std::fs::create_dir_all(&data_dir).expect("data dir");
-        std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o555))
-            .expect("chmod library read-only");
-        let path = ensure_setup_code(&pool, &data_dir)
-            .await
-            .expect("setup code must succeed with a read-only library");
-        std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o755))
-            .expect("restore library perms");
-        assert_eq!(path, data_dir.join("admin-setup-code"));
-        assert!(path.is_file(), "code file written under the data dir");
-        assert!(
-            !library.join("admin-setup-code").exists()
-                && !library.join(".retro-hub/admin-setup-code").exists(),
-            "nothing written under the read-only library"
-        );
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "setup code file is owner-only");
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap().trim().len(),
-            12,
-            "generate a real code in the data dir"
-        );
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     fn hdrs_with(pairs: &[(&str, &str)]) -> HeaderMap {
@@ -1596,8 +1806,8 @@ mod tests {
 
     /// Issue #130 (1)+(2): behind Tailscale Serve (loopback
     /// peer, X-Forwarded-Proto: https, Host with :443, Origin
-    /// without) setup, login and logout all pass the Origin
-    /// check and the cookies carry Secure. A direct
+    /// without) registration, login and logout all pass the
+    /// Origin check and the cookies carry Secure. A direct
     /// non-loopback peer forging the same header gets a plain
     /// (non-Secure) cookie (through the LAN socket proxy the
     /// peer is loopback, so a forged header there would only
@@ -1607,28 +1817,23 @@ mod tests {
         let pool = test_pool().await;
         let root = test_root("https");
         let app = test_app(pool.clone(), root.clone());
-        let code_path = ensure_setup_code(&pool, &root).await.expect("setup code");
-        let code = std::fs::read_to_string(&code_path)
-            .unwrap()
-            .trim()
-            .to_string();
         let loopback: std::net::SocketAddr = "127.0.0.1:54321".parse().unwrap();
         let tailnet_hdrs: [(&str, &str); 3] = [
             ("host", "homeserver.tail2d81db.ts.net:443"),
             ("origin", "https://homeserver.tail2d81db.ts.net"),
             ("x-forwarded-proto", "https"),
         ];
-        // Setup over the tailnet origin.
+        // Registration over the tailnet origin.
         let (st, hdrs, body) = call_peer(
             &app,
             Method::POST,
             "/admin/api/setup",
             &tailnet_hdrs,
-            &format!(r#"{{"code":"{code}","password":"long enough password"}}"#),
+            &creds("caio", "long enough password"),
             Some(loopback),
         )
         .await;
-        assert_eq!(st, SC::OK, "setup via https tailnet origin: {body}");
+        assert_eq!(st, SC::OK, "registration via https tailnet origin: {body}");
         let raw = hdrs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
         assert!(raw.contains("; Secure"), "setup cookie Secure: {raw}");
         // Login over the same origin.
@@ -1637,7 +1842,7 @@ mod tests {
             Method::POST,
             "/admin/api/login",
             &tailnet_hdrs,
-            r#"{"password":"long enough password"}"#,
+            &creds("caio", "long enough password"),
             Some(loopback),
         )
         .await;
@@ -1679,7 +1884,7 @@ mod tests {
                 ("origin", "http://127.0.0.1"),
                 ("x-forwarded-proto", "https"),
             ],
-            r#"{"password":"long enough password"}"#,
+            &creds("caio", "long enough password"),
             Some(lan),
         )
         .await;
@@ -1695,7 +1900,7 @@ mod tests {
             Method::POST,
             "/admin/api/login",
             &[("host", "127.0.0.1")],
-            r#"{"password":"long enough password"}"#,
+            &creds("caio", "long enough password"),
             Some(loopback),
         )
         .await;
