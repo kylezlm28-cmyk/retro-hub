@@ -211,7 +211,7 @@ every launch, so hand edits to it do not stick.
 1. Run the `Retro Hub ...-setup.exe` installer.
 2. Open Retro Hub. On first launch the app shows the first-access
    pairing screen (**Connect to your server**):
-   - **Server URL:** `http://127.0.0.1:3000` (default, same PC),
+   - **Server address:** `http://127.0.0.1:3000` (default, same PC),
      or the proxy address from step 1 when the client runs on
      another PC on the home LAN.
    - **Pairing code:** the code from the server console or
@@ -220,17 +220,19 @@ every launch, so hand edits to it do not stick.
      stores the pairing result for you and never shows it, then
      opens the library right away. (Only if the server answers
      that pairing is disabled, because its owner set the override
-     from the environment table, do you use **Advanced sign-in** on
-     the pairing screen instead: open it and type the sign-in value
-     the server owner gave you into **Manual sign-in value**. The
-     value is then stored plain-text in the client's local config
-     file, sent only as an `Authorization: Bearer` header, and never
-     shown back.)
+     from the environment table, choose **Advanced sign-in** on the
+     pairing card instead: the pairing code field turns into
+     **Manual sign-in value**, where you type the value the server
+     owner gave you. The value is then stored plain-text in the
+     client's local config file, sent only as an
+     `Authorization: Bearer` header, and never shown back.)
    - Once paired, Settings > Server shows the paired server and no
      longer asks for a pairing code. To change server or pair again,
-     open Settings > Server > **Advanced**, choose **Re-pair this
-     PC** and confirm in the dialog; this disconnects the current
-     pairing and returns to the pairing screen for a fresh code.
+     open Settings > Server > Advanced and confirm **Re-pair this
+     PC** (opens the pairing screen with the current server
+     prefilled for a new code; the old pairing stays until the new
+     code succeeds) or **Disconnect this PC** (clears the pairing
+     and returns to the first-access screen).
    - **Xenia executable:** leave blank for the automatic download
      (step 3), or type a full path to override it in Settings.
    - **Cache limit (MiB):** default `20480` (~20 GiB); `0` means
@@ -345,18 +347,20 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    clique em **Parear e abrir a biblioteca**: a credencial de
    pareamento é salva sozinha e nunca é mostrada, e a biblioteca
    abre em seguida. Só se o servidor responder que o pareamento
-   está desligado (503) é que você usa **Acesso avançado** na
-   própria tela de pareamento e digita em **Valor de acesso manual**
-   o valor que o dono do servidor passou. Depois de pareado, a
-   aba Server de Settings mostra o servidor pareado e não pede
-   mais código; para trocar de servidor ou parear de novo, use
-   **Avançado** nessa aba, escolha **Parear este PC de novo** e
-   confirme no diálogo (isso desconecta o pareamento atual e volta
-   à tela de pareamento com um código novo). Ajuste o limite do
-   cache em Settings (padrão ~20 GiB; jogos de Xbox 360 têm vários
-   GB). Se algo estiver errado (sem pareamento, servidor desligado,
-   código recusado 401, pareamento bloqueado 429, biblioteca vazia),
-   a tela de erro diz a causa e oferece Retry e Open Settings; siga
+   está desligado (503) é que você usa **Acesso avançado** no
+   próprio cartão de pareamento: o campo do código vira **Valor de
+   acesso manual**, onde você digita o valor que o dono do servidor
+   passou. Depois de pareado, a aba Server de Settings mostra o
+   servidor pareado e não pede mais código; para trocar de servidor
+   ou parear de novo, use **Avançado** nessa aba e confirme **Parear
+   este PC de novo** (abre a tela de pareamento com o servidor já
+   preenchido para um código novo; o pareamento antigo continua até
+   o novo funcionar) ou **Desconectar este PC** (apaga o pareamento
+   e volta à tela de primeiro acesso). Ajuste o limite do cache em
+   Settings (padrão ~20 GiB; jogos de Xbox 360 têm vários GB). Se
+   algo estiver errado (sem pareamento, servidor desligado, código
+   recusado 401, pareamento bloqueado 429, biblioteca vazia), a tela
+   de erro diz a causa e oferece **Retry** e **Open Settings**; siga
    esse texto primeiro.
 6. **Play:** Xbox 360 roda pelo Xenia Canary. SNES e GBA rodam
    pelo RetroArch, mas só se ele já estiver instalado nesta PC

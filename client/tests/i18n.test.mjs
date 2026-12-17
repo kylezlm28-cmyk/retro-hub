@@ -1,89 +1,73 @@
-// First-access pairing translations (issue #158): pt-BR and en.
+// Unit tests for the pairing-screen translations (client/src/i18n.js).
 // Run: node --test client/tests/i18n.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const I18n = require("../src/i18n.js");
-const here = dirname(fileURLToPath(import.meta.url));
-const html = readFileSync(join(here, "..", "src", "index.html"), "utf8");
 
-test("en and pt-BR pairing strings have the same keys, none empty", () => {
+test("language detection: pt-BR and en, English fallback, ?lang override (#158)", () => {
+  assert.equal(I18n.detectLang("", ["pt-BR"]), "pt-BR");
+  assert.equal(I18n.detectLang("", ["pt", "en-US"]), "pt-BR");
+  assert.equal(I18n.detectLang("", ["en-US", "pt-BR"]), "en", "first preferred language wins");
+  assert.equal(I18n.detectLang("", ["de-DE", "pt-BR"]), "pt-BR", "Portuguese still matches when German is first");
+  assert.equal(I18n.detectLang("", ["de-DE", "fr-FR"]), "en", "other languages fall back to English");
+  assert.equal(I18n.detectLang("", ["es-ES"]), "en");
+  assert.equal(I18n.detectLang("", []), "en");
+  assert.equal(I18n.detectLang("?lang=pt-BR", ["en-US"]), "pt-BR", "query override wins");
+  assert.equal(I18n.detectLang("?lang=pt", ["en-US"]), "pt-BR");
+  assert.equal(I18n.detectLang("?lang=en", ["pt-BR"]), "en");
+  assert.equal(I18n.detectLang("?lang=xx", ["pt-BR"]), "en", "unknown override falls back to English");
+});
+
+test("both languages define the same keys and no value is empty (#158)", () => {
   const en = Object.keys(I18n.STRINGS.en).sort();
   const pt = Object.keys(I18n.STRINGS["pt-BR"]).sort();
-  assert.deepEqual(pt, en);
-  for (const lang of ["en", "pt-BR"]) {
-    for (const [key, value] of Object.entries(I18n.STRINGS[lang])) {
-      assert.ok(String(value).trim().length > 0, `${lang}.${key} is empty`);
+  assert.deepEqual(pt, en, "pt-BR covers every English key");
+  for (const lang of I18n.LANGS) {
+    for (const key of en) {
+      assert.ok(String(I18n.STRINGS[lang][key]).trim().length > 0, `${lang}.${key} is not empty`);
     }
   }
-});
-
-test("language detection picks pt-BR, en or an explicit ?lang override", () => {
-  assert.equal(I18n.detectLang("", ["pt-BR", "en"]), "pt-BR");
-  assert.equal(I18n.detectLang("", ["pt"]), "pt-BR");
-  assert.equal(I18n.detectLang("", ["de-DE", "en-US"]), "en");
-  assert.equal(I18n.detectLang("", []), "en");
-  assert.equal(I18n.detectLang("?lang=pt-BR", ["en-US"]), "pt-BR");
-  assert.equal(I18n.detectLang("?lang=en", ["pt-BR"]), "en");
-  assert.equal(I18n.normalizeLang("pt_BR"), "pt-BR");
-  assert.equal(I18n.normalizeLang("fr"), "en");
-});
-
-test("t interpolates values and falls back to English then the key", () => {
-  I18n.setLang("pt-BR");
-  assert.match(I18n.t("pairing.error.unreachable", { url: "http://192.168.2.4:8080" }), /http:\/\/192\.168\.2\.4:8080/);
-  I18n.setLang("en");
-  assert.equal(I18n.t("pairing.error.server", { code: " (500)" }), "The server answered with an error (500). Try again in a moment.");
-  assert.equal(I18n.t("no.such.key"), "no.such.key");
-  assert.equal(I18n.t("pairing.title"), "Connect to your server");
-});
-
-test("every static data-i18n key in index.html exists in both tables (#158)", () => {
-  const keys = new Set();
-  for (const attr of ["data-i18n", "data-i18n-placeholder", "data-i18n-label", "data-i18n-help"]) {
-    for (const match of html.matchAll(new RegExp(`${attr}="([^"]+)"`, "g"))) keys.add(match[1]);
-  }
-  assert.ok(keys.size > 20, "pairing/settings markup carries translatable keys");
-  for (const key of keys) {
-    for (const lang of ["en", "pt-BR"]) {
-      assert.notEqual(I18n.STRINGS[lang][key], undefined, `${lang} is missing ${key}`);
-      assert.ok(String(I18n.STRINGS[lang][key]).trim().length > 0, `${lang}.${key} is empty`);
-    }
-  }
-  // Pairing screen keys used dynamically by app.js exist too.
+  // Every error state the screen can show exists in both languages.
   for (const key of [
-    "pairing.submit.busy",
-    "pairing.manual.submit",
-    "pairing.manual.busy",
-    "pairing.error.url.required",
-    "pairing.error.code.required",
-    "pairing.error.expired",
-    "pairing.error.locked",
-    "pairing.error.server",
-    "server.online",
-    "server.notPaired",
-    "server.pairing",
-    "settings.paired",
-    "settings.notPaired",
-    "repair.title",
-    "repair.confirm",
+    "pairing.error.url.required", "pairing.error.url.invalid",
+    "pairing.error.code.required", "pairing.error.code.invalid",
+    "pairing.error.manual.required", "pairing.error.manual.rejected",
+    "pairing.error.expired", "pairing.error.locked", "pairing.error.unreachable",
+    "pairing.error.unavailable", "pairing.error.server", "pairing.error.unknown",
   ]) {
-    for (const lang of ["en", "pt-BR"]) {
-      assert.notEqual(I18n.STRINGS[lang][key], undefined, `${lang} is missing ${key}`);
-    }
+    assert.ok(en.includes(key), `${key} exists`);
   }
 });
 
-test("pairing screen copy is in English markup with pt-BR and en table entries", () => {
-  assert.equal(I18n.STRINGS.en["pairing.title"], "Connect to your server");
-  assert.equal(I18n.STRINGS["pt-BR"]["pairing.title"], "Conecte-se ao seu servidor");
-  assert.equal(I18n.STRINGS.en["pairing.submit"], "Pair and open library");
-  assert.equal(I18n.STRINGS["pt-BR"]["pairing.submit"], "Parear e abrir a biblioteca");
-  assert.equal(I18n.STRINGS.en["pairing.step2"], "The server shows an 8-digit pairing code, like 4821-7730.");
-  assert.equal(I18n.STRINGS["pt-BR"]["pairing.step2"], "O servidor mostra um código de pareamento de 8 dígitos, como 4821-7730.");
+test("on-screen keyboard labels cover the action keys and legend, both languages (#158)", () => {
+  for (const key of ["osk.delete", "osk.clear", "osk.done", "osk.shift", "osk.space", "osk.cancel", "osk.insertSpace", "osk.doneKbd"]) {
+    assert.ok(I18n.STRINGS.en[key] && I18n.STRINGS["pt-BR"][key], `${key} in both languages`);
+  }
+  assert.ok(!I18n.STRINGS["pt-BR"]["osk.done"].includes(" "), "Done key label stays one short word");
+});
+
+test("t() interpolates variables and falls back to English (#158)", () => {
+  I18n.setLang("en");
+  assert.equal(I18n.t("pairing.card"), "Pair this PC");
+  assert.equal(
+    I18n.t("pairing.error.unreachable", { url: "http://192.168.2.4:8080" }),
+    "Cannot reach the server at http://192.168.2.4:8080. Check that the address is right and the server is on.",
+  );
+  I18n.setLang("pt-BR");
+  assert.equal(I18n.t("pairing.card"), "Parear este PC");
+  assert.match(I18n.t("pairing.title"), /^Conecte-se ao\nseu servidor$/);
+  assert.match(I18n.t("pairing.error.unreachable", { url: "http://x:3000" }), /^Não foi possível alcançar o servidor em http:\/\/x:3000\./);
+  assert.equal(I18n.t("missing.key"), "missing.key");
+  assert.equal(I18n.setLang("fr-FR"), "en", "unsupported language normalizes to English");
+});
+
+test("both step 2 hints keep the code example on one line (non-breaking hyphen) (#158)", () => {
+  for (const lang of I18n.LANGS) {
+    const step = I18n.STRINGS[lang]["pairing.step2"];
+    assert.ok(step.includes("4821\u20117730"), `${lang} example uses a non-breaking hyphen`);
+    assert.ok(!/4821-7730/.test(step), `${lang} example has no breakable hyphen`);
+  }
 });

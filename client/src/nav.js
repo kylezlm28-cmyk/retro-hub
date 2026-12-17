@@ -256,8 +256,8 @@
   }
 
   // First-access pairing helpers (issue #158): pure so the form
-  // rules, the XXXX-XXXX formatting and the error mapping from the
-  // Rust pair_server messages are unit-tested without a DOM.
+  // rules, the XXXX-XXXX formatting and the status/url extraction
+  // from pair_server messages are unit-tested without a DOM.
   //
   // Server address: trimmed, http(s) only, no whitespace, real host.
   // Mirrors config::normalize_server_url plus a URL parse so a bare
@@ -291,23 +291,6 @@
     return digits.length === 8;
   }
 
-  // Maps a pair_server rejection to the screen's error states.
-  // Today Rust returns plain strings (client/src-tauri/src/library.rs
-  // + config.rs); a future structured {kind, message} is understood
-  // too, so the UI keeps working if #158 turns those into ApiError.
-  function pairingErrorKind(err) {
-    const kind = err && typeof err === "object" ? String(err.kind || "") : "";
-    const text = err && typeof err === "object" ? String(err.message || "") : String(err || "");
-    if (kind === "unreachable" || /cannot reach the server/i.test(text)) return "unreachable";
-    if (kind === "unauthorized" || /\(401\)|expired or invalid/i.test(text)) return "expired";
-    if (/\(429\)|too many wrong pairing codes/i.test(text)) return "locked";
-    if (kind === "unavailable" || /\(503\)|pairing is disabled/i.test(text)) return "unavailable";
-    if (/server url must look like/i.test(text)) return "url";
-    if (/pairing code must be 8 digits/i.test(text)) return "code";
-    if (/not found on the server|server answered|pairing failed/i.test(text)) return "server";
-    return "unknown";
-  }
-
   // HTTP status in a pair_server message ("... (404)." / "answered 500"),
   // so the server-error state can say which status came back.
   function pairingErrorStatus(err) {
@@ -333,26 +316,43 @@
       case "token_missing":
         return {
           title: "Connect to your server",
-          text: "Not paired yet. Pair this PC with the server on the pairing screen. " +
+          text: "Not paired yet, pair with the server in Settings. " +
             "The server window shows a one-time pairing code.",
           action: "settings",
         };
       case "unauthorized":
         return {
           title: "Pairing expired or invalid",
-          text: "Pairing expired or invalid. Open Settings, choose Advanced, then Re-pair this PC with a new code.",
+          text: "Pairing expired or invalid, pair again with a new code in Settings.",
           action: "settings",
         };
       case "unavailable":
         return {
           title: "Pairing is disabled on this server",
           text: "Pairing is disabled on this server. " +
-            "If the server owner gave you a sign-in value, use advanced sign-in on the pairing screen.",
+            "Use Advanced sign-in in Settings if the server owner gave you a sign-in value.",
           action: "settings",
         };
       default:
         return null;
     }
+  }
+
+  // Pairing failures (issue #158): pair_server currently rejects
+  // with a message string, so classify it into the states the
+  // first-access form shows (invalid input, unreachable, rejected
+  // code, locked, pairing disabled, unexpected server reply).
+  function pairErrorKind(message) {
+    const text = String(message || "").toLowerCase();
+    if (text.includes("server url must look like")) return "invalid_url";
+    if (text.includes("pairing code must be 8 digits")) return "invalid_code";
+    if (text.includes("too many wrong pairing codes") || text.includes("(429)")) return "rate_limited";
+    if (text.includes("expired or invalid") || text.includes("(401)")) return "unauthorized";
+    if (text.includes("pairing is disabled") || text.includes("(503)")) return "unavailable";
+    if (text.includes("cannot reach the server")) return "unreachable";
+    if (text.includes("cannot read pairing response") || text.includes("without a sign-in value")) return "bad_response";
+    if (text.includes("not found") || text.includes("(404)")) return "not_found";
+    return "server_error";
   }
 
   // Full-screen load-error copy for a paired (or failing) client
@@ -389,7 +389,7 @@
       case "unavailable":
         return screen(
           "Pairing is disabled on this server",
-          "Pairing is disabled on this server. Open Settings > Server > Advanced, choose Re-pair this PC, then use advanced sign-in on the pairing screen if the server owner gave you a sign-in value.",
+          "Pairing is disabled on this server. Open Settings > Server > Advanced, choose Re-pair this PC or Disconnect this PC, then use advanced sign-in on the pairing screen if the server owner gave you a sign-in value.",
           "lock",
           "settings",
         );
@@ -778,15 +778,15 @@
     normalizeUsers,
     clampedUserIndex,
     withUserAdded,
+    loadErrorCopy,
+    pairErrorKind,
+    loadErrorScreen,
     isValidServerUrl,
     formatPairingCode,
     pairingCodeDigits,
     isPairingCodeComplete,
-    pairingErrorKind,
     pairingErrorStatus,
     pairingErrorUrl,
-    loadErrorCopy,
-    loadErrorScreen,
     LAUNCH_STEPS,
     launchStepFor,
     noticeIconFor,

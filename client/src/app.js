@@ -134,6 +134,9 @@ async function mockInvoke(cmd, args) {
     case "get_config":
       return { ...mockConfig };
     case "save_config":
+      if (args.token && previewPairFail === "401") {
+        throw new Error("Pairing expired or invalid, pair again with a new code (401). Restart the server to print a new code, then try again.");
+      }
       if (args.serverUrl) mockConfig.serverUrl = args.serverUrl;
       if (typeof args.xeniaPath === "string") mockConfig.xeniaPath = args.xeniaPath;
       if (typeof args.cacheLimitMb === "number") mockConfig.cacheLimitMb = args.cacheLimitMb;
@@ -189,9 +192,6 @@ async function mockInvoke(cmd, args) {
       }
       mockConfig.xeniaPath = "C:\\Preview\\emulators\\xenia-02d2cb5\\xenia_canary.exe";
       return { ...mockConfig };
-    case "unpair_server":
-      mockConfig.hasToken = false;
-      return { ...mockConfig };
     case "pair_server": {
       await sleep(previewPairFail === "slow" ? 6000 : 120);
       if (previewPairFail === "401") throw new Error("Pairing expired or invalid, pair again with a new code (401). Restart the server to print a new code, then try again.");
@@ -205,6 +205,9 @@ async function mockInvoke(cmd, args) {
       mockConfig.hasToken = true;
       return { ...mockConfig };
     }
+    case "unpair_server":
+      mockConfig.hasToken = false;
+      return { ...mockConfig };
     case "check_for_update":
       return { state: "current", currentVersion: "0.1.0", candidate: null, message: "You're on the latest version (0.1.0)" };
     case "download_update":
@@ -409,8 +412,11 @@ const pairingSubmitLabelEl = document.getElementById("pairing-submit-label");
 const pairingModeToggleEl = document.getElementById("pairing-mode-toggle");
 const pairingBackLegendEl = document.getElementById("pairing-back-legend");
 const rePairConfirmEl = document.getElementById("re-pair-confirm-dialog");
+const rePairTitleEl = document.getElementById("re-pair-title");
+const rePairBodyEl = document.getElementById("re-pair-body");
 const rePairCancelBtn = document.getElementById("re-pair-cancel");
 const rePairConfirmBtn = document.getElementById("re-pair-confirm");
+const rePairConfirmLabelEl = document.getElementById("re-pair-confirm-label");
 const updateCurrentEl = document.getElementById("update-current-version");
 const updateStateEl = document.getElementById("update-state");
 const updateNotesEl = document.getElementById("update-notes");
@@ -783,6 +789,8 @@ let pairingErrorActionKey = "";
 let pairingErrorActionKind = "";
 let rePairConfirmOpen = false;
 let rePairReturnFocus = null;
+let serverAction = "repair"; // "repair" | "disconnect"
+let serverActionBusy = false;
 
 function t(key, vars) {
   return window.RetroI18n ? RetroI18n.t(key, vars || undefined) : key;
@@ -801,6 +809,7 @@ function paintPairingError() {
     pairingErrorDetailEl.textContent = "";
     pairingErrorAction.hidden = true;
     pairingErrorAction.textContent = "";
+    if (pairingModeToggleEl) pairingModeToggleEl.hidden = false;
     return;
   }
   pairingErrorTextEl.textContent = t(pairingErrorKey, pairingErrorVars);
@@ -808,6 +817,10 @@ function paintPairingError() {
   pairingErrorDetailEl.hidden = !pairingErrorDetail;
   pairingErrorAction.textContent = pairingErrorActionKey ? t(pairingErrorActionKey) : "";
   pairingErrorAction.hidden = !pairingErrorActionKey;
+  // When the error carries its own next step (503 -> use advanced
+  // sign-in), that pill replaces the quiet bottom toggle until the
+  // error clears, so there is one target instead of two.
+  if (pairingModeToggleEl) pairingModeToggleEl.hidden = !!pairingErrorActionKey;
   pairingErrorEl.hidden = false;
 }
 
@@ -919,17 +932,17 @@ function pairingFieldError(target, kind) {
 }
 
 function showPairingInvokeError(e) {
-  const kind = RetroNav.pairingErrorKind(e);
   const raw = e && typeof e === "object" ? String(e.message || e) : String(e || "");
+  const kind = RetroNav.pairErrorKind(raw);
   clearPairingError();
   if (kind === "unreachable") {
-    const url = RetroNav.pairingErrorUrl(e) || pairingUrlInput.value.trim();
+    const url = RetroNav.pairingErrorUrl(raw) || pairingUrlInput.value.trim();
     pairingUrlInput.setAttribute("aria-invalid", "true");
     showPairingError("pairing.error.unreachable", { vars: { url } });
     pairingUrlInput.focus();
     return;
   }
-  if (kind === "expired") {
+  if (kind === "unauthorized") {
     const input = pairingMethod === "manual" ? pairingManualInput : pairingCodeInput;
     input.setAttribute("aria-invalid", "true");
     showPairingError(pairingMethod === "manual" ? "pairing.error.manual.rejected" : "pairing.error.expired");
@@ -937,37 +950,38 @@ function showPairingInvokeError(e) {
     input.select();
     return;
   }
-  if (kind === "locked") {
+  if (kind === "rate_limited") {
     pairingCodeInput.setAttribute("aria-invalid", "true");
     showPairingError("pairing.error.locked");
     pairingSubmit.focus();
     return;
   }
   if (kind === "unavailable") {
-    showPairingError("pairing.error.unavailable", { actionKey: "pairing.manual.toggle", actionKind: "manual" });
-    pairingSubmit.focus();
+    showPairingError("pairing.error.unavailable", { actionKey: "pairing.error.use_manual", actionKind: "manual" });
+    pairingErrorAction.focus();
     return;
   }
-  if (kind === "url") {
+  if (kind === "invalid_url") {
     pairingUrlInput.setAttribute("aria-invalid", "true");
     showPairingError("pairing.error.url.invalid");
     pairingUrlInput.focus();
     pairingUrlInput.select();
     return;
   }
-  if (kind === "code") {
+  if (kind === "invalid_code") {
     pairingCodeInput.setAttribute("aria-invalid", "true");
     showPairingError("pairing.error.code.invalid");
     pairingCodeInput.focus();
     return;
   }
-  if (kind === "server") {
-    const status = RetroNav.pairingErrorStatus(raw);
-    showPairingError("pairing.error.server", { vars: { code: status ? " (" + status + ")" : "" } });
+  if (kind === "bad_response") {
+    showPairingError("pairing.error.unknown", { detail: raw });
     pairingSubmit.focus();
     return;
   }
-  showPairingError("pairing.error.unknown", { detail: raw });
+  // not_found / server_error: name the HTTP status when the message has one.
+  const status = RetroNav.pairingErrorStatus(raw);
+  showPairingError("pairing.error.server", { vars: { code: status ? " (" + status + ")" : "" } });
   pairingSubmit.focus();
 }
 
@@ -1042,19 +1056,37 @@ function moveRePairConfirmFocus(dir) {
   if (next >= 0) items[next].focus();
 }
 
-function openRePairConfirm() {
-  if (rePairConfirmOpen || pendingAction) return;
+// One confirm dialog for both secondary Server actions (#158): Re-pair
+// (keeps the current pairing until the new code succeeds) and
+// Disconnect (clears the pairing via unpair_server). Cancel holds the
+// initial focus and nothing changes until the second pill is chosen.
+function paintServerConfirm() {
+  const repair = serverAction === "repair";
+  rePairTitleEl.textContent = t(repair ? "repair.title" : "disconnect.title");
+  rePairBodyEl.textContent = t(repair ? "repair.body" : "disconnect.body");
+  rePairCancelBtn.textContent = t("repair.cancel");
+  rePairConfirmLabelEl.textContent = serverActionBusy
+    ? t("disconnect.busy")
+    : t(repair ? "repair.confirm" : "disconnect.confirm");
+  rePairConfirmBtn.setAttribute("aria-disabled", serverActionBusy ? "true" : "false");
+  rePairConfirmEl.dataset.action = serverAction;
+}
+
+function openServerConfirm(action, trigger) {
+  if (rePairConfirmOpen || pendingAction || serverActionBusy) return;
   pendingBack = false;
   playUiSound("confirm");
-  rePairReturnFocus = field("re-pair");
+  serverAction = action === "disconnect" ? "disconnect" : "repair";
+  rePairReturnFocus = trigger || document.activeElement;
   rePairConfirmOpen = true;
+  paintServerConfirm();
   rePairConfirmEl.hidden = false;
   rise(rePairConfirmEl.firstElementChild, 12, 240);
   rePairCancelBtn.focus();
 }
 
 function closeRePairConfirm(restoreFocus = true) {
-  if (!rePairConfirmOpen) return;
+  if (!rePairConfirmOpen || serverActionBusy) return;
   rePairConfirmOpen = false;
   rePairConfirmEl.hidden = true;
   const target = rePairReturnFocus;
@@ -1062,27 +1094,31 @@ function closeRePairConfirm(restoreFocus = true) {
   if (restoreFocus && target && !target.closest("[hidden]")) target.focus();
 }
 
-async function confirmRePair() {
-  if (pendingAction) return;
-  closeRePairConfirm(false);
-  pendingAction = true;
+async function confirmServerAction() {
+  if (!rePairConfirmOpen || serverActionBusy) return;
+  if (serverAction === "repair") {
+    playUiSound("confirm");
+    closeRePairConfirm(false);
+    openPairing("repair");
+    return;
+  }
+  // Disconnect: Rust clears the stored pairing and keeps the server URL.
+  serverActionBusy = true;
+  paintServerConfirm();
+  rePairConfirmBtn.setAttribute("aria-disabled", "true");
   try {
     const config = await invoke("unpair_server");
-    paired = false;
-    isPaired = false;
-    if (config) {
-      field("server-url").value = config.serverUrl || "";
-      pairingUrlInput.value = config.serverUrl || "";
-      renderMenuConfig(config);
-    }
+    serverActionBusy = false;
+    paired = Boolean(config && config.hasToken);
+    if (config) renderMenuConfig(config);
     setServerState("notPaired");
-    renderGames([]);
-    setEmptyLibrary(false);
-    openPairing("repair");
+    closeRePairConfirm(false);
+    if (config && config.serverUrl) pairingUrlInput.value = config.serverUrl;
+    openPairing("first");
   } catch (e) {
-    menuFeedback("Could not disconnect from the server. Try again.", true);
-  } finally {
-    pendingAction = false;
+    serverActionBusy = false;
+    closeRePairConfirm(false);
+    menuFeedback(String(e || "Could not disconnect. Try again."), true);
   }
 }
 
@@ -1096,6 +1132,7 @@ function applyLanguage() {
   if (stamp) stamp.textContent = t(isPaired ? "settings.paired" : "settings.notPaired");
   syncMenuBackLabel();
   applyPairingText();
+  if (rePairConfirmOpen) paintServerConfirm();
 }
 
 function syncMenuBackLabel() {
@@ -1854,7 +1891,9 @@ function oskRender() {
       btn.type = "button";
       btn.className = "osk-key" + (key.kind === "char" ? "" : " action") +
         (key.grow ? " grow-" + key.grow : "");
-      btn.textContent = oskKeyLabel(key);
+      // Action keys have their own label: the "back" key is labelled Delete.
+      btn.textContent = key.kind === "char" ? oskKeyLabel(key)
+        : t(key.kind === "back" ? "osk.delete" : "osk." + key.kind);
       btn.addEventListener("click", () => {
         osk.row = r;
         osk.col = c;
@@ -3701,10 +3740,15 @@ field("advanced-toggle").addEventListener("click", () => {
   panel.hidden = !panel.hidden;
   field("advanced-toggle").setAttribute("aria-expanded", panel.hidden ? "false" : "true");
 });
-field("re-pair").addEventListener("click", openRePairConfirm);
+field("re-pair").addEventListener("click", () => openServerConfirm("repair", field("re-pair")));
+field("disconnect").addEventListener("click", () => openServerConfirm("disconnect", field("disconnect")));
 field("open-pairing").addEventListener("click", () => { playUiSound("confirm"); openPairing("first"); });
-rePairCancelBtn.addEventListener("click", () => { playUiSound("back"); closeRePairConfirm(); });
-rePairConfirmBtn.addEventListener("click", () => { playUiSound("confirm"); confirmRePair(); });
+rePairCancelBtn.addEventListener("click", () => {
+  if (serverActionBusy) return;
+  playUiSound("back");
+  closeRePairConfirm();
+});
+rePairConfirmBtn.addEventListener("click", () => { void confirmServerAction(); });
 
 // First-access pairing form (#158): live XXXX-XXXX formatting, submit
 // on button or Enter, mode switch for advanced sign-in, optional error
@@ -4192,7 +4236,7 @@ function goBack() {
   // written or uploaded and the game does not launch.
   if (removeConfirmOpen) { playUiSound("back"); closeRemoveConfirm(); return; }
   // B on the re-pair confirm is Cancel: nothing changes (#158).
-  if (rePairConfirmOpen) { playUiSound("back"); closeRePairConfirm(); return; }
+  if (rePairConfirmOpen) { if (!serverActionBusy) { playUiSound("back"); closeRePairConfirm(); } return; }
   if (saveConflictOpen) { void chooseSaveConflict("cancel"); return; }
   if (userPickerOpen) { backUserPicker(); return; }
   if (quickOpen) { playUiSound("back"); closeQuickProfile(); return; }
@@ -4448,8 +4492,7 @@ document.addEventListener("keydown", (event) => {
       if (el && el.tagName === "BUTTON") el.click();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      playUiSound("back");
-      closeRePairConfirm();
+      if (!serverActionBusy) { playUiSound("back"); closeRePairConfirm(); }
     } else if (event.key === "Tab") {
       trapDialog(event, [rePairCancelBtn, rePairConfirmBtn]);
     }
@@ -4681,9 +4724,10 @@ function pollGamepad() {
       // Modal launch view (#94 QA): Menu/Start must not open Settings
       // underneath it while the steps run or the failure waits.
       else if (RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) { /* modal launch view: Menu does nothing */ }
+      else if (isHome(currentScreen)) openQuickProfile();
       // First-access pairing: Menu opens the avatar quick menu (the pad
       // way into Settings). Repair keeps focus on the form; B goes back.
-      else if (isHome(currentScreen) || (currentScreen === "pairing" && !paired)) openQuickProfile();
+      else if (currentScreen === "pairing" && !paired) openQuickProfile();
       else if (currentScreen === "pairing") { /* repair view: no quick menu */ }
       else goHome();
     }

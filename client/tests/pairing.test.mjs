@@ -193,79 +193,114 @@ test("Settings > Server visibility when paired: read-only server + Advanced Re-p
   assert.ok(!pane.includes('data-edit="pair-code"'), "no pairing code row in Settings");
 });
 
-test("Re-pair confirmation clears the pairing via unpair_server before opening the pairing screen (#158)", async () => {
-  const sandbox = {
-    pendingAction: false,
-    paired: true,
-    isPaired: true,
-    closeCalls: 0,
-    closeRePairConfirm: () => { sandbox.closeCalls += 1; },
-    invokeCalls: [],
-    invokeResult: { hasToken: false, serverUrl: "http://192.168.2.4:8080", cacheDir: "/c" },
-    invokeReject: false,
-    invoke: async (cmd, args) => {
-      sandbox.invokeCalls.push([cmd, args]);
-      if (sandbox.invokeReject) throw new Error("unpair failed");
-      return sandbox.invokeResult;
-    },
-    fields: { "server-url": { value: "http://old" } },
-    field: (id) => sandbox.fields[id],
-    pairingUrlInput: { value: "http://old" },
-    rendered: [],
-    renderMenuConfig: (cfg) => { sandbox.rendered.push(cfg); },
-    states: [],
-    setServerState: (state) => { sandbox.states.push(state); },
-    renderedGames: [],
-    renderGames: (games) => { sandbox.renderedGames.push(games); },
-    emptyFlags: [],
-    setEmptyLibrary: (v) => { sandbox.emptyFlags.push(v); },
-    opened: [],
-    openPairing: (view) => { sandbox.opened.push(view); },
-    feedback: [],
-    menuFeedback: (msg, error) => { sandbox.feedback.push([msg, !!error]); },
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(slice("async function confirmRePair() {", "// Applies the current language") + "\nthis.__confirmRePair = confirmRePair;", sandbox);
-  await sandbox.__confirmRePair();
-  assert.deepEqual(sandbox.invokeCalls.map(([cmd]) => cmd), ["unpair_server"], "confirmation disconnects first");
-  assert.equal(sandbox.paired, false);
-  assert.equal(sandbox.isPaired, false);
-  assert.equal(sandbox.fields["server-url"].value, "http://192.168.2.4:8080", "saved server URL stays prefilled");
-  assert.equal(sandbox.pairingUrlInput.value, "http://192.168.2.4:8080");
-  assert.equal(sandbox.rendered.length, 1, "Settings reflects the unpaired state");
-  assert.deepEqual(sandbox.states, ["notPaired"]);
-  assert.equal(sandbox.renderedGames.length, 1, "old library list cleared while unpaired");
-  assert.equal(sandbox.renderedGames[0].length, 0);
-  assert.deepEqual(sandbox.opened, ["repair"], "opens the pairing screen after disconnect");
-  assert.equal(sandbox.pendingAction, false);
-  // A failed unpair keeps the user in Settings with an error message.
-  const fail = {
-    ...sandbox,
-    pendingAction: false,
-    paired: true,
-    isPaired: true,
-    invokeReject: true,
-    invokeCalls: [],
-    opened: [],
-    feedback: [],
-    closeCalls: 0,
-  };
-  fail.invoke = async (cmd, args) => {
-    fail.invokeCalls.push([cmd, args]);
-    throw new Error("unpair failed");
-  };
-  fail.menuFeedback = (msg, error) => { fail.feedback.push([msg, !!error]); };
-  vm.createContext(fail);
-  vm.runInContext(slice("async function confirmRePair() {", "// Applies the current language") + "\nthis.__confirmRePair = confirmRePair;", fail);
-  await fail.__confirmRePair();
-  assert.deepEqual(fail.invokeCalls.map(([cmd]) => cmd), ["unpair_server"]);
-  assert.equal(fail.paired, true, "failed disconnect keeps the current pairing");
-  assert.deepEqual(fail.opened, [], "pairing screen not opened after a failed disconnect");
-  assert.match(fail.feedback.at(-1)[0], /Could not disconnect/);
-  assert.equal(fail.feedback.at(-1)[1], true);
-  assert.equal(fail.pendingAction, false);
+test("Server Advanced actions: Re-pair keeps the token, Disconnect calls unpair_server (#158)", async () => {
+  function rig() {
+    const sandbox = {
+      rePairConfirmOpen: true,
+      serverAction: "repair",
+      serverActionBusy: false,
+      rePairConfirmBtn: { setAttribute() {} },
+      rePairConfirmEl: { dataset: {} },
+      paintServerConfirm: () => {},
+      playUiSound: () => {},
+      closeCalls: 0,
+      closeRePairConfirm: () => {
+        sandbox.closeCalls += 1;
+        sandbox.rePairConfirmOpen = false;
+      },
+      opened: [],
+      openPairing: (view) => { sandbox.opened.push(view); },
+      paired: true,
+      pairingUrlInput: { value: "http://old" },
+      rendered: [],
+      renderMenuConfig: (cfg) => { sandbox.rendered.push(cfg); },
+      states: [],
+      setServerState: (state) => { sandbox.states.push(state); },
+      invokeCalls: [],
+      reject: false,
+      invoke: async (cmd) => {
+        sandbox.invokeCalls.push(cmd);
+        if (sandbox.reject) throw new Error("unpair failed");
+        return { hasToken: false, serverUrl: "http://192.168.2.4:8080", cacheDir: "/c" };
+      },
+      feedback: [],
+      menuFeedback: (msg, error) => { sandbox.feedback.push([msg, !!error]); },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(
+      slice("async function confirmServerAction() {", "// Applies the current language") + "\nthis.__confirm = confirmServerAction;",
+      sandbox,
+    );
+    return sandbox;
+  }
+  // Re-pair: opens the pairing screen in repair mode and keeps the
+  // current pairing until a new code succeeds.
+  const repair = rig();
+  await repair.__confirm();
+  assert.deepEqual(repair.invokeCalls, [], "Re-pair does not call unpair_server");
+  assert.deepEqual(repair.opened, ["repair"], "opens the repair pairing screen");
+  assert.equal(repair.closeCalls, 1);
+  assert.equal(repair.paired, true, "old pairing kept until the new code succeeds");
+  // Disconnect: clears the pairing via Rust, resets Settings and opens
+  // first-access pairing with the saved server URL prefilled.
+  const disconnect = rig();
+  disconnect.serverAction = "disconnect";
+  await disconnect.__confirm();
+  assert.deepEqual(disconnect.invokeCalls, ["unpair_server"], "confirmation disconnects via Rust");
+  assert.equal(disconnect.paired, false);
+  assert.equal(disconnect.rendered.length, 1, "Settings reflects the unpaired state");
+  assert.deepEqual(disconnect.states, ["notPaired"]);
+  assert.equal(disconnect.pairingUrlInput.value, "http://192.168.2.4:8080", "saved server URL prefilled");
+  assert.deepEqual(disconnect.opened, ["first"], "opens first-access pairing after disconnect");
+  assert.equal(disconnect.closeCalls, 1);
+  assert.equal(disconnect.serverActionBusy, false);
+  // Failed disconnect keeps the pairing and reports the error.
+  const failed = rig();
+  failed.serverAction = "disconnect";
+  failed.reject = true;
+  await failed.__confirm();
+  assert.deepEqual(failed.invokeCalls, ["unpair_server"]);
+  assert.equal(failed.paired, true, "failed disconnect keeps the current pairing");
+  assert.deepEqual(failed.opened, [], "pairing screen not opened after a failed disconnect");
+  assert.match(failed.feedback.at(-1)[0], /unpair failed|Could not disconnect/);
+  assert.equal(failed.feedback.at(-1)[1], true);
+  assert.equal(failed.serverActionBusy, false);
+  assert.equal(failed.closeCalls, 1);
+  // Settings carries both secondary actions under Advanced.
+  const pane = html.slice(html.indexOf('data-pane="server"'), html.indexOf('data-pane="storage"'));
+  assert.ok(html.includes('id="re-pair-confirm-dialog"'), "confirmation dialog exists");
+  assert.ok(pane.includes('id="re-pair"'), "Re-pair row exists in Advanced");
+  assert.ok(pane.includes('id="disconnect"'), "Disconnect row exists in Advanced");
+  assert.ok(html.indexOf('id="re-pair"') > html.indexOf('id="advanced-server"'), "Re-pair inside the collapsed Advanced fold");
+  assert.ok(html.indexOf('id="disconnect"') > html.indexOf('id="advanced-server"'), "Disconnect inside the collapsed Advanced fold");
   assert.ok(rustMain.includes("async fn unpair_server"), "Rust unpair command exists");
   assert.ok(rustMain.includes("unpair_server,"), "unpair_server is registered in generate_handler");
+});
+
+test("final pairing polish: 503 action focus, pt-BR breaks, localized OSK, Advanced chevron (#158)", () => {
+  const i18n = readFileSync(join(src, "i18n.js"), "utf8");
+  const css = readFileSync(join(src, "style.css"), "utf8");
+  // 503 unavailable: single localized action ("Use advanced sign-in" /
+  // "Usar acesso avançado"), focus moves to it, bottom toggle hides.
+  assert.ok(js.includes('showPairingError("pairing.error.unavailable", { actionKey: "pairing.error.use_manual", actionKind: "manual" });'), "503 action uses the dedicated label");
+  assert.ok(js.includes("pairingErrorAction.focus();"), "503 focus moves to the error action");
+  assert.ok(js.includes("pairingModeToggleEl.hidden = !!pairingErrorActionKey;"), "bottom toggle hidden while an error action shows");
+  assert.ok(i18n.includes('"pairing.error.use_manual": "Use advanced sign-in"'));
+  assert.ok(i18n.includes('"pairing.error.use_manual": "Usar acesso avançado"'));
+  // pt-BR title no widow + non-breaking hyphen in the code example.
+  assert.ok(i18n.includes('"pairing.title": "Conecte-se ao\\nseu servidor"'), "pt-BR title break");
+  assert.ok(i18n.includes("4821\u20117730") || i18n.includes("4821‑7730"), "non-breaking hyphen in code example");
+  assert.ok(css.includes("white-space: pre-line"), "pairing title respects the line break");
+  // Localized OSK action keys and legend.
+  for (const key of ["osk.delete", "osk.clear", "osk.done", "osk.shift", "osk.space", "osk.cancel", "osk.insertSpace", "osk.doneKbd"]) {
+    assert.ok(i18n.includes(`"${key}":`), `${key} exists`);
+  }
+  assert.ok(i18n.includes('"osk.delete": "Apagar"') && i18n.includes('"osk.done": "Pronto"'), "pt-BR OSK keys");
+  assert.ok(js.includes('key.kind === "back" ? "osk.delete" : "osk." + key.kind'), "OSK renders localized action keys");
+  assert.ok(html.includes('data-i18n="osk.delete"') && html.includes('data-i18n="osk.done"'), "OSK legend localized in markup");
+  // Advanced toggle afforance: chevron flips on aria-expanded.
+  assert.ok(css.includes("#advanced-toggle::after"), "Advanced chevron exists");
+  assert.ok(css.includes('#advanced-toggle[aria-expanded="true"]::after'), "chevron flips when expanded");
 });
 
 test("showLoadError names the cause and wires Retry + Open Settings for every paired failure kind (#158)", () => {
