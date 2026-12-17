@@ -220,6 +220,8 @@ async fn ensure_retroarch(app: &AppHandle, system_id: &str) -> Result<PathBuf, S
 
 /// A GStreamer plugin directory with the audio plugins WebKitGTK needs
 /// for HTML media (`appsink`) and the automatic audio sink (issue #161).
+/// Only Linux builds call the probe; tests exercise it on every platform.
+#[cfg(any(target_os = "linux", test))]
 fn audio_plugin_dir_has_audio(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
@@ -239,6 +241,7 @@ fn audio_plugin_dir_has_audio(dir: &Path) -> bool {
     appsink && autoaudiosink
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn audio_plugins_available_in(dirs: &[PathBuf]) -> bool {
     dirs.iter().any(|dir| audio_plugin_dir_has_audio(dir))
 }
