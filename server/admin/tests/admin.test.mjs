@@ -289,14 +289,16 @@ test("login/setup pages are bilingual via the shared table (#122, #157)", () => 
   assert.equal(pt.t("auth.password"), "Senha");
   assert.equal(en.t("auth.setupHeading"), "Create the admin account");
   assert.equal(pt.t("auth.setupHeading"), "Crie a conta de administrador");
-  assert.equal(en.t("auth.passwordRule"), "At least 12 characters.");
-  assert.equal(pt.t("auth.passwordRule"), "Pelo menos 12 caracteres.");
+  assert.equal(en.t("auth.passwordRule"), "At least 5 characters.");
+  assert.equal(pt.t("auth.passwordRule"), "Pelo menos 5 caracteres.");
+  assert.equal(en.t("auth.passwordStrongerHint"), "A longer password is stronger.");
+  assert.equal(pt.t("auth.passwordStrongerHint"), "Uma senha mais longa é mais forte.");
   assert.equal(en.t("auth.createAccount"), "Create admin account and sign in");
   assert.equal(pt.t("auth.createAccount"), "Criar conta e entrar");
   assert.equal(pt.t("auth.unreachable"), "Não foi possível alcançar o servidor. Ele está em execução?");
   assert.equal(en.t("auth.genericFailure"), "Sign-in failed.");
   assert.equal(pt.t("auth.genericFailure"), "Falha ao entrar.");
-  assert.equal(en.t("auth.errorPasswordShort"), "Password must be at least 12 characters.");
+  assert.equal(en.t("auth.errorPasswordShort"), "Password must be at least 5 characters.");
   assert.equal(pt.t("auth.errorInvalidLogin"), "Usuário ou senha incorretos.");
   // The setup-code flow is gone: no old keys or copy remain.
   assert.equal(en.t("auth.setupCode"), "auth.setupCode");
@@ -331,15 +333,21 @@ test("login/setup pages are bilingual via the shared table (#122, #157)", () => 
   assert.ok(setup.includes('id="setup-username"'), "setup asks for username");
   assert.ok(setup.includes('id="setup-password"'), "setup asks for password");
   assert.ok(
-    setup.includes('minlength="12"') &&
-      setup.includes('aria-describedby="setup-password-rule"') &&
+    setup.includes('minlength="5"') &&
+      setup.includes('aria-describedby="setup-password-rule setup-password-hint"') &&
       setup.includes('id="setup-password-rule"') &&
       setup.includes('data-i18n="auth.passwordRule"'),
-    "setup shows the 12-character rule next to the password field",
+    "setup shows the 5-character rule next to the password field",
   );
   assert.ok(
-    setup.indexOf('id="setup-password"') < setup.indexOf('id="setup-password-rule"'),
-    "rule sits right after the password input",
+    setup.includes('id="setup-password-hint"') &&
+      setup.includes('data-i18n="auth.passwordStrongerHint"'),
+    "setup shows the non-blocking longer-is-stronger hint",
+  );
+  assert.ok(
+    setup.indexOf('id="setup-password"') < setup.indexOf('id="setup-password-rule"') &&
+      setup.indexOf('id="setup-password-rule"') < setup.indexOf('id="setup-password-hint"'),
+    "rule and hint sit right after the password input",
   );
   const auth = readFileSync(join(dir, "..", "auth.js"), "utf8");
   assert.ok(auth.includes("RetroAdminI18n"), "auth.js uses the shared i18n table");

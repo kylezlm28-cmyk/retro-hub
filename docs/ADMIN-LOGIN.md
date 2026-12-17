@@ -21,9 +21,10 @@ so the library data is never open to the network by accident.
    `http://<server-address>:<port>/admin/setup`
    (the same address and port you use for `http://<server-address>:<port>/admin`).
 
-3. Choose a username and a password of at least 12 characters. The
-   minimum length is shown next to the password field. Submitting creates
-   the single admin account and signs you in right away. From then on
+3. Choose a username and a password of at least 5 characters. The
+   minimum length, plus a reminder that a longer password is stronger,
+   is shown next to the password field. Submitting creates the single
+   admin account and signs you in right away. From then on
    `/admin/setup` is closed and redirects to `/admin/login`.
 
 There is no setup code file to read from the server and no server-side
