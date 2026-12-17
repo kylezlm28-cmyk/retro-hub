@@ -255,6 +255,75 @@
     return [...users, added];
   }
 
+  // First-access pairing helpers (issue #158): pure so the form
+  // rules, the XXXX-XXXX formatting and the error mapping from the
+  // Rust pair_server messages are unit-tested without a DOM.
+  //
+  // Server address: trimmed, http(s) only, no whitespace, real host.
+  // Mirrors config::normalize_server_url plus a URL parse so a bare
+  // "http://" is rejected before it reaches the backend.
+  function isValidServerUrl(raw) {
+    const url = String(raw || "").trim();
+    if (!url || /\s/.test(url)) return false;
+    if (!/^https?:\/\//i.test(url)) return false;
+    try {
+      const parsed = new URL(url);
+      return (parsed.protocol === "http:" || parsed.protocol === "https:") && !!parsed.hostname;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Pairing codes are 8 digits, shown as XXXX-XXXX on the server.
+  // The field formats while typing: digits only, hyphen after the
+  // fourth, never longer than 8 digits.
+  function formatPairingCode(raw) {
+    const digits = String(raw || "").replace(/\D/g, "").slice(0, 8);
+    return digits.length > 4 ? digits.slice(0, 4) + "-" + digits.slice(4) : digits;
+  }
+
+  function pairingCodeDigits(raw) {
+    return String(raw || "").replace(/\D/g, "");
+  }
+
+  function isPairingCodeComplete(raw) {
+    const digits = pairingCodeDigits(raw);
+    return digits.length === 8;
+  }
+
+  // Maps a pair_server rejection to the screen's error states.
+  // Today Rust returns plain strings (client/src-tauri/src/library.rs
+  // + config.rs); a future structured {kind, message} is understood
+  // too, so the UI keeps working if #158 turns those into ApiError.
+  function pairingErrorKind(err) {
+    const kind = err && typeof err === "object" ? String(err.kind || "") : "";
+    const text = err && typeof err === "object" ? String(err.message || "") : String(err || "");
+    if (kind === "unreachable" || /cannot reach the server/i.test(text)) return "unreachable";
+    if (kind === "unauthorized" || /\(401\)|expired or invalid/i.test(text)) return "expired";
+    if (/\(429\)|too many wrong pairing codes/i.test(text)) return "locked";
+    if (kind === "unavailable" || /\(503\)|pairing is disabled/i.test(text)) return "unavailable";
+    if (/server url must look like/i.test(text)) return "url";
+    if (/pairing code must be 8 digits/i.test(text)) return "code";
+    if (/not found on the server|server answered|pairing failed/i.test(text)) return "server";
+    return "unknown";
+  }
+
+  // HTTP status in a pair_server message ("... (404)." / "answered 500"),
+  // so the server-error state can say which status came back.
+  function pairingErrorStatus(err) {
+    const text = err && typeof err === "object" ? String(err.message || "") : String(err || "");
+    const match = text.match(/\((\d{3})\)/) || text.match(/answered\s+(\d{3})/i);
+    return match ? match[1] : "";
+  }
+
+  // URL recovered from the Rust "Cannot reach the server at {url}."
+  // message, for the friendly unreachable line.
+  function pairingErrorUrl(err) {
+    const text = err && typeof err === "object" ? String(err.message || "") : String(err || "");
+    const match = text.match(/cannot reach the server at\s+(\S+?)[.?]?(?:\s|$)/i);
+    return match ? match[1].replace(/[.,;]+$/, "") : "";
+  }
+
   // Wording for the library states the user can act on in Settings
   // (not paired, pairing rejected, pairing unavailable). Returns
   // null for states app.js already phrases itself (unreachable,
@@ -264,21 +333,21 @@
       case "token_missing":
         return {
           title: "Connect to your server",
-          text: "Not paired yet, pair with the server in Settings. " +
+          text: "Not paired yet. Pair this PC with the server on the pairing screen. " +
             "The server window shows a one-time pairing code.",
           action: "settings",
         };
       case "unauthorized":
         return {
           title: "Pairing expired or invalid",
-          text: "Pairing expired or invalid, pair again with a new code in Settings.",
+          text: "Pairing expired or invalid. Open Settings, choose Advanced, then Re-pair this PC with a new code.",
           action: "settings",
         };
       case "unavailable":
         return {
           title: "Pairing is disabled on this server",
           text: "Pairing is disabled on this server. " +
-            "Use Advanced sign-in in Settings if the server owner gave you a sign-in value.",
+            "If the server owner gave you a sign-in value, use advanced sign-in on the pairing screen.",
           action: "settings",
         };
       default:
@@ -726,6 +795,13 @@
     normalizeUsers,
     clampedUserIndex,
     withUserAdded,
+    isValidServerUrl,
+    formatPairingCode,
+    pairingCodeDigits,
+    isPairingCodeComplete,
+    pairingErrorKind,
+    pairingErrorStatus,
+    pairingErrorUrl,
     loadErrorCopy,
     pairErrorKind,
     loadErrorScreen,

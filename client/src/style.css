@@ -2479,3 +2479,259 @@ button.menu-row:focus .row-value { color: #344940; }
   background: var(--s2); font-weight: 600;
 }
 #options-saves-view #saves-back:focus { outline: calc(var(--u) * 4) solid #ffffff; outline-offset: calc(var(--u) * 4); background: var(--s2); color: #ffffff; }
+
+/* ---------- First-access pairing (issue #158) ----------
+   The unpaired client opens on this screen instead of the old
+   notice + "Open Settings" detour. Server-room palette (same room
+   as Settings > Server), two columns: where to find the code on
+   the left, the pairing card on the right. One clear focus ring
+   (3u white, like the OSK keys) and one primary action. */
+#screen-pairing { color: var(--ink); }
+.pairing-layout {
+  position: absolute;
+  left: calc(96 * var(--u));
+  right: calc(96 * var(--u));
+  top: calc(172 * var(--u));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(880 * var(--u));
+  column-gap: calc(96 * var(--u));
+  align-items: start;
+}
+.pairing-copy { padding-top: calc(10 * var(--u)); min-width: 0; }
+.pairing-mark { width: calc(72 * var(--u)); height: calc(72 * var(--u)); margin-bottom: calc(30 * var(--u)); color: #ffffff; }
+.pairing-mark svg { display: block; width: 100%; height: 100%; }
+#pairing-title {
+  margin: 0;
+  font-size: calc(64 * var(--u));
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  white-space: pre-line;
+}
+.pairing-steps {
+  list-style: none;
+  margin: calc(46 * var(--u)) 0 0;
+  padding: 0;
+  display: grid;
+  gap: calc(24 * var(--u));
+  counter-reset: pstep;
+}
+.pairing-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(22 * var(--u));
+  max-width: calc(640 * var(--u));
+  font-size: calc(30 * var(--u));
+  line-height: 1.32;
+  color: var(--ink-2);
+  counter-increment: pstep;
+}
+.pairing-steps li::before {
+  content: counter(pstep);
+  flex: none;
+  width: calc(48 * var(--u));
+  height: calc(48 * var(--u));
+  margin-top: calc(1 * var(--u));
+  display: grid;
+  place-items: center;
+  border: 2px solid rgb(255 255 255 / .82);
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: calc(28 * var(--u));
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.pairing-card {
+  box-sizing: border-box;
+  width: 100%;
+  padding: calc(36 * var(--u)) calc(38 * var(--u)) calc(28 * var(--u));
+  background: var(--menu-surface);
+  border: 1px solid var(--menu-edge);
+  border-radius: calc(18 * var(--u));
+}
+#pairing-card-title {
+  margin: 0 0 calc(26 * var(--u));
+  font-size: calc(40 * var(--u));
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+.pair-field { display: grid; gap: calc(12 * var(--u)); margin-bottom: calc(22 * var(--u)); }
+.pair-field label { font-size: calc(24 * var(--u)); font-weight: 600; color: #ffffff; }
+.pair-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(76 * var(--u));
+  padding: 0 calc(24 * var(--u));
+  font-family: inherit;
+  font-size: calc(30 * var(--u));
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--menu-room);
+  border: 1px solid var(--menu-edge);
+  border-radius: calc(12 * var(--u));
+  outline: none;
+}
+.pair-input::placeholder { color: rgb(255 255 255 / .58); font-weight: 500; opacity: 1; }
+.pair-input:focus {
+  background: #1d363e;
+  border-color: #ffffff;
+  outline: calc(var(--u) * 3) solid #ffffff;
+  outline-offset: calc(var(--u) * 3);
+}
+.pair-input[aria-invalid="true"] { border-color: #f18b85; }
+.pair-input[readonly] { cursor: default; opacity: .78; }
+.pair-code-input { letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.pair-hint { margin: 0; font-size: calc(24 * var(--u)); line-height: 1.3; color: var(--menu-muted); }
+
+.pairing-error {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(14 * var(--u));
+  margin: calc(2 * var(--u)) 0 calc(22 * var(--u));
+  padding: calc(16 * var(--u)) calc(20 * var(--u));
+  background: rgb(0 0 0 / .3);
+  border: 1px solid rgb(241 139 133 / .7);
+  border-radius: calc(12 * var(--u));
+  color: #ffd2ce;
+}
+.pairing-error-icon { flex: none; width: calc(28 * var(--u)); height: calc(28 * var(--u)); margin-top: calc(2 * var(--u)); color: #f18b85; }
+.pairing-error-copy { display: grid; gap: calc(8 * var(--u)); justify-items: start; min-width: 0; }
+.pairing-error p { margin: 0; font-size: calc(24 * var(--u)); font-weight: 600; line-height: 1.35; }
+.pairing-error #pairing-error-detail { font-weight: 400; color: var(--menu-muted); overflow-wrap: anywhere; }
+.pairing-error-action {
+  min-height: calc(48 * var(--u));
+  margin-top: calc(2 * var(--u));
+  padding: 0 calc(18 * var(--u));
+  font-family: inherit;
+  font-size: calc(24 * var(--u));
+  font-weight: 600;
+  color: #ffffff;
+  background: transparent;
+  border: 1px solid rgb(255 255 255 / .62);
+  border-radius: calc(12 * var(--u));
+  cursor: pointer;
+}
+.pairing-error-action:focus {
+  background: #ffffff;
+  color: var(--menu-focus-ink);
+  border-color: #ffffff;
+  outline: calc(var(--u) * 3) solid #ffffff;
+  outline-offset: calc(var(--u) * 2);
+}
+
+.pairing-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(14 * var(--u));
+  width: 100%;
+  height: calc(68 * var(--u));
+  margin-top: calc(6 * var(--u));
+  padding: 0 calc(24 * var(--u));
+  font-family: inherit;
+  font-size: calc(30 * var(--u));
+  font-weight: 650;
+  color: #ffffff;
+  background: var(--menu-room);
+  border: 2px solid #a7bcc1;
+  border-radius: calc(14 * var(--u));
+  cursor: pointer;
+}
+.pairing-submit:hover { background: var(--menu-row); }
+.pairing-submit:focus {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: var(--menu-focus-ink);
+  outline: calc(var(--u) * 3) solid #ffffff;
+  outline-offset: calc(var(--u) * 3);
+}
+.pairing-submit[aria-disabled="true"] { cursor: progress; }
+.pairing-submit[aria-disabled="true"]:not(:focus) { background: var(--menu-room); border-color: var(--menu-edge); color: #ffffff; opacity: .82; }
+.pairing-spinner {
+  display: none;
+  width: calc(22 * var(--u));
+  height: calc(22 * var(--u));
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: calc(3 * var(--u)) solid rgb(255 255 255 / .34);
+  border-top-color: #ffffff;
+}
+.pairing-submit[data-busy="true"] .pairing-spinner { display: block; animation: pairing-spin 800ms linear infinite; }
+.pairing-submit[data-busy="true"]:focus .pairing-spinner { border-color: rgb(16 32 31 / .25); border-top-color: #10201f; }
+@keyframes pairing-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .pairing-submit[data-busy="true"] .pairing-spinner { animation: none; }
+}
+.pairing-mode-toggle {
+  display: block;
+  margin: calc(18 * var(--u)) auto 0;
+  min-height: calc(44 * var(--u));
+  padding: 0 calc(12 * var(--u));
+  font-size: calc(24 * var(--u));
+  border-radius: calc(8 * var(--u));
+}
+.pairing-mode-toggle:focus { color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 2); }
+.pairing-mode-toggle[aria-disabled="true"] { opacity: .55; cursor: default; }
+.pairing-legend {
+  position: absolute;
+  left: calc(96 * var(--u));
+  bottom: calc(42 * var(--u));
+  gap: calc(40 * var(--u));
+  color: #ffffff;
+}
+body:has(#osk:not([hidden])) #pairing-legend { visibility: hidden; }
+@media (forced-colors: active) {
+  .pair-input:focus, .pairing-submit:focus, .pairing-mode-toggle:focus, .pairing-error-action:focus { outline: 2px solid Highlight; }
+}
+
+/* Top-bar server indicator while a pair request is in flight. */
+.server-indicator[data-state="pairing"] { color: #f4c572; }
+.server-indicator[data-state="pairing"]::before {
+  content: "";
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  border: calc(2 * var(--u)) solid rgb(244 197 114 / .32);
+  border-top-color: #f4c572;
+  border-radius: 50%;
+  animation: server-connecting 860ms linear infinite;
+}
+.server-indicator[data-state="pairing"] .server-header-icon { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .server-indicator[data-state="pairing"]::before { animation: none; }
+}
+
+/* Settings > Server: paired state (read-only address + Advanced fold)
+   and the small unpaired pointer back to the pairing screen. */
+#server-advanced { margin-top: calc(14 * var(--u)); }
+#advanced-server .menu-rows { margin-top: calc(10 * var(--u)); }
+.menu-pane[data-pane="server"]:has(#advanced-server:not([hidden])) .pane-note { display: none; }
+#server-paired-address { cursor: default; }
+
+/* Re-pair confirmation: same pills and card as the remove/install
+   confirmations; Cancel holds the focus until moved. */
+#re-pair-confirm-dialog .options-panel {
+  width: calc(var(--u) * 820);
+  padding: calc(var(--u) * 44);
+  border: 1px solid var(--edge);
+  border-radius: calc(var(--u) * 23);
+  background: var(--s3);
+}
+#re-pair-confirm-dialog h2 { margin: 0 0 calc(var(--u) * 16); font-size: calc(var(--u) * 40); font-weight: 700; letter-spacing: -.02em; line-height: 1.14; }
+#re-pair-confirm-dialog .options-sub { font-size: calc(var(--u) * 30); line-height: 1.45; color: var(--ink-2); margin: 0 0 calc(var(--u) * 40); }
+#re-pair-confirm-dialog .options-rows { display: flex; gap: calc(var(--u) * 20); }
+#re-pair-confirm-dialog .option-row {
+  width: auto; min-height: calc(var(--u) * 76); height: calc(var(--u) * 76);
+  padding: 0 calc(var(--u) * 44); justify-content: center;
+  border: 1px solid var(--edge); border-radius: calc(var(--u) * 38);
+  background: var(--s2); color: #ffffff; font-size: calc(var(--u) * 30); font-weight: 600;
+}
+#re-pair-confirm-dialog .option-row:focus { background: var(--s2); color: #ffffff; outline: calc(var(--u) * 4) solid #ffffff; outline-offset: calc(var(--u) * 4); }
+#re-pair-confirm-dialog #re-pair-cancel { border-color: var(--ink-2); }
+#re-pair-confirm-dialog #re-pair-cancel:focus { background: #ffffff; border-color: #ffffff; color: var(--s1); }
+#re-pair-confirm-dialog .console-legend {
+  margin: calc(var(--u) * 14) 0 0; padding-top: calc(var(--u) * 16);
+  border-top: 1px solid var(--edge); justify-content: center; color: #ffffff; font-size: calc(var(--u) * 28);
+}
