@@ -3,19 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n-title="auth.title.setup">Set up admin password - Retro Hub</title>
+<title data-i18n-title="auth.title.setup">Create admin account - Retro Hub</title>
 <link rel="stylesheet" href="/admin/style.css">
 </head>
 <body>
 <main class="auth-page">
-  <h1 data-i18n="auth.setupHeading">Set the admin password</h1>
-  <p class="auth-hint" data-i18n="auth.setupHint">The server wrote a one-time setup code to a private file on the server PC (the server window prints its path). Enter that code and choose a password of at least 12 characters. The code works once and expires after 15 minutes.</p>
+  <h1 data-i18n="auth.setupHeading">Create the admin account</h1>
+  <p class="auth-hint" data-i18n="auth.setupHint">Choose a username and a password of at least 12 characters. This is the only admin account on this server. After you create it, this page closes and you sign in with it.</p>
   <form id="setup-form" class="auth-form" autocomplete="off">
-    <label for="setup-code" data-i18n="auth.setupCode">Setup code</label>
-    <input id="setup-code" type="text" autocomplete="off" required>
-    <label for="setup-password" data-i18n="auth.newPassword">New admin password</label>
-    <input id="setup-password" type="password" required>
-    <button type="submit" data-i18n="auth.setPassword">Set password and sign in</button>
+    <label for="setup-username" data-i18n="auth.username">Username</label>
+    <input id="setup-username" type="text" autocomplete="username" maxlength="64" required>
+    <label for="setup-password" data-i18n="auth.newPassword">Password</label>
+    <input id="setup-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required aria-describedby="setup-password-rule">
+    <p class="auth-rule" id="setup-password-rule" data-i18n="auth.passwordRule">At least 12 characters.</p>
+    <button type="submit" data-i18n="auth.createAccount">Create admin account and sign in</button>
     <p class="auth-error" id="auth-error" role="alert" hidden></p>
   </form>
 </main>

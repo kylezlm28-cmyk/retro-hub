@@ -95,6 +95,31 @@ http://127.0.0.1:3000`. Quick check in another PowerShell:
 `Invoke-RestMethod http://127.0.0.1:3000/health` should answer
 `status: ok`.
 
+### Web admin (optional)
+
+The read-only admin UI is at `http://127.0.0.1:3000/admin`. On the
+first access it opens `/admin/setup` and asks you to create the single
+admin account: choose a username and a password of at least 12
+characters (the rule is shown next to the password field). There is no
+setup code to read from the server; submitting creates the account,
+signs you in, and closes `/admin/setup`. Later visits use
+`/admin/login` with the same username and password. A host outside the
+allowed admin hosts list (`RETRO_HUB_ADMIN_HOSTS`) cannot open the
+admin or register.
+
+If you forget the username or password, run the server binary with the
+`clear-admin-account` command against the existing database, for
+example on the test build:
+
+```powershell
+.\retro-hub-server.exe clear-admin-account
+```
+
+It clears the admin account and all sessions (it refuses to create a
+new database), then you can register again from an allowed host at
+`/admin/setup`. See [ADMIN-LOGIN.md](ADMIN-LOGIN.md) for the full
+guide, the LAN proxy address setting and labels.
+
 ### Server address and home LAN
 
 The server listens only on loopback (127.0.0.1, not
@@ -337,6 +362,17 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    o título de cada jogo que ainda precisa de informações é
    enviado ao wikidata.org; a busca roda em segundo plano e nada
    trava por causa dela.
+8. **Admin web (opcional):** em `http://127.0.0.1:3000/admin`, no
+   primeiro acesso, crie a única conta de administrador com um
+   usuário e uma senha de pelo menos 12 caracteres (a regra aparece
+   ao lado do campo de senha). Não há código de configuração para
+   ler no servidor: ao enviar, a conta é criada, você entra e
+   `/admin/setup` fecha. Depois use `/admin/login` com o mesmo
+   usuário e senha. Se esquecer usuário ou senha, rode
+   `.\retro-hub-server.exe clear-admin-account` (limpa a conta e as
+   sessões no banco existente, sem criar um novo) e registre de novo
+   em `/admin/setup`. Só hosts da lista `RETRO_HUB_ADMIN_HOSTS`
+   alcançam o admin; veja `docs/ADMIN-LOGIN.md`.
 
 Limites desta primeira versão: o servidor escuta só em loopback
 (127.0.0.1, não configurável), então cliente e servidor na
