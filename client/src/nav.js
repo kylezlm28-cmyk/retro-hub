@@ -355,23 +355,6 @@
     }
   }
 
-  // Pairing failures (issue #158): pair_server currently rejects
-  // with a message string, so classify it into the states the
-  // first-access form shows (invalid input, unreachable, rejected
-  // code, locked, pairing disabled, unexpected server reply).
-  function pairErrorKind(message) {
-    const text = String(message || "").toLowerCase();
-    if (text.includes("server url must look like")) return "invalid_url";
-    if (text.includes("pairing code must be 8 digits")) return "invalid_code";
-    if (text.includes("too many wrong pairing codes") || text.includes("(429)")) return "rate_limited";
-    if (text.includes("expired or invalid") || text.includes("(401)")) return "unauthorized";
-    if (text.includes("pairing is disabled") || text.includes("(503)")) return "unavailable";
-    if (text.includes("cannot reach the server")) return "unreachable";
-    if (text.includes("cannot read pairing response") || text.includes("without a sign-in value")) return "bad_response";
-    if (text.includes("not found") || text.includes("(404)")) return "not_found";
-    return "server_error";
-  }
-
   // Full-screen load-error copy for a paired (or failing) client
   // (issue #158): every state names its cause and offers Retry and
   // Settings; login/expired/unavailable prefer Settings because
@@ -399,14 +382,14 @@
       case "unauthorized":
         return screen(
           "Pairing expired or invalid",
-          "The server rejected this PC's pairing. Pair again with a new code in Settings > Server > Advanced.",
+          "The server rejected this PC's pairing. Open Settings > Server > Advanced, choose Re-pair this PC, then pair with a new code.",
           "lock",
           "settings",
         );
       case "unavailable":
         return screen(
           "Pairing is disabled on this server",
-          "Pairing is disabled on this server. Use Advanced sign-in in Settings if the server owner gave you a sign-in value.",
+          "Pairing is disabled on this server. Open Settings > Server > Advanced, choose Re-pair this PC, then use advanced sign-in on the pairing screen if the server owner gave you a sign-in value.",
           "lock",
           "settings",
         );
@@ -803,7 +786,6 @@
     pairingErrorStatus,
     pairingErrorUrl,
     loadErrorCopy,
-    pairErrorKind,
     loadErrorScreen,
     LAUNCH_STEPS,
     launchStepFor,

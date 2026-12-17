@@ -522,7 +522,13 @@ body {
   to { opacity: 0.45; }
 }
 
-/* The one button of a notice (Open Settings, Try again). */
+/* The action buttons of a notice (Retry / Open Settings). */
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 18);
+  align-items: center;
+}
 .notice-btn {
   height: calc(var(--u) * 76);
   padding: 0 calc(var(--u) * 44);
@@ -534,6 +540,17 @@ body {
   font-size: calc(var(--u) * 32);
   font-weight: 600;
   cursor: pointer;
+}
+.notice-btn.secondary {
+  background: transparent;
+  color: #ffffff;
+  border: calc(var(--u) * 2) solid rgba(255, 255, 255, .55);
+}
+.notice-btn.secondary:focus-visible {
+  background: rgba(255, 255, 255, .14);
+  border-color: #ffffff;
+  outline: calc(var(--u) * 3) solid #ffffff;
+  outline-offset: calc(var(--u) * 4);
 }
 
 /* ---------- Systems: a stage ---------- */
@@ -2405,7 +2422,7 @@ button.menu-row:focus .row-value { color: #344940; }
 #notice-steps li { display: flex; align-items: center; gap: calc(var(--u) * 24); font-size: calc(var(--u) * 30); line-height: 1.3; color: var(--ink-2); counter-increment: st; }
 #notice-steps li::before { content: counter(st); flex: none; width: calc(var(--u) * 52); height: calc(var(--u) * 52); border: 2px solid #ffffff; border-radius: 50%; color: #ffffff; display: grid; place-items: center; font-size: calc(var(--u) * 28); font-weight: 700; }
 .notice-legend { position: absolute; left: calc(var(--u) * -96); width: calc(var(--u) * 1920); top: calc(var(--u) * 824); justify-content: center; color: #ffffff; }
-#notice-btn[hidden] ~ .notice-legend { display: none; }
+.notice-actions:not(:has(button:not([hidden]))) + .notice-legend { display: none; }
 
 /* User picker: full sheet, user cards, create form. */
 #user-picker-dialog { place-items: stretch; background: var(--bg); }

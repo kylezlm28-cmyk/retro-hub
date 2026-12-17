@@ -226,19 +226,19 @@ test("musicGain is the volume percentage, or 0 when off", () => {
 test("loadErrorCopy phrases the actionable states in pairing words only", () => {
   assert.deepEqual(RetroNav.loadErrorCopy("token_missing"), {
     title: "Connect to your server",
-    text: "Not paired yet, pair with the server in Settings. " +
+    text: "Not paired yet. Pair this PC with the server on the pairing screen. " +
       "The server window shows a one-time pairing code.",
     action: "settings",
   });
   assert.deepEqual(RetroNav.loadErrorCopy("unauthorized"), {
     title: "Pairing expired or invalid",
-    text: "Pairing expired or invalid, pair again with a new code in Settings.",
+    text: "Pairing expired or invalid. Open Settings, choose Advanced, then Re-pair this PC with a new code.",
     action: "settings",
   });
   assert.deepEqual(RetroNav.loadErrorCopy("unavailable"), {
     title: "Pairing is disabled on this server",
     text: "Pairing is disabled on this server. " +
-      "Use Advanced sign-in in Settings if the server owner gave you a sign-in value.",
+      "If the server owner gave you a sign-in value, use advanced sign-in on the pairing screen.",
     action: "settings",
   });
   // No sign-in-secret wording reaches the screen through any copy.
@@ -252,18 +252,35 @@ test("loadErrorCopy phrases the actionable states in pairing words only", () => 
   assert.equal(RetroNav.loadErrorCopy(null), null);
 });
 
-test("pairErrorKind matches the real pair_server failure messages (#158)", () => {
-  assert.equal(RetroNav.pairErrorKind("server URL must look like http://192.168.1.10:3000"), "invalid_url");
-  assert.equal(RetroNav.pairErrorKind("pairing code must be 8 digits (like the server printed, e.g. 4821-7730)"), "invalid_code");
-  assert.equal(RetroNav.pairErrorKind("Too many wrong pairing codes: the server locked pairing for a few minutes. Wait, then try the code printed by the server."), "rate_limited");
-  assert.equal(RetroNav.pairErrorKind("Pairing expired or invalid, pair again with a new code (401). Restart the server to print a new code, then try again."), "unauthorized");
-  assert.equal(RetroNav.pairErrorKind("Pairing is disabled on this server (503). Use Advanced sign-in in Settings if the server owner gave you a sign-in value."), "unavailable");
-  assert.equal(RetroNav.pairErrorKind("Cannot reach the server at http://192.168.2.4:8080. Is retro-hub-server running?"), "unreachable");
-  assert.equal(RetroNav.pairErrorKind("Pairing failed: not found on the server (404)."), "not_found");
-  assert.equal(RetroNav.pairErrorKind("Pairing failed: server answered 500 Internal Server Error."), "server_error");
-  assert.equal(RetroNav.pairErrorKind("cannot read pairing response: bad json"), "bad_response");
-  assert.equal(RetroNav.pairErrorKind("server answered pairing without a sign-in value"), "bad_response");
-  assert.equal(RetroNav.pairErrorKind("anything else"), "server_error");
+test("pairing form helpers validate URL, format XXXX-XXXX codes and classify errors (#158)", () => {
+  assert.equal(RetroNav.isValidServerUrl("http://192.168.2.4:8080"), true);
+  assert.equal(RetroNav.isValidServerUrl(" https://example.test "), true);
+  assert.equal(RetroNav.isValidServerUrl("http://"), false);
+  assert.equal(RetroNav.isValidServerUrl("192.168.2.4:8080"), false);
+  assert.equal(RetroNav.isValidServerUrl("http://a b:3000"), false);
+  assert.equal(RetroNav.isValidServerUrl(""), false);
+  assert.equal(RetroNav.formatPairingCode("48217730"), "4821-7730");
+  assert.equal(RetroNav.formatPairingCode("4821-7730"), "4821-7730");
+  assert.equal(RetroNav.formatPairingCode("48a2b1"), "4821");
+  assert.equal(RetroNav.formatPairingCode("123456789"), "1234-5678");
+  assert.equal(RetroNav.pairingCodeDigits("4821-7730"), "48217730");
+  assert.equal(RetroNav.isPairingCodeComplete("4821-7730"), true);
+  assert.equal(RetroNav.isPairingCodeComplete("4821"), false);
+  assert.equal(RetroNav.pairingErrorKind("server URL must look like http://192.168.1.10:3000"), "url");
+  assert.equal(RetroNav.pairingErrorKind("pairing code must be 8 digits (like the server printed, e.g. 4821-7730)"), "code");
+  assert.equal(RetroNav.pairingErrorKind("Too many wrong pairing codes: the server locked pairing for a few minutes. Wait, then try the code printed by the server."), "locked");
+  assert.equal(RetroNav.pairingErrorKind("Pairing expired or invalid, pair again with a new code (401). Restart the server to print a new code, then try again."), "expired");
+  assert.equal(RetroNav.pairingErrorKind("Pairing is disabled on this server (503). Use Advanced sign-in in Settings if the server owner gave you a sign-in value."), "unavailable");
+  assert.equal(RetroNav.pairingErrorKind("Cannot reach the server at http://192.168.2.4:8080. Is retro-hub-server running?"), "unreachable");
+  assert.equal(RetroNav.pairingErrorKind("Pairing failed: not found on the server (404)."), "server");
+  assert.equal(RetroNav.pairingErrorKind("Pairing failed: server answered 500 Internal Server Error."), "server");
+  assert.equal(RetroNav.pairingErrorKind("cannot read pairing response: expected value"), "unknown");
+  assert.equal(RetroNav.pairingErrorKind("anything else"), "unknown");
+  assert.equal(RetroNav.pairingErrorStatus("Pairing failed: not found on the server (404)."), "404");
+  assert.equal(RetroNav.pairingErrorStatus("Pairing failed: server answered 500 Internal Server Error."), "500");
+  assert.equal(RetroNav.pairingErrorStatus("boom"), "");
+  assert.equal(RetroNav.pairingErrorUrl("Cannot reach the server at http://192.168.2.4:8080. Is retro-hub-server running?"), "http://192.168.2.4:8080");
+  assert.equal(RetroNav.pairingErrorUrl("boom"), "");
 });
 
 test("loadErrorScreen names the cause and offers Retry + Settings for paired failures (#158)", () => {
@@ -279,6 +296,8 @@ test("loadErrorScreen names the cause and offers Retry + Settings for paired fai
   assert.match(RetroNav.loadErrorScreen("unreachable", "Cannot reach the server at http://x:3000. Is retro-hub-server running?").text, /^Tried http:\/\/x:3000/);
   assert.equal(RetroNav.loadErrorScreen("unauthorized", "").title, "Pairing expired or invalid");
   assert.equal(RetroNav.loadErrorScreen("unauthorized", "").primary, "settings");
+  assert.match(RetroNav.loadErrorScreen("unauthorized", "").text, /Re-pair this PC/);
+  assert.match(RetroNav.loadErrorScreen("unavailable", "").text, /advanced sign-in on the pairing screen/);
   assert.equal(RetroNav.loadErrorScreen("server_error", "Could not load the library: server answered 500.").title, "Server error");
   assert.match(RetroNav.loadErrorScreen("server_error", "Could not load the library: server answered 500.").text, /500/);
   assert.equal(RetroNav.loadErrorScreen("bad_response", "cannot read game list: bad json").title, "Unexpected response from the server");

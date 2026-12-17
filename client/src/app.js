@@ -189,6 +189,9 @@ async function mockInvoke(cmd, args) {
       }
       mockConfig.xeniaPath = "C:\\Preview\\emulators\\xenia-02d2cb5\\xenia_canary.exe";
       return { ...mockConfig };
+    case "unpair_server":
+      mockConfig.hasToken = false;
+      return { ...mockConfig };
     case "pair_server": {
       await sleep(previewPairFail === "slow" ? 6000 : 120);
       if (previewPairFail === "401") throw new Error("Pairing expired or invalid, pair again with a new code (401). Restart the server to print a new code, then try again.");
@@ -324,6 +327,7 @@ const noticeEl = document.getElementById("notice");
 const noticeTitleEl = document.getElementById("notice-title");
 const noticeTextEl = document.getElementById("notice-text");
 const noticeBtn = document.getElementById("notice-btn");
+const noticeSecondaryBtn = document.getElementById("notice-secondary");
 const clockEl = document.getElementById("clock");
 const profileBtn = document.getElementById("profile-btn");
 const quickProfileEl = document.getElementById("quick-profile");
@@ -682,23 +686,29 @@ function setNoticeIcon(kind) {
     svg.toggleAttribute("hidden", svg.dataset.noticeIcon !== wanted);
   });
 }
-function showNotice(title, text, label, action, iconKind) {
+function showNotice(title, text, label, action, iconKind, secondaryLabel = "", secondaryAction = null) {
   setNoticeIcon(iconKind);
   noticeTitleEl.textContent = title;
   noticeTextEl.textContent = text;
   noticeBtn.textContent = label || "";
   noticeBtn.hidden = !label;
   noticeAction = action || null;
+  noticeSecondaryBtn.textContent = secondaryLabel || "";
+  noticeSecondaryBtn.hidden = !secondaryLabel;
+  noticeSecondaryAction = secondaryAction || null;
   noticeActive = true;
   syncNotice();
   // Issue #102 Low 1: notice screens used to leave focus on
   // body, so Tab fell through to the Settings shortcut. Land
-  // focus on the notice button itself when one is showing.
+  // focus on the primary notice button when one is showing.
   if (!noticeEl.hidden && !noticeBtn.hidden) noticeBtn.focus();
 }
+let noticeSecondaryAction = null;
 function clearNotice() {
   const was = noticeActive;
   noticeAction = null;
+  noticeSecondaryAction = null;
+  noticeSecondaryBtn.hidden = true;
   noticeActive = false;
   syncNotice();
   // First entry: the home screen arrives instead of popping in.
@@ -733,14 +743,26 @@ function showLoadError(e) {
   const message = e && typeof e === "object" && e.message ? String(e.message) : String(e);
   // A missing pairing is not a library error: show the pairing screen.
   if (kind === "token_missing") { showNotPaired(); return; }
-  const copy = RetroNav.loadErrorCopy(kind);
-  if (copy) {
-    showNotice(copy.title, copy.text, "Open Settings", openSettings, kind);
-  } else if (kind === "unreachable") {
-    showNotice("Cannot reach the server", message.replace(/^Cannot reach the server at /i, "Tried "), "Try again", refreshGames, "unreachable");
-  } else {
-    showNotice("Could not load the library", message, "Try again", refreshGames, "error");
-  }
+  const screen = RetroNav.loadErrorScreen(kind, message);
+  const retry = kind === "config_error" ? retryStartupLoad : refreshGames;
+  const primaryRetry = screen.primary === "retry";
+  showNotice(
+    screen.title,
+    screen.text,
+    primaryRetry ? "Retry" : "Open Settings",
+    primaryRetry ? retry : openSettings,
+    kind || "error",
+    primaryRetry ? "Open Settings" : "Retry",
+    primaryRetry ? openSettings : retry,
+  );
+}
+
+// Retry after a config read failure: reload settings and, when paired,
+// load the library right away; otherwise show the first-access screen.
+async function retryStartupLoad() {
+  const ok = await loadConfig();
+  if (ok && paired) return refreshGames();
+  return ok;
 }
 
 
@@ -1040,9 +1062,28 @@ function closeRePairConfirm(restoreFocus = true) {
   if (restoreFocus && target && !target.closest("[hidden]")) target.focus();
 }
 
-function confirmRePair() {
+async function confirmRePair() {
+  if (pendingAction) return;
   closeRePairConfirm(false);
-  openPairing("repair");
+  pendingAction = true;
+  try {
+    const config = await invoke("unpair_server");
+    paired = false;
+    isPaired = false;
+    if (config) {
+      field("server-url").value = config.serverUrl || "";
+      pairingUrlInput.value = config.serverUrl || "";
+      renderMenuConfig(config);
+    }
+    setServerState("notPaired");
+    renderGames([]);
+    setEmptyLibrary(false);
+    openPairing("repair");
+  } catch (e) {
+    menuFeedback("Could not disconnect from the server. Try again.", true);
+  } finally {
+    pendingAction = false;
+  }
 }
 
 // Applies the current language to the whole page plus every dynamic
@@ -1086,7 +1127,7 @@ function requireTauri() {
 }
 
 async function loadConfig() {
-  if (!requireTauri()) return;
+  if (!requireTauri()) return false;
   try {
     const cfg = await invoke("get_config");
     paired = !!cfg.hasToken;
@@ -1096,8 +1137,13 @@ async function loadConfig() {
     document.getElementById("cache-limit").value = cfg.cacheLimitMb;
     renderCacheInfo(cfg);
     if (!cfg.hasToken) showNotPaired();
+    return true;
   } catch (e) {
-    showNotice("Could not read settings", String(e), "Open Settings", openSettings);
+    paired = false;
+    isPaired = false;
+    setServerState("notPaired");
+    showLoadError({ kind: "config_error", message: String(e) });
+    return false;
   }
 }
 
@@ -4028,6 +4074,15 @@ function handleDirection(dir) {
     return;
   }
   if (!launchViewEl.hidden) return;
+  // Notice with two actions (Retry / Open Settings, #158): left/right
+  // moves between the buttons; the shelf behind stays put.
+  if (noticeActive && isHome(currentScreen)) {
+    if ((dir === "left" || dir === "right") && !noticeSecondaryBtn.hidden) {
+      playUiSound("move");
+      (document.activeElement === noticeSecondaryBtn ? noticeBtn : noticeSecondaryBtn).focus();
+    }
+    return;
+  }
   if (busy) return;
   if (!isHome(currentScreen)) {
     movePanel(dir);
@@ -4193,7 +4248,8 @@ function playCurrent() {
   if (!launchViewEl.hidden) return;
   playUiSound("confirm");
   if (noticeActive) {
-    if (noticeAction) noticeAction();
+    if (document.activeElement === noticeSecondaryBtn && noticeSecondaryAction) noticeSecondaryAction();
+    else if (noticeAction) noticeAction();
     return;
   }
   if (emptyLibrary && currentScreen === "systems") {
@@ -4440,9 +4496,10 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     // Issue #102 Low 1: while a notice button is showing, Tab
-    // cycles on it instead of opening Settings underneath.
-    if (noticeActive && isHome(currentScreen) && !noticeEl.hidden && !noticeBtn.hidden) {
-      trapDialog(event, [noticeBtn]);
+    // cycles on its buttons instead of opening Settings underneath.
+    const noticeButtons = [noticeBtn, noticeSecondaryBtn].filter((b) => !b.hidden);
+    if (noticeActive && isHome(currentScreen) && !noticeEl.hidden && noticeButtons.length) {
+      trapDialog(event, noticeButtons);
       return;
     }
   }
@@ -4874,6 +4931,12 @@ if (listen) {
 }
 
 noticeBtn.addEventListener("click", playCurrent);
+noticeSecondaryBtn.addEventListener("click", () => {
+  if (noticeActive && noticeSecondaryAction) {
+    playUiSound("confirm");
+    noticeSecondaryAction();
+  }
+});
 launchRetryBtn.addEventListener("click", () => {
   const game = launchGame;
   hideLaunchView();
@@ -4906,8 +4969,8 @@ applyScreen("systems");
 applyLanguage();
 refreshHintMode();
 if (navigator.getGamepads) pollGamepad();
-loadConfig().then(() => {
-  if (paired) refreshGames().then(() => maybeShowUserPickerAtStartup());
+loadConfig().then((ok) => {
+  if (ok && paired) refreshGames().then(() => maybeShowUserPickerAtStartup());
   checkForUpdateAtStartup();
 });
 
