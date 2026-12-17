@@ -133,6 +133,37 @@ first Play. Building the client from source needs Windows, WebView2
 and the Tauri toolchain; `.github/workflows/release.yml` is the
 reference build (it also builds the server exe).
 
+### Linux desktop (AppImage and .deb)
+
+The Linux test build publishes `Retro.Hub_<version>_amd64.AppImage`,
+`Retro.Hub_<version>_amd64.deb`, `retro-hub-server` and
+`SHA256SUMS.txt` (verify with `sha256sum -c SHA256SUMS.txt`). It targets
+64-bit x86_64 glibc desktops (X11 or Wayland).
+
+- **AppImage (recommended portable build):** self-contained. It bundles
+  WebKitGTK 4.1 and matching GStreamer media plugins
+  (`bundleMediaFramework` in `tauri.conf.json`), and its AppRun hook
+  points `GST_PLUGIN_SYSTEM_PATH_1_0` at the bundled plugin directory
+  (`usr/lib/gstreamer-1.0`), so it does not depend on the distribution's
+  GStreamer version or plugin path (Fedora's `/usr/lib64/gstreamer-1.0`
+  plugins are a different ABI from the Ubuntu build libraries). It needs
+  FUSE to self-mount, or run `./Retro.Hub_*.AppImage --appimage-extract-and-run`
+  where FUSE is unavailable. The release workflow extracts every built
+  AppImage and fails if the bundled GStreamer plugins or AppRun hook are
+  missing.
+- **.deb:** uses the system WebKitGTK 4.1 and GStreamer instead of
+  bundling them. On Debian/Ubuntu install
+  `libwebkit2gtk-4.1-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good`
+  (the `.deb` declares its dependencies); Fedora equivalents are
+  `webkit2gtk4.1`, `gstreamer1-plugins-base` and
+  `gstreamer1-plugins-good`.
+- **Audio guard:** at startup Rust tells the UI whether a GStreamer
+  plugin directory with `appsink` and `autoaudiosink` was found
+  (`audioAvailable`). If it is missing, background music and the
+  synthesized interface sounds stay silent and the media elements are
+  never loaded, so a missing GStreamer setup cannot crash the webview
+  or blank the library; the library remains usable.
+
 ## Architecture
 
 ```text

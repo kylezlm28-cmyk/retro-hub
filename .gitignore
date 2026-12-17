@@ -1,5 +1,6 @@
 /target/
 /client/preview-dist/
+/client/src-tauri/gen/
 *.db
 *.db-shm
 *.db-wal
