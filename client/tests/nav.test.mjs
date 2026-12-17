@@ -695,3 +695,39 @@ test("adding a user appends name+color only and refuses duplicates (#79 slice 8)
   assert.equal(RetroNav.withUserAdded(start, "   ", 1, 6), null, "empty name refused");
   assert.equal(RetroNav.withUserAdded(start, "", 1, 6), null);
 });
+
+test("pairing form helpers: URL rule, XXXX-XXXX mask and error extraction (#158)", () => {
+  assert.equal(RetroNav.isValidServerUrl("http://127.0.0.1:3000"), true);
+  assert.equal(RetroNav.isValidServerUrl(" https://retro.example/lan "), true, "trimmed");
+  assert.equal(RetroNav.isValidServerUrl("192.168.2.4:8080"), false, "no scheme");
+  assert.equal(RetroNav.isValidServerUrl("http://"), false, "no host");
+  assert.equal(RetroNav.isValidServerUrl("http://a b:3000"), false, "whitespace");
+  assert.equal(RetroNav.isValidServerUrl("ftp://192.168.2.4"), false, "only http(s)");
+  assert.equal(RetroNav.isValidServerUrl(""), false);
+
+  assert.equal(RetroNav.formatPairingCode("4821"), "4821");
+  assert.equal(RetroNav.formatPairingCode("48217730"), "4821-7730");
+  assert.equal(RetroNav.formatPairingCode("4821-7730"), "4821-7730");
+  assert.equal(RetroNav.formatPairingCode("48 21 77 30"), "4821-7730", "spaces and pasted separators dropped");
+  assert.equal(RetroNav.formatPairingCode("482177309999"), "4821-7730", "never more than 8 digits");
+  assert.equal(RetroNav.formatPairingCode("ab12cd34ef56gh78"), "1234-5678", "letters dropped");
+  assert.equal(RetroNav.formatPairingCode("4821-"), "4821", "backspacing the hyphen keeps 4 digits");
+
+  assert.equal(RetroNav.pairingCodeDigits("4821-7730"), "48217730");
+  assert.equal(RetroNav.isPairingCodeComplete("4821-7730"), true);
+  assert.equal(RetroNav.isPairingCodeComplete("4821"), false);
+
+  assert.equal(
+    RetroNav.pairingErrorStatus("Pairing expired or invalid, pair again with a new code (401)."),
+    "401",
+  );
+  assert.equal(RetroNav.pairingErrorStatus("Pairing failed: server answered 500 Internal Server Error."), "500");
+  assert.equal(RetroNav.pairingErrorStatus("Pairing failed: not found on the server (404)."), "404");
+  assert.equal(RetroNav.pairingErrorStatus("anything else"), "");
+  assert.equal(
+    RetroNav.pairingErrorUrl("Cannot reach the server at http://192.168.2.4:8080. Is retro-hub-server running?"),
+    "http://192.168.2.4:8080",
+  );
+  assert.equal(RetroNav.pairingErrorUrl("Cannot reach the server at http://127.0.0.1:3000"), "http://127.0.0.1:3000");
+  assert.equal(RetroNav.pairingErrorUrl("no url here"), "");
+});

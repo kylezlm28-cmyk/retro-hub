@@ -194,17 +194,19 @@ every launch, so hand edits to it do not stick.
      stores the pairing result for you and never shows it, then
      opens the library right away. (Only if the server answers
      that pairing is disabled, because its owner set the override
-     from the environment table, do you use the collapsed
-     **Advanced sign-in** section in Settings instead: open it and
-     type the sign-in value the server owner gave you into
-     **Manual sign-in**. The value is then stored plain-text in the
+     from the environment table, choose **Advanced sign-in** on the
+     pairing card instead: the pairing code field turns into
+     **Manual sign-in value**, where you type the value the server
+     owner gave you. The value is then stored plain-text in the
      client's local config file, sent only as an
      `Authorization: Bearer` header, and never shown back.)
    - Once paired, Settings > Server shows the paired server and no
      longer asks for a pairing code. To change server or pair again,
-     open Settings > Server > Advanced, choose disconnect/re-pair
-     and confirm; this clears the pairing and returns to the
-     first-access screen for a fresh code.
+     open Settings > Server > Advanced and confirm **Re-pair this
+     PC** (opens the pairing screen with the current server
+     prefilled for a new code; the old pairing stays until the new
+     code succeeds) or **Disconnect this PC** (clears the pairing
+     and returns to the first-access screen).
    - **Xenia executable:** leave blank for the automatic download
      (step 3), or type a full path to override it in Settings.
    - **Cache limit (MiB):** default `20480` (~20 GiB); `0` means
@@ -318,14 +320,16 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    do servidor, e clique em **Pair with server**: a credencial de
    pareamento é salva sozinha e nunca é mostrada, e a biblioteca
    abre em seguida. Só se o servidor responder que o pareamento
-   está desligado (503) é que você abre a seção recolhida
-   **Advanced sign-in** em Settings e digita em **Manual sign-in**
-   o valor que o dono do servidor passou. Depois de pareado, a
-   aba Server de Settings mostra o servidor pareado e não pede
-   mais código; para trocar de servidor ou parear de novo, use o
-   Advanced dessa aba e confirme o disconnect/re-pair (isso apaga o
-   pareamento e volta à tela inicial de pareamento com um código
-   novo). Ajuste o limite do cache em Settings (padrão ~20 GiB;
+   está desligado (503) é que você usa o **Advanced sign-in** no
+   próprio cartão de pareamento: o campo do código vira **Manual
+   sign-in value**, onde você digita o valor que o dono do servidor
+   passou. Depois de pareado, a aba Server de Settings mostra o
+   servidor pareado e não pede mais código; para trocar de servidor
+   ou parear de novo, use o Advanced dessa aba e confirme **Re-pair
+   this PC** (abre a tela de pareamento com o servidor já preenchido
+   para um código novo; o pareamento antigo continua até o novo
+   funcionar) ou **Disconnect this PC** (apaga o pareamento e volta
+   à tela de primeiro acesso). Ajuste o limite do cache em Settings (padrão ~20 GiB;
    jogos de Xbox 360 têm vários GB). Se algo estiver errado (sem
    pareamento, servidor desligado, código recusado 401, pareamento
    bloqueado 429, biblioteca vazia), a tela de erro diz a causa e

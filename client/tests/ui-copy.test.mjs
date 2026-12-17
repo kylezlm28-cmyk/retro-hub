@@ -40,24 +40,77 @@ test("folder-layout instructions live in Settings, not the main view", () => {
   assert.ok(pane.includes("GOD package"), "GOD layout in Settings");
 });
 
-test("Settings leads with Server URL, Pairing code and Pair with server only", () => {
+test("first-access pairing screen owns the pair form; Settings has no pair form (#158)", () => {
+  const screen = html.slice(html.indexOf('id="screen-pairing"'), html.indexOf('id="screen-settings"'));
+  assert.ok(screen.includes('id="pairing-form"'), "pairing form exists");
+  assert.ok(screen.includes('id="pairing-url"'), "server address field");
+  assert.ok(screen.includes('id="pairing-code"') && screen.includes('data-osk="code"') && screen.includes('placeholder="XXXX-XXXX"'), "pairing code field with XXXX-XXXX format");
+  assert.ok(screen.includes('id="pairing-submit"') && screen.includes('type="submit"'), "primary pair action");
+  assert.ok(screen.includes('id="pairing-steps"') && screen.includes('id="pairing-title"'), "where-to-find-the-code steps");
+  assert.ok(screen.includes('id="pairing-manual-field" hidden') && screen.includes('id="pairing-mode-toggle"'), "advanced sign-in starts folded");
+  assert.ok(screen.includes('id="pairing-error" role="alert" hidden'), "error line is announced and starts hidden");
+  assert.ok(screen.includes('id="pairing-back-legend" hidden'), "Back legend only shows in the repair view");
+  assert.ok(screen.includes('id="pairing-legend"'), "pairing legend exists");
+  // Steps for finding the code on the server (English fallback copy).
+  assert.ok(screen.includes("Retro Hub Server window"), "step 1 names the server window");
+  assert.ok(screen.includes("8-digit pairing code"), "step 2 mentions the 8-digit code");
+  assert.ok(!html.includes('id="notice-steps"'), "old notice steps are gone");
+  assert.ok(!js.includes('title === "Connect to your server"'), "notice no longer special-cases pairing");
+  // Settings > Server: paired read-only row, no pair form by default.
   const pane = html.slice(html.indexOf('data-pane="server"'), html.indexOf('data-pane="storage"'));
-  assert.ok(pane.includes("<span>Server URL</span>"), "Server URL row");
-  assert.ok(pane.includes("<span>Pairing code</span>"), "Pairing code row");
-  assert.ok(pane.includes('id="pair">Pair with server</button>'), "Pair with server button");
-  assert.ok(!pane.includes("Server address"), "old label is gone");
+  assert.ok(pane.includes('id="server-paired-address"') && pane.includes('id="server-paired-url"'), "paired server shown read-only");
+  assert.ok(pane.includes('id="open-pairing"'), "unpaired pointer back to the pairing screen");
+  assert.ok(!pane.includes('id="pair"'), "no pair button in Settings");
+  assert.ok(!pane.includes('data-edit="pair-code"'), "no pairing code row in Settings");
+  assert.ok(!pane.includes("<span>Pairing code</span>"), "no pairing code label in Settings");
   assert.ok(!/<span>Token<\/span>|Manual token/i.test(pane), "no normal sign-in-secret row");
-  // The manual entry survives only inside the collapsed Advanced fold.
+  assert.ok(!pane.includes('id="manual-signin"'), "no manual sign-in row in Settings");
+  assert.ok(!/id="pair-code"/.test(html), "pairing code input lives only on the pairing screen");
+  assert.ok(!/id="manual-signin"/.test(html.slice(html.indexOf('id="screen-settings"'), html.indexOf('id="osk"'))), "manual sign-in input not in Settings");
+  // Re-pair/disconnect live behind the collapsed Advanced fold.
   const foldAt = pane.indexOf('id="advanced-toggle"');
-  const pairAt = pane.indexOf('id="pair"');
-  assert.ok(foldAt > pairAt, "Advanced fold sits below Pair with server");
+  const repairAt = pane.indexOf('id="re-pair"');
+  const disconnectAt = pane.indexOf('id="disconnect"');
+  assert.ok(foldAt > 0 && repairAt > foldAt && disconnectAt > repairAt, "Advanced fold sits above Re-pair and Disconnect");
   assert.ok(pane.includes('aria-expanded="false"'), "fold starts closed");
-  assert.ok(pane.includes('<div id="advanced-signin" hidden>'), "fold content hidden by default");
-  assert.ok(pane.includes("<span>Manual sign-in</span>"), "fold row uses sign-in wording");
-  // Its input is empty by default (no value attribute at all).
-  const input = html.match(/<input id="manual-signin"[^>]*>/);
-  assert.ok(input, "manual sign-in input exists for the override mode");
-  assert.ok(!/\bvalue=/.test(input[0]), "manual sign-in input starts empty");
+  assert.ok(pane.includes('id="advanced-server" hidden'), "fold content hidden by default");
+  assert.ok(html.includes('id="re-pair-confirm-dialog"') && html.includes('id="re-pair-cancel"') && html.includes('id="re-pair-confirm"'), "confirmation dialog exists");
+  assert.ok(html.indexOf('id="re-pair-cancel"') < html.indexOf('id="re-pair-confirm"'), "Cancel comes before the destructive confirm");
+});
+
+test("first-access pairing wiring: states, focus, post-pair library load, i18n (#158)", () => {
+  assert.ok(html.includes('<script src="i18n.js"></script>'), "i18n helper loaded");
+  assert.ok(html.includes("data-i18n=\"pairing.title\""), "pairing title is translated");
+  assert.ok(html.includes("data-i18n-placeholder=\"pairing.code.placeholder\""), "placeholder is translated");
+  assert.ok(js.includes('RetroNav.isValidServerUrl(url)'), "URL validated before invoke");
+  assert.ok(js.includes('RetroNav.isPairingCodeComplete(digits)'), "8-digit code validated before invoke");
+  assert.ok(js.includes('RetroNav.formatPairingCode(digits)'), "code sent formatted XXXX-XXXX");
+  assert.ok(js.includes('invoke("pair_server", { serverUrl: url, code:'), "pair goes through the Rust command");
+  assert.ok(js.includes('RetroNav.pairErrorKind(raw)'), "pair errors mapped with the tested helper");
+  assert.ok(js.includes('setServerState("pairing")'), "top bar shows pairing only during the request");
+  assert.ok(js.includes('pairingSubmit.dataset.busy = on ? "true" : "false"'), "loading state wired on the button");
+  assert.ok(js.includes('el.readOnly = on'), "fields lock while pairing");
+  assert.ok(js.includes("async function finishPairing(config)") && js.includes("const ok = await refreshGames();"), "pairing success refreshes the library straight away");
+  assert.ok(js.includes('if (currentScreen === "pairing") {\n    if (pairingBusy) {'), "pairing key handling exists");
+  assert.ok(js.includes("if (el && el.tagName === \"INPUT\") { playUiSound(\"confirm\"); openOsk(el, el); }"), "pad A opens the OSK on pairing fields");
+  assert.ok(js.includes('if (currentScreen === "pairing") {\n    movePairingFocus(dir);'), "pad directions walk the pairing fields");
+  assert.ok(js.includes('input.dataset.labelKey && window.RetroI18n'), "OSK label follows the language");
+  // Settings wiring.
+  assert.ok(js.includes('field("server-paired-rows").hidden = !isPaired;'), "paired rows follow pairing state");
+  assert.ok(js.includes('field("advanced-toggle").addEventListener("click"'), "Advanced fold toggles");
+  assert.ok(js.includes('openServerConfirm("repair"'), "Re-pair goes through the confirm dialog");
+  assert.ok(js.includes('openServerConfirm("disconnect"'), "Disconnect goes through the confirm dialog");
+  assert.ok(js.includes('invoke("unpair_server")'), "Disconnect calls the Rust unpair command");
+  assert.ok(js.includes('openPairing("repair")'), "confirming Re-pair opens the prefilled repair screen");
+  assert.ok(js.includes('rePairCancelBtn.focus()'), "Cancel holds the initial focus in the confirm");
+  assert.ok(js.includes('tok = "pairing"') || js.includes('pairing: ["server.pairing"'), "pairing server state string exists");
+  // CSS: one focus ring, 18u card, reduced-motion spinner off.
+  assert.ok(css.includes('.pair-input:focus {'), "input focus rule");
+  assert.ok(css.includes('outline: calc(var(--u) * 3) solid #ffffff;'), "3u white focus ring");
+  assert.ok(css.includes('.pairing-card {') && css.includes('border-radius: calc(18 * var(--u));'), "18u pairing card");
+  assert.ok(css.includes('.pairing-submit[data-busy="true"] .pairing-spinner'), "busy spinner rule");
+  assert.ok(css.includes('.server-indicator[data-state="pairing"]'), "top-bar pairing state style");
+  assert.ok(css.includes('#re-pair-confirm-dialog .options-panel'), "confirm dialog styled like the other confirms");
 });
 
 test("no visible UI text names a token", () => {
@@ -493,8 +546,8 @@ test("OSK legend: adaptive Done glyphs and the Space keycap (#81, #108)", () => 
   // (commits directly). Pad/mouse keep plain "Done" (button 9
   // / clicking the Done key really does finish); keyboard
   // mode swaps to the truthful finishing description.
-  assert.ok(done.includes('<span class="lbl-done">Done</span>'), "pad/mouse label stays Done");
-  assert.ok(done.includes('<span class="lbl-done-kbd">Finish on Done key</span>'), "keyboard label describes the real finish: Enter presses the focused Done key");
+  assert.ok(done.includes('<span class="lbl-done" data-i18n="osk.done">Done</span>'), "pad/mouse label stays Done (translated, #158)");
+  assert.ok(done.includes('<span class="lbl-done-kbd" data-i18n="osk.doneKbd">Finish on Done key</span>'), "keyboard label describes the real finish: Enter presses the focused Done key");
   assert.ok(done.indexOf("<kbd>Enter</kbd>") < done.indexOf("lbl-done-kbd"), "keyboard label sits with its Enter keycap");
   assert.ok(css.includes('.console-legend .lbl-done-kbd { display: none; }'), "keyboard Done label hidden outside keyboard mode");
   assert.ok(css.includes('body[data-input-mode="keyboard"] .lbl-done-kbd { display: inline; }'), "keyboard Done label shows in keyboard mode");
@@ -723,9 +776,8 @@ test("v3 remaining screens: quick menu, settings sizes, sheets, notices, picker 
   assert.ok(html.includes('id="saves-versions-list"'), "server versions list kept");
   assert.ok(html.includes('id="saves-restore-confirm-btn"'), "restore confirm kept");
   assert.ok(css.includes('#saves-restore-confirm .options-rows { display: flex;'), "restore choices are pills");
-  // Notices: pairing steps and the select legend.
-  assert.ok(html.includes('id="notice-steps"'), "numbered pairing steps exist");
-  assert.ok(js.includes('title === "Connect to your server"'), "steps show only for the pairing notice");
+  // Notices keep their select legend; pairing steps moved to the
+  // pairing screen itself (#158).
   assert.ok(html.includes('id="notice-legend"'), "notice legend exists");
   assert.ok(css.includes('#notice-btn[hidden] ~ .notice-legend { display: none; }'), "legend hides without a notice button");
   assert.ok(css.includes('#notice-title { font-size: calc(var(--u) * 84); }'), "84u notice title");
@@ -741,9 +793,9 @@ test("v3 remaining screens: quick menu, settings sizes, sheets, notices, picker 
   // Server indicator states are distinct (QA #139 Low): Not
   // paired and Access denied never masquerade as offline.
   assert.ok(js.includes('setServerState("notPaired")'), "unpaired shows its own state");
-  assert.ok(js.includes('state === "notPaired" ? "Not paired"'), "Not paired label");
+  assert.ok(js.includes('notPaired: ["server.notPaired", "server.notPaired"]'), "Not paired label (translated, #158)");
   assert.ok(js.includes('e && e.kind === "unauthorized" ? "accessDenied" : "offline"'), "401/403 shows Access denied, not offline");
-  assert.ok(js.includes('state === "accessDenied" ? "Access denied"'), "Access denied label");
+  assert.ok(js.includes('accessDenied: ["server.accessDenied", "server.accessDenied"]'), "Access denied label (translated, #158)");
   assert.ok(css.includes('.server-indicator[data-state="notPaired"]'), "amber dot styling for the new states");
   assert.ok(css.includes('#settings[data-menu-mode="profile"] .profile-bar, #settings .profile-bar { display: none; }'), "top-bar preview bar hidden so it cannot overlap the help line");
 });

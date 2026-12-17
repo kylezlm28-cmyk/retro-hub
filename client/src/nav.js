@@ -255,6 +255,58 @@
     return [...users, added];
   }
 
+  // First-access pairing helpers (issue #158): pure so the form
+  // rules, the XXXX-XXXX formatting and the status/url extraction
+  // from pair_server messages are unit-tested without a DOM.
+  //
+  // Server address: trimmed, http(s) only, no whitespace, real host.
+  // Mirrors config::normalize_server_url plus a URL parse so a bare
+  // "http://" is rejected before it reaches the backend.
+  function isValidServerUrl(raw) {
+    const url = String(raw || "").trim();
+    if (!url || /\s/.test(url)) return false;
+    if (!/^https?:\/\//i.test(url)) return false;
+    try {
+      const parsed = new URL(url);
+      return (parsed.protocol === "http:" || parsed.protocol === "https:") && !!parsed.hostname;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Pairing codes are 8 digits, shown as XXXX-XXXX on the server.
+  // The field formats while typing: digits only, hyphen after the
+  // fourth, never longer than 8 digits.
+  function formatPairingCode(raw) {
+    const digits = String(raw || "").replace(/\D/g, "").slice(0, 8);
+    return digits.length > 4 ? digits.slice(0, 4) + "-" + digits.slice(4) : digits;
+  }
+
+  function pairingCodeDigits(raw) {
+    return String(raw || "").replace(/\D/g, "");
+  }
+
+  function isPairingCodeComplete(raw) {
+    const digits = pairingCodeDigits(raw);
+    return digits.length === 8;
+  }
+
+  // HTTP status in a pair_server message ("... (404)." / "answered 500"),
+  // so the server-error state can say which status came back.
+  function pairingErrorStatus(err) {
+    const text = err && typeof err === "object" ? String(err.message || "") : String(err || "");
+    const match = text.match(/\((\d{3})\)/) || text.match(/answered\s+(\d{3})/i);
+    return match ? match[1] : "";
+  }
+
+  // URL recovered from the Rust "Cannot reach the server at {url}."
+  // message, for the friendly unreachable line.
+  function pairingErrorUrl(err) {
+    const text = err && typeof err === "object" ? String(err.message || "") : String(err || "");
+    const match = text.match(/cannot reach the server at\s+(\S+?)[.?]?(?:\s|$)/i);
+    return match ? match[1].replace(/[.,;]+$/, "") : "";
+  }
+
   // Wording for the library states the user can act on in Settings
   // (not paired, pairing rejected, pairing unavailable). Returns
   // null for states app.js already phrases itself (unreachable,
@@ -729,6 +781,12 @@
     loadErrorCopy,
     pairErrorKind,
     loadErrorScreen,
+    isValidServerUrl,
+    formatPairingCode,
+    pairingCodeDigits,
+    isPairingCodeComplete,
+    pairingErrorStatus,
+    pairingErrorUrl,
     LAUNCH_STEPS,
     launchStepFor,
     noticeIconFor,

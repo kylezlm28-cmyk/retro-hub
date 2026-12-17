@@ -183,13 +183,6 @@
         </div>
         <h2 id="notice-title"></h2>
         <p id="notice-text"></p>
-        <!-- Pairing as three numbered steps (v3 round 8), shown
-             instead of the notice text for the unpaired notice. -->
-        <ol id="notice-steps" hidden>
-          <li>Open the Retro Hub server window on your PC.</li>
-          <li>Find the one-time pairing code it shows.</li>
-          <li>In Settings, enter the server address and the code, then pair.</li>
-        </ol>
         <button id="notice-btn" class="notice-btn" type="button"></button>
         <footer id="notice-legend" class="console-legend notice-legend" aria-label="Controls">
           <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Select</span>
@@ -244,6 +237,63 @@
         </footer>
       </section>
 
+
+      <!-- First-access pairing (issue #158): the unpaired client opens
+           on this screen. It replaces the old notice + Open Settings
+           detour: server address + pairing code (XXXX-XXXX) + pair,
+           with the steps for finding the code on the server. pt-BR and
+           en come from i18n.js; English is the markup fallback. -->
+      <section id="screen-pairing" class="screen" aria-labelledby="pairing-title" hidden>
+        <div class="pairing-layout">
+          <div class="pairing-copy">
+            <div class="pairing-mark" aria-hidden="true">
+              <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18.5a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7-7.1l-1.4 1.4"/><path d="M18 13.5a5 5 0 0 0-7.1 0l-2.8 2.8a5 5 0 0 0 7 7.1l1.4-1.4"/></svg>
+            </div>
+            <h1 id="pairing-title" data-i18n="pairing.title">Connect to your server</h1>
+            <ol class="pairing-steps" id="pairing-steps">
+              <li><span data-i18n="pairing.step1">Open the Retro Hub Server window on the PC that stores your games.</span></li>
+              <li><span data-i18n="pairing.step2">The server shows an 8-digit pairing code, like 4821-7730.</span></li>
+              <li><span data-i18n="pairing.step3">Type the server address and the code here, then pair.</span></li>
+            </ol>
+          </div>
+          <form id="pairing-form" class="pairing-card" novalidate aria-labelledby="pairing-card-title" aria-busy="false">
+            <h2 id="pairing-card-title">Pair this PC</h2>
+            <div class="pair-field" id="pairing-url-field">
+              <label for="pairing-url" data-i18n="pairing.url.label">Server address</label>
+              <input id="pairing-url" class="pair-input" name="server-url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="http://192.168.2.4:8080" data-i18n-placeholder="pairing.url.placeholder" data-label-key="pairing.url.label" aria-describedby="pairing-url-hint pairing-error" />
+              <p class="pair-hint" id="pairing-url-hint" data-i18n="pairing.url.hint">Shown in the server window. Starts with http:// or https://.</p>
+            </div>
+            <div class="pair-field" id="pairing-code-field">
+              <label for="pairing-code" data-i18n="pairing.code.label">Pairing code</label>
+              <input id="pairing-code" class="pair-input pair-code-input" name="pair-code" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" data-i18n-placeholder="pairing.code.placeholder" data-label-key="pairing.code.label" data-osk="code" aria-describedby="pairing-code-hint pairing-error" />
+              <p class="pair-hint" id="pairing-code-hint" data-i18n="pairing.code.hint">8 digits, as shown on the server.</p>
+            </div>
+            <div class="pair-field" id="pairing-manual-field" hidden>
+              <label for="pairing-manual" data-i18n="pairing.manual.label">Manual sign-in value</label>
+              <input id="pairing-manual" class="pair-input" name="manual-signin" type="password" autocomplete="off" spellcheck="false" maxlength="200" placeholder="Value from the server owner" data-i18n-placeholder="pairing.manual.placeholder" data-label-key="pairing.manual.label" aria-describedby="pairing-manual-hint pairing-error" />
+              <p class="pair-hint" id="pairing-manual-hint" data-i18n="pairing.manual.hint">Only if pairing is turned off on this server. Ask the server owner for the value.</p>
+            </div>
+            <div class="pairing-error" id="pairing-error" role="alert" hidden>
+              <svg class="pairing-error-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 5L29 27H3Z"/><path d="M16 13v6M16 22.4h.1"/></svg>
+              <div class="pairing-error-copy">
+                <p id="pairing-error-text"></p>
+                <p id="pairing-error-detail" hidden></p>
+                <button type="button" class="pairing-error-action" id="pairing-error-action" hidden></button>
+              </div>
+            </div>
+            <button type="submit" class="pairing-submit" id="pairing-submit" aria-disabled="false">
+              <span class="pairing-spinner" aria-hidden="true"></span>
+              <span id="pairing-submit-label">Pair and open library</span>
+            </button>
+            <button type="button" class="advanced-toggle pairing-mode-toggle" id="pairing-mode-toggle">Advanced sign-in</button>
+          </form>
+        </div>
+        <footer id="pairing-legend" class="console-legend pairing-legend" aria-label="Controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> <span data-i18n="pairing.legend.select">Select</span></span>
+          <span id="pairing-back-legend" hidden><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> <span data-i18n="pairing.legend.back">Back</span></span>
+        </footer>
+      </section>
+
       <section id="screen-settings" class="screen" aria-labelledby="menu-title" hidden>
         <form id="settings" novalidate>
           <h2 class="menu-title" id="menu-title">Settings</h2>
@@ -272,21 +322,28 @@
           </aside>
           <div class="menu-surface">
             <section class="menu-pane" data-pane="server" aria-labelledby="panel-server">
-              <header class="pane-head"><h3 id="panel-server">Server</h3><span class="status-chip" id="pair-state" role="status"></span></header>
-              <div class="menu-rows">
-                <button type="button" class="menu-row" data-edit="server-url" data-help="Use the URL shown on the server PC."><span>Server URL</span><span class="row-value" data-value="server-url"></span></button>
-                <button type="button" class="menu-row" data-edit="pair-code" data-help="Find the one-time code in the server window."><span>Pairing code</span><span class="row-value" data-value="pair-code"></span></button>
+              <header class="pane-head"><h3 id="panel-server" data-i18n="settings.server.title">Server</h3><span class="status-chip" id="pair-state" role="status"></span></header>
+              <!-- Paired (normal state, issue #158): the server is shown
+                   read-only. Pairing fields live only on the first-access
+                   pairing screen; re-pairing hides behind Advanced and
+                   asks for confirmation before opening that screen. -->
+              <div class="menu-rows" id="server-paired-rows">
+                <div class="menu-row read-only" id="server-paired-address"><span data-i18n="settings.server.address">Server address</span><span class="row-value" id="server-paired-url"></span></div>
               </div>
-              <div class="panel-bottom"><button type="button" class="menu-action primary" id="pair">Pair with server</button></div>
-              <div class="advanced-signin">
-                <button type="button" class="advanced-toggle" id="advanced-toggle" aria-expanded="false" aria-controls="advanced-signin" data-help="Only if pairing is disabled on this server and its owner gave you a sign-in value.">Advanced sign-in</button>
-                <div id="advanced-signin" hidden>
+              <div class="menu-rows" id="server-unpaired-rows" hidden>
+                <button type="button" class="menu-row" data-edit="server-url" data-help="Use the URL shown on the server window." data-i18n-help="settings.server.addressHelp"><span data-i18n="settings.server.address">Server address</span><span class="row-value" data-value="server-url"></span></button>
+                <button type="button" class="menu-row" id="open-pairing" data-help="Go back to the pairing screen." data-i18n-help="settings.server.openPairingHelp"><span data-i18n="settings.server.openPairing">Open pairing</span><span class="row-value" data-i18n="settings.server.openPairingValue">Not connected</span></button>
+              </div>
+              <div class="advanced-signin" id="server-advanced">
+                <button type="button" class="advanced-toggle" id="advanced-toggle" aria-expanded="false" aria-controls="advanced-server" data-i18n="settings.advanced">Advanced</button>
+                <div id="advanced-server" hidden>
                   <div class="menu-rows">
-                    <button type="button" class="menu-row" data-edit="manual-signin" data-help="Only if pairing is disabled on this server. Leave empty to pair normally."><span>Manual sign-in</span><span class="row-value" data-value="manual-signin"></span></button>
+                    <button type="button" class="menu-row" id="re-pair" data-help="Only if you changed servers or lost access. Needs a new pairing code from the server." data-i18n-help="settings.repair.help"><span data-i18n="settings.repair">Re-pair this PC</span><span class="row-value" data-i18n="settings.repair.value">Needs a new code</span></button>
+                    <button type="button" class="menu-row" id="disconnect" data-help="Clears the pairing on this PC and returns to the first-access screen. Games and saves stay on the server." data-i18n-help="settings.disconnect.help"><span data-i18n="settings.disconnect">Disconnect this PC</span><span class="row-value" data-i18n="settings.disconnect.value">Forgets the pairing</span></button>
                   </div>
                 </div>
               </div>
-              <p class="pane-note">On the server PC put games in library\xbox360\MyGame.iso, library\xbox360\MyGame\default.xex or library\xbox360\MyGame.data\Data0000 (GOD package), then restart the server.</p>
+              <p class="pane-note" data-i18n="settings.server.note">On the server PC put games in library\xbox360\MyGame.iso, library\xbox360\MyGame\default.xex or library\xbox360\MyGame.data\Data0000 (GOD package), then restart the server.</p>
             </section>
             <section class="menu-pane" data-pane="storage" aria-labelledby="panel-storage" hidden>
               <header class="pane-head"><h3 id="panel-storage">Emulator and storage</h3></header>
@@ -347,8 +404,6 @@
             <button type="submit" id="menu-save-btn" class="menu-action">Save settings</button>
           </div>
           <input id="server-url" type="url" data-label="Server URL" hidden />
-          <input id="pair-code" type="text" data-label="Pairing code" data-osk="code" maxlength="13" hidden />
-          <input id="manual-signin" type="password" data-label="Manual sign-in" hidden />
           <input id="xenia-path" type="text" data-label="Xenia path" hidden />
           <input id="cache-limit" type="number" data-label="Cache limit (MB)" min="0" step="1" hidden />
           <input id="profile-input" type="text" data-label="Display name" maxlength="16" hidden />
@@ -365,11 +420,11 @@
         <p id="osk-value" aria-live="polite"></p>
         <div id="osk-keys"></div>
         <footer class="console-legend" aria-label="Keyboard controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Select</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Cancel</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="X"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 10.5l12 15m0-15-12 15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Square"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11" y="11" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Backspace</kbd></span> Delete</span>
-          <span id="osk-space-hint" class="legend-item has-mouse"><span class="kbd-hint"><kbd>Space</kbd></span> Insert space</span>
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Menu"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 14.5h12M12 21.5h8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Options"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12.5h12M12 18h12M12 23.5h12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="lbl-done">Done</span><span class="lbl-done-kbd">Finish on Done key</span></span>
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> <span data-i18n="pairing.legend.select">Select</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> <span data-i18n="osk.cancel">Cancel</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="X"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 10.5l12 15m0-15-12 15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Square"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11" y="11" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Backspace</kbd></span> <span data-i18n="osk.delete">Delete</span></span>
+          <span id="osk-space-hint" class="legend-item has-mouse"><span class="kbd-hint"><kbd>Space</kbd></span> <span data-i18n="osk.insertSpace">Insert space</span></span>
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Menu"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 14.5h12M12 21.5h8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Options"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12.5h12M12 18h12M12 23.5h12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="lbl-done" data-i18n="osk.done">Done</span><span class="lbl-done-kbd" data-i18n="osk.doneKbd">Finish on Done key</span></span>
         </footer>
       </div>
     </div>
@@ -486,6 +541,23 @@
         </footer>
       </div>
     </div>
+    <!-- Server action confirmation (issue #158): opened from Settings >
+         Server > Advanced for Re-pair and Disconnect. Cancel holds the
+         initial focus; nothing changes until the second pill is chosen. -->
+    <div id="re-pair-confirm-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="re-pair-title" hidden>
+      <div class="options-panel dialog-panel">
+        <h2 id="re-pair-title">Re-pair this PC?</h2>
+        <p class="options-sub" id="re-pair-body">You will need a new pairing code from the server. Your library and saves stay as they are.</p>
+        <div class="options-rows">
+          <button id="re-pair-cancel" class="option-row" type="button">Cancel</button>
+          <button id="re-pair-confirm" class="option-row" type="button" aria-disabled="false"><span id="re-pair-confirm-label">Re-pair</span></button>
+        </div>
+        <footer class="console-legend" aria-label="Controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        </footer>
+      </div>
+    </div>
     <!-- Update install confirm (issue #35 slice 2): explicit
          confirm, Later focused first; nothing installs silently. -->
     <div id="update-install-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="update-install-title" hidden>
@@ -561,7 +633,8 @@
       </div>
       <input id="user-picker-name" type="text" data-label="User name" maxlength="16" hidden />
     </div>
-        <script src="nav.js"></script>
+    <script src="i18n.js"></script>
+    <script src="nav.js"></script>
     <script src="app.js" defer></script>
   </body>
 </html>
