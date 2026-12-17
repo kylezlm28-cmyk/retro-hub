@@ -97,8 +97,9 @@ The server scans `./library` at startup, creates `retro-hub.db`,
 prints a single-use pairing code, and serves on
 `http://127.0.0.1:3000` (admin UI at
 `http://127.0.0.1:3000/admin`). On first access the admin asks you to
-create the single admin account (username and password of at least 12
-characters) at `/admin/setup` from an allowed admin host; later visits
+create the single admin account (username and password of at least 5
+characters; a longer password is stronger) at `/admin/setup` from an
+allowed admin host; later visits
 sign in at `/admin/login`, and recovery is the `clear-admin-account`
 command. See [ADMIN-LOGIN.md](docs/ADMIN-LOGIN.md). Restart it after
 changing the library folder. On first run it generates its own download

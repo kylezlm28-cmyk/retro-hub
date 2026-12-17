@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 pub const SESSION_TTL_SECS: i64 = 8 * 60 * 60;
-pub const MIN_PASSWORD_LEN: usize = 12;
+pub const MIN_PASSWORD_LEN: usize = 5;
 pub const MAX_PASSWORD_LEN: usize = 128;
 pub const MAX_USERNAME_LEN: usize = 64;
 pub const LOGIN_BODY_LIMIT: usize = 8192;
@@ -1155,8 +1155,8 @@ mod tests {
             !body.to_ascii_lowercase().contains("setup code"),
             "setup code is gone"
         );
-        // Short password rejected, nothing created.
-        let (st, _, body) = register(&app, "caio", "short").await;
+        // Short password (under 5) rejected, nothing created.
+        let (st, _, body) = register(&app, "caio", "four").await;
         assert_eq!(st, SC::BAD_REQUEST);
         assert!(body.contains("password too short"), "{body}");
         assert!(!account_exists(&pool).await);
@@ -1325,22 +1325,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn password_under_12_rejected_and_setup_is_rate_limited() {
+    async fn password_under_5_rejected_and_5_accepted_with_login() {
         let pool = test_pool().await;
         let root = test_root("short");
         let (app, admin) = test_app_admin(pool.clone(), root.clone());
-        let (st, _, body) = register(&app, "caio", "12345678901").await;
-        assert_eq!(st, SC::BAD_REQUEST, "11 chars rejected");
+        let (st, _, body) = register(&app, "caio", "1234").await;
+        assert_eq!(st, SC::BAD_REQUEST, "4 chars rejected");
         assert!(body.contains("password too short"), "{body}");
         assert!(!account_exists(&pool).await);
         // A rejected setup submit counts toward the setup backoff.
-        let (st, hdrs, _) = register(&app, "caio", "123456789012").await;
+        let (st, hdrs, _) = register(&app, "caio", "12345").await;
         assert_eq!(st, SC::TOO_MANY_REQUESTS, "immediate retry blocked");
         assert!(hdrs.get(header::RETRY_AFTER).is_some());
         reset_backoff(&admin);
-        let (st, _, body) = register(&app, "caio", "123456789012").await;
-        assert_eq!(st, SC::OK, "12 chars accepted: {body}");
+        let (st, _, body) = register(&app, "caio", "12345").await;
+        assert_eq!(st, SC::OK, "5 chars accepted: {body}");
         assert!(account_exists(&pool).await);
+        let (st, _, body) = login_req(&app, "caio", "12345").await;
+        assert_eq!(st, SC::OK, "login works with the 5-char password: {body}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

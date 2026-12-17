@@ -99,9 +99,10 @@ http://127.0.0.1:3000`. Quick check in another PowerShell:
 
 The read-only admin UI is at `http://127.0.0.1:3000/admin`. On the
 first access it opens `/admin/setup` and asks you to create the single
-admin account: choose a username and a password of at least 12
-characters (the rule is shown next to the password field). There is no
-setup code to read from the server; submitting creates the account,
+admin account: choose a username and a password of at least 5
+characters (the rule and the longer-is-stronger hint are shown next to
+the password field). There is no setup code to read from the server;
+submitting creates the account,
 signs you in, and closes `/admin/setup`. Later visits use
 `/admin/login` with the same username and password. A host outside the
 allowed admin hosts list (`RETRO_HUB_ADMIN_HOSTS`) cannot open the
@@ -364,8 +365,9 @@ Resumo em PT-BR do mesmo passo a passo. O texto em inglês acima
    trava por causa dela.
 8. **Admin web (opcional):** em `http://127.0.0.1:3000/admin`, no
    primeiro acesso, crie a única conta de administrador com um
-   usuário e uma senha de pelo menos 12 caracteres (a regra aparece
-   ao lado do campo de senha). Não há código de configuração para
+   usuário e uma senha de pelo menos 5 caracteres (a regra e a dica
+   de que uma senha mais longa é mais forte aparecem ao lado do campo
+   de senha). Não há código de configuração para
    ler no servidor: ao enviar, a conta é criada, você entra e
    `/admin/setup` fecha. Depois use `/admin/login` com o mesmo
    usuário e senha. Se esquecer usuário ou senha, rode
