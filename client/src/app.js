@@ -111,6 +111,7 @@ const mockConfig = {
   cacheDir: "C:\\Users\\Preview\\AppData\\Local\\Retro Hub\\cache\\games",
   cacheLimitMb: 20480,
   hasToken: true,
+  audioAvailable: true,
 };
 const mockListeners = {};
 function mockEmit(event, payload) {
@@ -725,6 +726,10 @@ async function loadConfig() {
   try {
     const cfg = await invoke("get_config");
     paired = !!cfg.hasToken;
+    // Issue #161: without GStreamer audio plugins WebKitGTK can crash
+    // its web process on media init; stay silent and keep the UI alive.
+    audioAvailable = cfg.audioAvailable !== false;
+    if (!audioAvailable) disableAudio();
     document.getElementById("server-url").value = cfg.serverUrl;
     document.getElementById("xenia-path").value = cfg.xeniaPath;
     document.getElementById("cache-limit").value = cfg.cacheLimitMb;
@@ -2130,6 +2135,29 @@ let musicTrack = null; // system id loaded on musicActiveEl
 let musicUnlocked = false;
 let musicGameSuspended = false;
 let musicRoom = null; // last home room; Settings keeps playing it
+// Issue #161: false when the Rust config probe says GStreamer audio
+// plugins are missing (e.g. a Linux install without the bundled or
+// system plugins). Music and UI sounds then stay silent instead of
+// making WebKitGTK initialize a missing audio sink and lose its web
+// process (blank window).
+let audioAvailable = true;
+function disableAudio() {
+  audioAvailable = false;
+  musicEls.forEach((el) => {
+    try {
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    } catch (e) { /* media element already unavailable */ }
+  });
+  if (uiAudioCtx) {
+    try { uiAudioCtx.close(); } catch (e) { /* already closed */ }
+    uiAudioCtx = null;
+  }
+}
+musicEls.forEach((el) => {
+  el.addEventListener("error", () => { if (el.getAttribute("src")) disableAudio(); });
+});
 
 function musicSettingsNow() {
   return currentScreen === "settings" ? draftProfile : savedProfile;
@@ -2158,13 +2186,17 @@ function fadeMusicTo(el, target, done) {
 }
 
 function playMusicEl(el) {
+  if (!audioAvailable) return;
   // A rejected play() (autoplay policy, missing file) just stays
   // paused; the next syncMusic() retries when something can change.
-  const pending = el.play();
-  if (pending && pending.catch) pending.catch(() => {});
+  try {
+    const pending = el.play();
+    if (pending && pending.catch) pending.catch(() => {});
+  } catch (e) { /* keep the library interactive */ }
 }
 
 function syncMusic() {
+  if (!audioAvailable) return;
   const room = musicRoomNow();
   if (room) musicRoom = room;
   const gain = RetroNav.musicGain(musicSettingsNow());
@@ -2182,8 +2214,13 @@ function syncMusic() {
   const outgoing = musicActiveEl;
   if (want) {
     const incoming = outgoing === musicEls[0] ? musicEls[1] : musicEls[0];
-    incoming.src = RetroNav.musicTrackFor(want);
-    incoming.volume = 0;
+    try {
+      incoming.src = RetroNav.musicTrackFor(want);
+      incoming.volume = 0;
+    } catch (e) {
+      disableAudio();
+      return;
+    }
     playMusicEl(incoming);
     fadeMusicTo(incoming, gain);
     musicActiveEl = incoming;
@@ -2214,6 +2251,7 @@ window.addEventListener("pointerdown", unlockMusic);
 // on each click; failures stay silent.
 let uiAudioCtx = null;
 function playUiSound(kind) {
+  if (!audioAvailable) return false;
   const spec = RetroNav.uiSoundSpec(kind);
   if (!spec || !RetroNav.uiSoundAllowed(musicSettingsNow(), musicUnlocked)) return false;
   const AC = window.AudioContext || window.webkitAudioContext;

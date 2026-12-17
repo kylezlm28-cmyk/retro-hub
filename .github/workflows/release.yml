@@ -196,6 +196,26 @@ jobs:
           # it before `ls` runs, and a self-entry never verifies.
           ls -1 | grep -vx 'SHA256SUMS.txt' | sort | while read -r f; do sha256sum "$f"; done > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      # Issue #161: Fedora's system GStreamer plugins (1.28, /usr/lib64)
+      # do not load into the AppImage's bundled GStreamer; the AppImage
+      # must carry matching plugins and point AppRun at them, or WebKit's
+      # audio init fails and the webview goes blank.
+      - name: verify AppImage bundles GStreamer audio plugins (#161)
+        run: |
+          appimage=$(find dist-linux -maxdepth 1 -name '*.AppImage' -type f | head -n 1)
+          test -n "$appimage" || { echo "No AppImage found in dist-linux"; exit 1; }
+          appimage=$(realpath "$appimage")
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          (cd "$tmp" && APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --appimage-extract >/dev/null)
+          root="$tmp/squashfs-root"
+          test -d "$root/usr/lib/gstreamer-1.0" || { echo "AppImage is missing bundled GStreamer plugins"; exit 1; }
+          find "$root/usr/lib/gstreamer-1.0" -maxdepth 1 -name 'libgstapp.so*' | grep -q . || { echo "missing bundled libgstapp (appsink)"; exit 1; }
+          find "$root/usr/lib/gstreamer-1.0" -maxdepth 1 -name 'libgstautodetect.so*' | grep -q . || { echo "missing bundled libgstautodetect (autoaudiosink)"; exit 1; }
+          hook="$root/apprun-hooks/linuxdeploy-plugin-gstreamer.sh"
+          test -f "$hook" || { echo "missing GStreamer AppRun hook"; exit 1; }
+          grep -q 'GST_PLUGIN_SYSTEM_PATH_1_0' "$hook" || { echo "AppRun hook does not point GST_PLUGIN_SYSTEM_PATH_1_0 at the bundled plugins"; exit 1; }
+          echo "AppImage GStreamer check OK: bundled plugins + AppRun hook present"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retro-hub-linux-test

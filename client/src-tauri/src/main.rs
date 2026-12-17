@@ -35,6 +35,7 @@ struct ConfigView {
     cache_dir: String,
     cache_limit_mb: u64,
     has_token: bool,
+    audio_available: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -217,6 +218,71 @@ async fn ensure_retroarch(app: &AppHandle, system_id: &str) -> Result<PathBuf, S
     .await
 }
 
+/// A GStreamer plugin directory with the audio plugins WebKitGTK needs
+/// for HTML media (`appsink`) and the automatic audio sink (issue #161).
+fn audio_plugin_dir_has_audio(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut appsink = false;
+    let mut autoaudiosink = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("libgstapp.so") {
+            appsink = true;
+        }
+        if name.starts_with("libgstautodetect.so") {
+            autoaudiosink = true;
+        }
+    }
+    appsink && autoaudiosink
+}
+
+fn audio_plugins_available_in(dirs: &[PathBuf]) -> bool {
+    dirs.iter().any(|dir| audio_plugin_dir_has_audio(dir))
+}
+
+/// Whether the Linux webview can find the GStreamer plugins it needs.
+/// The AppImage bundles matching plugins and its AppRun hook points
+/// `GST_PLUGIN_SYSTEM_PATH_1_0` inside the bundle; `.deb`/system runs
+/// use the distribution plugin directories. On other platforms the
+/// native webview has its own media stack.
+fn audio_plugins_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let mut dirs = Vec::new();
+        if let Ok(appdir) = std::env::var("APPDIR") {
+            if !appdir.trim().is_empty() {
+                dirs.push(PathBuf::from(appdir).join("usr/lib/gstreamer-1.0"));
+            }
+        }
+        for key in ["GST_PLUGIN_SYSTEM_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH"] {
+            if let Ok(raw) = std::env::var(key) {
+                for part in raw.split(':') {
+                    let part = part.trim();
+                    if !part.is_empty() {
+                        dirs.push(PathBuf::from(part));
+                    }
+                }
+            }
+        }
+        for dir in [
+            "/usr/lib/gstreamer-1.0",
+            "/usr/lib/x86_64-linux-gnu/gstreamer-1.0",
+            "/usr/lib/aarch64-linux-gnu/gstreamer-1.0",
+            "/usr/lib64/gstreamer-1.0",
+        ] {
+            dirs.push(PathBuf::from(dir));
+        }
+        audio_plugins_available_in(&dirs)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
 fn view(cfg: &ClientConfig, cache_dir: &Path) -> ConfigView {
     ConfigView {
         server_url: cfg.server_url.clone(),
@@ -224,6 +290,7 @@ fn view(cfg: &ClientConfig, cache_dir: &Path) -> ConfigView {
         cache_dir: cache_dir.display().to_string(),
         cache_limit_mb: cfg.cache_limit_mb,
         has_token: cfg.has_token(),
+        audio_available: audio_plugins_available(),
     }
 }
 
@@ -829,4 +896,35 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Retro Hub");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_plugin_probe_requires_appsink_and_autoaudiosink() {
+        let dir = std::env::temp_dir().join(format!("retro-hub-gst-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        assert!(
+            !audio_plugin_dir_has_audio(&dir),
+            "empty dir has no audio plugins"
+        );
+        std::fs::write(dir.join("libgstapp.so"), b"").expect("app plugin");
+        assert!(
+            !audio_plugin_dir_has_audio(&dir),
+            "appsink alone is not enough"
+        );
+        std::fs::write(dir.join("libgstautodetect.so"), b"").expect("autodetect plugin");
+        assert!(audio_plugin_dir_has_audio(&dir), "both audio plugins found");
+        assert!(audio_plugins_available_in(&[
+            PathBuf::from("/no/such/dir"),
+            dir.clone()
+        ]));
+        assert!(!audio_plugins_available_in(&[PathBuf::from(
+            "/no/such/dir"
+        )]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
