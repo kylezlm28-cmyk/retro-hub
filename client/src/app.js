@@ -112,6 +112,16 @@ const mockConfig = {
   cacheLimitMb: 20480,
   hasToken: true,
 };
+// Preview-only pairing states (issue #158): ?unpaired opens on the
+// first-access pairing screen; ?pairfail=401|429|503|404|500|unreachable|baddata|slow
+// makes the mock pair_server fail with the same text Rust returns (slow keeps
+// the loading state up for 6 s); ?listfail=unreachable|401|500|empty exercises
+// the post-pair library screen. Nothing here runs inside the Tauri app.
+const previewQuery = new URLSearchParams(location.search);
+if (previewQuery.has("unpaired")) mockConfig.hasToken = false;
+if (previewQuery.get("server")) mockConfig.serverUrl = previewQuery.get("server");
+const previewPairFail = previewQuery.get("pairfail") || "";
+const previewListFail = previewQuery.get("listfail") || "";
 const mockListeners = {};
 function mockEmit(event, payload) {
   for (const handler of mockListeners[event] || []) {
@@ -130,6 +140,16 @@ async function mockInvoke(cmd, args) {
       if (args.token) mockConfig.hasToken = true;
       return { ...mockConfig };
     case "list_games":
+      if (previewListFail === "unreachable") {
+        throw { kind: "unreachable", message: "Cannot reach the server at " + mockConfig.serverUrl + ". Is retro-hub-server running? For a first test on one PC use http://127.0.0.1:3000." };
+      }
+      if (previewListFail === "401") {
+        throw { kind: "unauthorized", message: "Could not load the library: Pairing expired or invalid, pair again with a new code in Settings (401)." };
+      }
+      if (previewListFail === "500") {
+        throw { kind: "server_error", message: "Could not load the library: server answered 500." };
+      }
+      if (previewListFail === "empty") return [];
       return MOCK_GAMES.map((g) => ({ ...g }));
     case "list_game_saves": {
       // Preview samples (issue #105): cached RetroArch games carry
@@ -169,10 +189,22 @@ async function mockInvoke(cmd, args) {
       }
       mockConfig.xeniaPath = "C:\\Preview\\emulators\\xenia-02d2cb5\\xenia_canary.exe";
       return { ...mockConfig };
-    case "pair_server":
+    case "unpair_server":
+      mockConfig.hasToken = false;
+      return { ...mockConfig };
+    case "pair_server": {
+      await sleep(previewPairFail === "slow" ? 6000 : 120);
+      if (previewPairFail === "401") throw new Error("Pairing expired or invalid, pair again with a new code (401). Restart the server to print a new code, then try again.");
+      if (previewPairFail === "429") throw new Error("Too many wrong pairing codes: the server locked pairing for a few minutes. Wait, then try the code printed by the server.");
+      if (previewPairFail === "503") throw new Error("Pairing is disabled on this server (503). Use Advanced sign-in in Settings if the server owner gave you a sign-in value.");
+      if (previewPairFail === "404") throw new Error("Pairing failed: not found on the server (404).");
+      if (previewPairFail === "500") throw new Error("Pairing failed: server answered 500 Internal Server Error.");
+      if (previewPairFail === "unreachable") throw new Error("Cannot reach the server at " + (args.serverUrl || mockConfig.serverUrl) + ". Is retro-hub-server running? For a first test on one PC use http://127.0.0.1:3000.");
+      if (previewPairFail === "baddata") throw new Error("cannot read pairing response: expected value");
       if (args.serverUrl) mockConfig.serverUrl = args.serverUrl;
       mockConfig.hasToken = true;
       return { ...mockConfig };
+    }
     case "check_for_update":
       return { state: "current", currentVersion: "0.1.0", candidate: null, message: "You're on the latest version (0.1.0)" };
     case "download_update":
@@ -295,7 +327,7 @@ const noticeEl = document.getElementById("notice");
 const noticeTitleEl = document.getElementById("notice-title");
 const noticeTextEl = document.getElementById("notice-text");
 const noticeBtn = document.getElementById("notice-btn");
-const noticeStepsEl = document.getElementById("notice-steps");
+const noticeSecondaryBtn = document.getElementById("notice-secondary");
 const clockEl = document.getElementById("clock");
 const profileBtn = document.getElementById("profile-btn");
 const quickProfileEl = document.getElementById("quick-profile");
@@ -360,7 +392,25 @@ const infoBackBtn = document.getElementById("info-back");
 const libraryScreen = document.getElementById("screen-library");
 const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
-const pairBtn = document.getElementById("pair");
+const pairingScreen = document.getElementById("screen-pairing");
+const pairingForm = document.getElementById("pairing-form");
+const pairingCardTitleEl = document.getElementById("pairing-card-title");
+const pairingUrlInput = document.getElementById("pairing-url");
+const pairingCodeInput = document.getElementById("pairing-code");
+const pairingManualInput = document.getElementById("pairing-manual");
+const pairingCodeField = document.getElementById("pairing-code-field");
+const pairingManualField = document.getElementById("pairing-manual-field");
+const pairingErrorEl = document.getElementById("pairing-error");
+const pairingErrorTextEl = document.getElementById("pairing-error-text");
+const pairingErrorDetailEl = document.getElementById("pairing-error-detail");
+const pairingErrorAction = document.getElementById("pairing-error-action");
+const pairingSubmit = document.getElementById("pairing-submit");
+const pairingSubmitLabelEl = document.getElementById("pairing-submit-label");
+const pairingModeToggleEl = document.getElementById("pairing-mode-toggle");
+const pairingBackLegendEl = document.getElementById("pairing-back-legend");
+const rePairConfirmEl = document.getElementById("re-pair-confirm-dialog");
+const rePairCancelBtn = document.getElementById("re-pair-cancel");
+const rePairConfirmBtn = document.getElementById("re-pair-confirm");
 const updateCurrentEl = document.getElementById("update-current-version");
 const updateStateEl = document.getElementById("update-state");
 const updateNotesEl = document.getElementById("update-notes");
@@ -636,28 +686,29 @@ function setNoticeIcon(kind) {
     svg.toggleAttribute("hidden", svg.dataset.noticeIcon !== wanted);
   });
 }
-function showNotice(title, text, label, action, iconKind) {
+function showNotice(title, text, label, action, iconKind, secondaryLabel = "", secondaryAction = null) {
   setNoticeIcon(iconKind);
   noticeTitleEl.textContent = title;
   noticeTextEl.textContent = text;
-  // Pairing shows the three numbered steps instead of the text
-  // (v3 round 8); every other notice keeps its paragraph.
-  const pairingSteps = title === "Connect to your server";
-  noticeStepsEl.hidden = !pairingSteps;
-  noticeTextEl.hidden = pairingSteps;
   noticeBtn.textContent = label || "";
   noticeBtn.hidden = !label;
   noticeAction = action || null;
+  noticeSecondaryBtn.textContent = secondaryLabel || "";
+  noticeSecondaryBtn.hidden = !secondaryLabel;
+  noticeSecondaryAction = secondaryAction || null;
   noticeActive = true;
   syncNotice();
   // Issue #102 Low 1: notice screens used to leave focus on
   // body, so Tab fell through to the Settings shortcut. Land
-  // focus on the notice button itself when one is showing.
+  // focus on the primary notice button when one is showing.
   if (!noticeEl.hidden && !noticeBtn.hidden) noticeBtn.focus();
 }
+let noticeSecondaryAction = null;
 function clearNotice() {
   const was = noticeActive;
   noticeAction = null;
+  noticeSecondaryAction = null;
+  noticeSecondaryBtn.hidden = true;
   noticeActive = false;
   syncNotice();
   // First entry: the home screen arrives instead of popping in.
@@ -673,8 +724,11 @@ function syncNotice() {
 const openSettings = () => openMenu("settings");
 
 function showNotPaired() {
-  const copy = RetroNav.loadErrorCopy("token_missing");
-  showNotice(copy.title, copy.text, "Open Settings", openSettings, "token_missing");
+  // Unpaired is a state of its own, never a notice pointing at Settings:
+  // the first-access pairing screen is where pairing happens now (#158).
+  paired = false;
+  setServerState("notPaired");
+  openPairing("first");
 }
 
 // Empty-library flag (issue #94): an empty answer now shows the
@@ -687,14 +741,366 @@ function setEmptyLibrary(empty) {
 function showLoadError(e) {
   const kind = e && typeof e === "object" ? e.kind : null;
   const message = e && typeof e === "object" && e.message ? String(e.message) : String(e);
-  const copy = RetroNav.loadErrorCopy(kind);
-  if (copy) {
-    showNotice(copy.title, copy.text, "Open Settings", openSettings, kind);
-  } else if (kind === "unreachable") {
-    showNotice("Cannot reach the server", message.replace(/^Cannot reach the server at /i, "Tried "), "Try again", refreshGames, "unreachable");
-  } else {
-    showNotice("Could not load the library", message, "Try again", refreshGames, "error");
+  // A missing pairing is not a library error: show the pairing screen.
+  if (kind === "token_missing") { showNotPaired(); return; }
+  const screen = RetroNav.loadErrorScreen(kind, message);
+  const retry = kind === "config_error" ? retryStartupLoad : refreshGames;
+  const primaryRetry = screen.primary === "retry";
+  showNotice(
+    screen.title,
+    screen.text,
+    primaryRetry ? "Retry" : "Open Settings",
+    primaryRetry ? retry : openSettings,
+    kind || "error",
+    primaryRetry ? "Open Settings" : "Retry",
+    primaryRetry ? openSettings : retry,
+  );
+}
+
+// Retry after a config read failure: reload settings and, when paired,
+// load the library right away; otherwise show the first-access screen.
+async function retryStartupLoad() {
+  const ok = await loadConfig();
+  if (ok && paired) return refreshGames();
+  return ok;
+}
+
+
+// --- First-access pairing (issue #158) ---
+// The unpaired client opens on #screen-pairing. Pairing lives only
+// here: Settings shows the paired server and hides re-pair behind
+// Advanced + a confirmation. View: "first" (unpaired, no back) or
+// "repair" (opened from Settings; B returns there). Method: "code"
+// (server URL + XXXX-XXXX code) or "manual" (advanced sign-in value
+// for servers where pairing is turned off).
+let pairingView = "first";
+let pairingMethod = "code";
+let pairingBusy = false;
+let pairingErrorKey = "";
+let pairingErrorVars = null;
+let pairingErrorDetail = "";
+let pairingErrorActionKey = "";
+let pairingErrorActionKind = "";
+let rePairConfirmOpen = false;
+let rePairReturnFocus = null;
+
+function t(key, vars) {
+  return window.RetroI18n ? RetroI18n.t(key, vars || undefined) : key;
+}
+
+function pairingFocusable() {
+  return [...pairingForm.querySelectorAll("input, button")]
+    .filter((el) => !el.hidden && !el.closest("[hidden]") && !el.disabled);
+}
+
+function paintPairingError() {
+  if (!pairingErrorKey) {
+    pairingErrorEl.hidden = true;
+    pairingErrorTextEl.textContent = "";
+    pairingErrorDetailEl.hidden = true;
+    pairingErrorDetailEl.textContent = "";
+    pairingErrorAction.hidden = true;
+    pairingErrorAction.textContent = "";
+    return;
   }
+  pairingErrorTextEl.textContent = t(pairingErrorKey, pairingErrorVars);
+  pairingErrorDetailEl.textContent = pairingErrorDetail;
+  pairingErrorDetailEl.hidden = !pairingErrorDetail;
+  pairingErrorAction.textContent = pairingErrorActionKey ? t(pairingErrorActionKey) : "";
+  pairingErrorAction.hidden = !pairingErrorActionKey;
+  pairingErrorEl.hidden = false;
+}
+
+function clearPairingError() {
+  pairingErrorKey = "";
+  pairingErrorVars = null;
+  pairingErrorDetail = "";
+  pairingErrorActionKey = "";
+  pairingErrorActionKind = "";
+  paintPairingError();
+  [pairingUrlInput, pairingCodeInput, pairingManualInput].forEach((el) => el.removeAttribute("aria-invalid"));
+}
+
+function showPairingError(key, opts = {}) {
+  pairingErrorKey = key;
+  pairingErrorVars = opts.vars || null;
+  pairingErrorDetail = opts.detail || "";
+  pairingErrorActionKey = opts.actionKey || "";
+  pairingErrorActionKind = opts.actionKind || "";
+  paintPairingError();
+}
+
+// Dynamic pairing copy (card title, submit label, mode toggle, error
+// line, repair-only Back legend). Called on open, on view/method/busy
+// changes and whenever the language is (re)applied.
+function paintPairingCopy() {
+  pairingCardTitleEl.textContent = t(pairingView === "repair" ? "pairing.card.repair" : "pairing.card");
+  pairingSubmitLabelEl.textContent = pairingBusy
+    ? t(pairingMethod === "manual" ? "pairing.manual.busy" : "pairing.submit.busy")
+    : t(pairingMethod === "manual" ? "pairing.manual.submit" : "pairing.submit");
+  pairingModeToggleEl.textContent = t(pairingMethod === "manual" ? "pairing.manual.back" : "pairing.manual.toggle");
+  pairingBackLegendEl.hidden = pairingView !== "repair";
+  paintPairingError();
+}
+
+function applyPairingText() {
+  if (window.RetroI18n) RetroI18n.apply(pairingScreen);
+  paintPairingCopy();
+}
+
+function setPairingMethod(method, focus = true) {
+  pairingMethod = method === "manual" ? "manual" : "code";
+  pairingCodeField.hidden = pairingMethod !== "code";
+  pairingManualField.hidden = pairingMethod !== "manual";
+  clearPairingError();
+  paintPairingCopy();
+  if (focus) (pairingMethod === "manual" ? pairingManualInput : pairingCodeInput).focus();
+}
+
+function setPairingBusy(on) {
+  pairingBusy = on;
+  pairingForm.setAttribute("aria-busy", on ? "true" : "false");
+  pairingSubmit.setAttribute("aria-disabled", on ? "true" : "false");
+  pairingSubmit.dataset.busy = on ? "true" : "false";
+  pairingModeToggleEl.setAttribute("aria-disabled", on ? "true" : "false");
+  [pairingUrlInput, pairingCodeInput, pairingManualInput].forEach((el) => { el.readOnly = on; });
+  paintPairingCopy();
+}
+
+// First focus lands on the address (the prefilled default often has to
+// be changed to the server PC's IP); repair mode already knows the
+// server and goes straight to the new code.
+function focusPairingStart() {
+  if (pairingMethod === "manual") { pairingManualInput.focus(); return; }
+  if (pairingView === "repair") { pairingCodeInput.focus(); return; }
+  pairingUrlInput.focus();
+}
+
+function movePairingFocus(dir) {
+  if (pairingBusy) return;
+  const items = pairingFocusable();
+  if (!items.length) return;
+  const at = document.activeElement;
+  if (at && at.tagName === "INPUT" && (dir === "left" || dir === "right")) return;
+  const idx = items.indexOf(at);
+  const delta = dir === "up" || dir === "left" ? -1 : 1;
+  const next = idx < 0 ? items[0] : items[Math.max(0, Math.min(items.length - 1, idx + delta))];
+  if (!next || next === at) return;
+  playUiSound("move");
+  next.focus();
+}
+
+function openPairing(view = "first") {
+  if (busy) return;
+  if (currentScreen === "pairing") {
+    applyPairingText();
+    return;
+  }
+  pairingView = view === "repair" ? "repair" : "first";
+  pairingMethod = "code";
+  pairingCodeField.hidden = false;
+  pairingManualField.hidden = true;
+  pairingCodeInput.value = "";
+  pairingManualInput.value = "";
+  pairingUrlInput.value = field("server-url").value || pairingUrlInput.value;
+  clearPairingError();
+  setPairingBusy(false);
+  paintPairingCopy();
+  navigate("pairing", pairingView === "repair" ? "deeper" : null);
+}
+
+function pairingFieldError(target, kind) {
+  const input = target === "url" ? pairingUrlInput : target === "code" ? pairingCodeInput : pairingManualInput;
+  clearPairingError();
+  input.setAttribute("aria-invalid", "true");
+  showPairingError("pairing.error." + target + "." + kind);
+  input.focus();
+  if (target !== "manual") input.select();
+}
+
+function showPairingInvokeError(e) {
+  const kind = RetroNav.pairingErrorKind(e);
+  const raw = e && typeof e === "object" ? String(e.message || e) : String(e || "");
+  clearPairingError();
+  if (kind === "unreachable") {
+    const url = RetroNav.pairingErrorUrl(e) || pairingUrlInput.value.trim();
+    pairingUrlInput.setAttribute("aria-invalid", "true");
+    showPairingError("pairing.error.unreachable", { vars: { url } });
+    pairingUrlInput.focus();
+    return;
+  }
+  if (kind === "expired") {
+    const input = pairingMethod === "manual" ? pairingManualInput : pairingCodeInput;
+    input.setAttribute("aria-invalid", "true");
+    showPairingError(pairingMethod === "manual" ? "pairing.error.manual.rejected" : "pairing.error.expired");
+    input.focus();
+    input.select();
+    return;
+  }
+  if (kind === "locked") {
+    pairingCodeInput.setAttribute("aria-invalid", "true");
+    showPairingError("pairing.error.locked");
+    pairingSubmit.focus();
+    return;
+  }
+  if (kind === "unavailable") {
+    showPairingError("pairing.error.unavailable", { actionKey: "pairing.manual.toggle", actionKind: "manual" });
+    pairingSubmit.focus();
+    return;
+  }
+  if (kind === "url") {
+    pairingUrlInput.setAttribute("aria-invalid", "true");
+    showPairingError("pairing.error.url.invalid");
+    pairingUrlInput.focus();
+    pairingUrlInput.select();
+    return;
+  }
+  if (kind === "code") {
+    pairingCodeInput.setAttribute("aria-invalid", "true");
+    showPairingError("pairing.error.code.invalid");
+    pairingCodeInput.focus();
+    return;
+  }
+  if (kind === "server") {
+    const status = RetroNav.pairingErrorStatus(raw);
+    showPairingError("pairing.error.server", { vars: { code: status ? " (" + status + ")" : "" } });
+    pairingSubmit.focus();
+    return;
+  }
+  showPairingError("pairing.error.unknown", { detail: raw });
+  pairingSubmit.focus();
+}
+
+// Pairing success goes straight to the library (issue #158): the
+// pairing screen closes, the home screen opens and refreshGames()
+// loads the games immediately, with no manual R / restart. If that
+// load fails, refreshGames() shows the named cause with Retry /
+// Settings. A repair returns to the home screen the user came from.
+async function finishPairing(config) {
+  const view = pairingView;
+  paired = Boolean(config && config.hasToken);
+  if (config) {
+    field("server-url").value = config.serverUrl || "";
+    renderMenuConfig(config);
+  }
+  pairingCodeInput.value = "";
+  pairingManualInput.value = "";
+  setPairingBusy(false);
+  clearPairingError();
+  closeQuickProfile(false);
+  const landing = panelFrom === "library" ? "library" : "systems";
+  applyScreen(landing);
+  const ok = await refreshGames();
+  if (ok) enterAnimation(landing);
+  if (view === "first") maybeShowUserPickerAtStartup();
+}
+
+async function submitPairing(event) {
+  if (event) event.preventDefault();
+  if (pairingBusy) return;
+  const url = pairingUrlInput.value.trim();
+  const digits = RetroNav.pairingCodeDigits(pairingCodeInput.value);
+  const manual = pairingManualInput.value.trim();
+  clearPairingError();
+  if (!url) { pairingFieldError("url", "required"); return; }
+  if (!RetroNav.isValidServerUrl(url)) { pairingFieldError("url", "invalid"); return; }
+  if (pairingMethod === "code") {
+    if (!digits) { pairingFieldError("code", "required"); return; }
+    if (!RetroNav.isPairingCodeComplete(digits)) { pairingFieldError("code", "invalid"); return; }
+  } else if (!manual) {
+    pairingFieldError("manual", "required");
+    return;
+  }
+  playUiSound("confirm");
+  setPairingBusy(true);
+  setServerState("pairing");
+  try {
+    const config = pairingMethod === "code"
+      ? await invoke("pair_server", { serverUrl: url, code: RetroNav.formatPairingCode(digits) })
+      : await invoke("save_config", {
+        serverUrl: url,
+        xeniaPath: field("xenia-path").value,
+        cacheLimitMb: Number(field("cache-limit").value || 0),
+        token: manual,
+      });
+    if (!config || !config.hasToken) throw new Error("server answered pairing without a sign-in value");
+    await finishPairing(config);
+  } catch (e) {
+    // Already left the pairing screen (finishPairing succeeded and a
+    // later step failed): nothing to show here.
+    if (currentScreen !== "pairing") return;
+    setPairingBusy(false);
+    setServerState(paired ? "online" : "notPaired");
+    showPairingInvokeError(e);
+  }
+}
+
+function moveRePairConfirmFocus(dir) {
+  playUiSound("move");
+  const items = [rePairCancelBtn, rePairConfirmBtn];
+  const next = RetroNav.menuRowAfter(items.indexOf(document.activeElement), dir, items.length);
+  if (next >= 0) items[next].focus();
+}
+
+function openRePairConfirm() {
+  if (rePairConfirmOpen || pendingAction) return;
+  pendingBack = false;
+  playUiSound("confirm");
+  rePairReturnFocus = field("re-pair");
+  rePairConfirmOpen = true;
+  rePairConfirmEl.hidden = false;
+  rise(rePairConfirmEl.firstElementChild, 12, 240);
+  rePairCancelBtn.focus();
+}
+
+function closeRePairConfirm(restoreFocus = true) {
+  if (!rePairConfirmOpen) return;
+  rePairConfirmOpen = false;
+  rePairConfirmEl.hidden = true;
+  const target = rePairReturnFocus;
+  rePairReturnFocus = null;
+  if (restoreFocus && target && !target.closest("[hidden]")) target.focus();
+}
+
+async function confirmRePair() {
+  if (pendingAction) return;
+  closeRePairConfirm(false);
+  pendingAction = true;
+  try {
+    const config = await invoke("unpair_server");
+    paired = false;
+    isPaired = false;
+    if (config) {
+      field("server-url").value = config.serverUrl || "";
+      pairingUrlInput.value = config.serverUrl || "";
+      renderMenuConfig(config);
+    }
+    setServerState("notPaired");
+    renderGames([]);
+    setEmptyLibrary(false);
+    openPairing("repair");
+  } catch (e) {
+    menuFeedback("Could not disconnect from the server. Try again.", true);
+  } finally {
+    pendingAction = false;
+  }
+}
+
+// Applies the current language to the whole page plus every dynamic
+// label the pairing flow owns (server indicator, Settings > Server
+// chip, back label, pairing card states).
+function applyLanguage() {
+  if (window.RetroI18n) RetroI18n.apply(document);
+  if (serverStatusEl) setServerState(serverStatusEl.dataset.state || "checking");
+  const stamp = field("pair-state");
+  if (stamp) stamp.textContent = t(isPaired ? "settings.paired" : "settings.notPaired");
+  syncMenuBackLabel();
+  applyPairingText();
+}
+
+function syncMenuBackLabel() {
+  field("menu-back-label").textContent = panelFrom === "library" ? "Library"
+    : panelFrom === "pairing" ? t("settings.backPairing") : "Systems";
 }
 
 function renderCacheInfo(cfg) {
@@ -721,17 +1127,23 @@ function requireTauri() {
 }
 
 async function loadConfig() {
-  if (!requireTauri()) return;
+  if (!requireTauri()) return false;
   try {
     const cfg = await invoke("get_config");
     paired = !!cfg.hasToken;
     document.getElementById("server-url").value = cfg.serverUrl;
+    pairingUrlInput.value = cfg.serverUrl || "";
     document.getElementById("xenia-path").value = cfg.xeniaPath;
     document.getElementById("cache-limit").value = cfg.cacheLimitMb;
     renderCacheInfo(cfg);
     if (!cfg.hasToken) showNotPaired();
+    return true;
   } catch (e) {
-    showNotice("Could not read settings", String(e), "Open Settings", openSettings);
+    paired = false;
+    isPaired = false;
+    setServerState("notPaired");
+    showLoadError({ kind: "config_error", message: String(e) });
+    return false;
   }
 }
 
@@ -1158,6 +1570,8 @@ function paintBackdrop() {
   const plain = () => { setBackdrop(hexToRgb(SETTINGS_COLOR), null, "plain"); syncMusic(); };
   if (currentScreen === "settings") {
     setBackdrop(hexToRgb(MENU_ROOMS[menuCategory]), null, "menu");
+  } else if (currentScreen === "pairing") {
+    setBackdrop(hexToRgb(MENU_ROOMS.server), null, "menu");
   } else if (noticeActive) {
     plain();
   } else if (currentScreen === "systems") {
@@ -1308,27 +1722,30 @@ async function refreshQuietly() {
 // Server indicator (v3 top bar): driven only by real refresh
 // outcomes — checking until the first answer, online after a
 // successful list, offline after a failed one. Never guessed.
+const SERVER_STATE_KEYS = {
+  online: ["server.online", "quick.online"],
+  offline: ["server.offline", "quick.unavailable"],
+  notPaired: ["server.notPaired", "server.notPaired"],
+  accessDenied: ["server.accessDenied", "server.accessDenied"],
+  checking: ["server.connecting", "server.connecting"],
+  pairing: ["server.pairing", "server.pairing"],
+};
+function serverStateLabel(state, quick) {
+  const keys = SERVER_STATE_KEYS[state] || SERVER_STATE_KEYS.checking;
+  return t(quick ? keys[1] : keys[0]);
+}
+
 function syncQuickServerStatus() {
   if (!quickServerStatusEl || !serverStatusEl) return;
   const state = serverStatusEl.dataset.state || "checking";
   quickServerStatusEl.dataset.state = state;
-  quickServerStatusEl.textContent =
-    state === "online" ? "Online"
-    : state === "offline" ? "Unavailable"
-    : state === "notPaired" ? "Not paired"
-    : state === "accessDenied" ? "Access denied"
-    : "Connecting…";
+  quickServerStatusEl.textContent = serverStateLabel(state, true);
 }
 
 function setServerState(state) {
   if (!serverStatusEl) return;
   serverStatusEl.dataset.state = state;
-  serverStatusLabelEl.textContent =
-    state === "online" ? "Server connected"
-    : state === "offline" ? "Server unavailable"
-    : state === "notPaired" ? "Not paired"
-    : state === "accessDenied" ? "Access denied"
-    : "Connecting…";
+  serverStatusLabelEl.textContent = serverStateLabel(state, false);
   syncQuickServerStatus();
 }
 
@@ -1336,11 +1753,12 @@ async function refreshGames() {
   if (!requireTauri()) return false;
   if (!paired) {
     // Distinct from offline (QA #139 Low): the server may be
-    // fine; this PC simply has no pairing yet.
+    // fine; this PC simply has no pairing yet. The pairing screen
+    // is the only place to fix that (#158).
     setServerState("notPaired");
     renderGames([]);
     setEmptyLibrary(false);
-    showNotPaired();
+    openPairing("first");
     return false;
   }
   if (serverStatusEl && serverStatusEl.dataset.state !== "online") setServerState("checking");
@@ -1494,7 +1912,8 @@ function openOsk(input, trigger) {
   }
   osk.row = 0;
   osk.col = 0;
-  oskLabelEl.textContent = input.dataset.label;
+  oskLabelEl.textContent = input.dataset.labelKey && window.RetroI18n
+    ? RetroI18n.t(input.dataset.labelKey) : input.dataset.label;
   appEl.inert = true;
   oskEl.hidden = false;
   oskRender();
@@ -1583,6 +2002,7 @@ function oskAction(kind) {
 const screens = {
   systems: systemsScreen,
   library: libraryScreen,
+  pairing: pairingScreen,
   settings: settingsScreen,
 };
 const isHome = (name) => name === "systems" || name === "library";
@@ -1608,11 +2028,13 @@ function applyScreen(name) {
   syncLetterLegend();
   Object.entries(screens).forEach(([key, el]) => { el.hidden = key !== name; });
   const home = isHome(name);
-  appEl.toggleAttribute("data-in-menu", !home);
-  document.getElementById("menu-back-label").textContent = panelFrom === "library" ? "Library" : "Systems";
-  showTop(profileBtn, home);
+  // The pairing screen keeps the normal top bar (server state, avatar,
+  // clock) and its own legend, so it is not a "menu" screen here.
+  appEl.toggleAttribute("data-in-menu", !home && name !== "pairing");
+  syncMenuBackLabel();
+  showTop(profileBtn, home || name === "pairing");
   showTop(systemBtn, name === "library");
-  showTop(backBtn, !home);
+  showTop(backBtn, !home && name !== "pairing");
   setStatus("");
   syncNotice();
   if (name === "systems") {
@@ -1625,6 +2047,11 @@ function applyScreen(name) {
   } else if (name === "library") {
     if (document.activeElement) document.activeElement.blur();
     selectGame(focusedIndex);
+  } else if (name === "pairing") {
+    paintBackdrop();
+    if (document.activeElement) document.activeElement.blur();
+    applyPairingText();
+    focusPairingStart();
   } else {
     paintBackdrop();
     if (menuMode === "profile") focusFirstRow();
@@ -1708,6 +2135,12 @@ function enterAnimation(name, onTopOfArrive) {
     });
   }
   else if (name === "library") stagger(gamesList, 36);
+  else if (name === "pairing") {
+    const copy = pairingScreen.querySelector(".pairing-copy");
+    const card = pairingScreen.querySelector(".pairing-card");
+    if (copy) rise(copy, 20, 280, 40);
+    if (card) rise(card, 20, 280, 110);
+  }
   else {
     screens[name].querySelectorAll(".menu-title, .menu-nav:not([hidden]), .menu-surface").forEach((el, i) =>
       rise(el, 20, 280, 40 + i * 50));
@@ -2059,8 +2492,12 @@ function moveQuickFocus(dir) {
 
 function openQuickProfile() {
   if (quickOpen) return;
+  // Reachable from the home screens and from the first-access pairing
+  // screen (unpaired only: it is the keyboard/gamepad-free way to
+  // Settings for servers with pairing turned off).
+  const pairingOk = currentScreen === "pairing" && !paired;
   if (busy || playing || optionsOpen || downloadsOpen || userPickerOpen || cacheOpen || osk.open
-    || letterSheetOpen || noticeActive || !launchViewEl.hidden || !isHome(currentScreen)) return;
+    || letterSheetOpen || noticeActive || !launchViewEl.hidden || (!isHome(currentScreen) && !pairingOk)) return;
   quickOpen = true;
   quickProfileEl.hidden = false;
   profileBtn.setAttribute("aria-expanded", "true");
@@ -2272,7 +2709,7 @@ function setDirty(value, text = value ? "Unsaved" : "Saved") {
 }
 
 function hasConfigDraft() {
-  return formInputs.some(el => el !== profileInput && el.id !== "pair-code" && el.dataset.changed === "true");
+  return formInputs.some(el => el !== profileInput && el.dataset.changed === "true");
 }
 
 function hasProfileDraft() {
@@ -2295,8 +2732,6 @@ function syncRows() {
   const path = field("xenia-path").value;
   const values = {
     "server-url": url || "Enter address",
-    "pair-code": field("pair-code").value || "Enter code",
-    "manual-signin": field("manual-signin").value ? "••••••••" : isPaired ? "Saved" : "Optional",
     "xenia-path": path ? path.split(/[\\/]/).at(-1) : "Automatic",
     "cache-limit": formatCache(field("cache-limit").value),
     "profile-input": profileInput.value.trim() || "Player 1",
@@ -2305,14 +2740,26 @@ function syncRows() {
     "ui-sounds-on": draftProfile.uiSoundsOn ? "On" : "Off"
   };
   menu.querySelectorAll("[data-value]").forEach(el => { el.textContent = values[el.dataset.value]; });
+  field("server-paired-url").textContent = url || "—";
   drawProfile();
 }
 
+// Settings > Server (issue #158): paired is the normal state: the
+// server is read-only and re-pairing lives inside the collapsed
+// Advanced fold. No pairing fields or pair button live in Settings;
+// when unpaired the pane only points back to the pairing screen.
 function renderMenuConfig(config) {
   isPaired = Boolean(config.hasToken);
   const stamp = field("pair-state");
-  stamp.textContent = isPaired ? "Paired" : "Not paired";
+  stamp.textContent = t(isPaired ? "settings.paired" : "settings.notPaired");
   stamp.dataset.good = isPaired ? "true" : "false";
+  field("server-paired-rows").hidden = !isPaired;
+  field("server-unpaired-rows").hidden = isPaired;
+  field("server-advanced").hidden = !isPaired;
+  if (!isPaired) {
+    field("advanced-toggle").setAttribute("aria-expanded", "false");
+    field("advanced-server").hidden = true;
+  }
   const folder = field("cache-dir");
   folder.textContent = config.cacheDir || "Unavailable";
   folder.title = folder.textContent;
@@ -2352,6 +2799,9 @@ function openMenu(mode = "settings") {
   if (RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
   if (optionsOpen) return;
   if (isHome(currentScreen)) menuOrigin = topIndex() >= 0 ? document.activeElement : null;
+  // Unpaired: Settings is only reachable from the pairing screen (avatar
+  // menu) and Back returns there, never to an empty home (#158).
+  else if (currentScreen === "pairing" && !paired) { menuOrigin = null; panelFrom = "pairing"; }
   // Music drafts start from the saved values each time the menu opens.
   draftProfile.musicOn = savedProfile.musicOn;
   draftProfile.musicVolume = savedProfile.musicVolume;
@@ -3157,9 +3607,8 @@ function saveSettings(event) {
         serverUrl: field("server-url").value,
         xeniaPath: field("xenia-path").value,
         cacheLimitMb: Number(field("cache-limit").value || 0),
-        token: field("manual-signin").value || null
+        token: null
       });
-      field("manual-signin").value = "";
       paired = Boolean(config.hasToken);
       renderMenuConfig(config);
     }
@@ -3244,26 +3693,41 @@ cacheOptions.forEach(btn => btn.addEventListener("click", () => {
 }));
 
 menu.addEventListener("submit", saveSettings);
-pairBtn.addEventListener("click", () => {
-  if (!validateAddress()) return;
-  if (!/^[0-9]{4}-[0-9]{4}$/.test(field("pair-code").value)) {
-    menuFieldError("pair-code", "Enter the eight-digit pairing code shown on the server.");
-    return;
-  }
-  runMenuAction(pairBtn, async () => {
-    const config = await invoke("pair_server", { serverUrl: field("server-url").value, code: field("pair-code").value });
-    field("pair-code").value = "";
-    delete field("server-url").dataset.changed;
-    paired = Boolean(config.hasToken);
-    renderMenuConfig(config);
-    setDirty(hasConfigDraft() || hasProfileDraft());
-    menuFeedback("Library ready in this preview.");
-  }, "Could not pair. Check the address and code.", "Pairing…", true);
-});
+// Settings > Server: Advanced fold (Re-pair) and the unpaired pointer
+// back to the pairing screen. No pair form lives in Settings (#158).
 field("advanced-toggle").addEventListener("click", () => {
-  const signin = field("advanced-signin");
-  signin.hidden = !signin.hidden;
-  field("advanced-toggle").setAttribute("aria-expanded", signin.hidden ? "false" : "true");
+  const panel = field("advanced-server");
+  playUiSound("confirm");
+  panel.hidden = !panel.hidden;
+  field("advanced-toggle").setAttribute("aria-expanded", panel.hidden ? "false" : "true");
+});
+field("re-pair").addEventListener("click", openRePairConfirm);
+field("open-pairing").addEventListener("click", () => { playUiSound("confirm"); openPairing("first"); });
+rePairCancelBtn.addEventListener("click", () => { playUiSound("back"); closeRePairConfirm(); });
+rePairConfirmBtn.addEventListener("click", () => { playUiSound("confirm"); confirmRePair(); });
+
+// First-access pairing form (#158): live XXXX-XXXX formatting, submit
+// on button or Enter, mode switch for advanced sign-in, optional error
+// action (503 -> advanced sign-in).
+pairingForm.addEventListener("submit", submitPairing);
+[pairingUrlInput, pairingCodeInput, pairingManualInput].forEach((input) => {
+  input.addEventListener("input", () => {
+    if (input === pairingCodeInput) {
+      const formatted = RetroNav.formatPairingCode(input.value);
+      if (input.value !== formatted) input.value = formatted;
+    }
+    if (pairingErrorKey && !pairingBusy) clearPairingError();
+  });
+});
+pairingModeToggleEl.addEventListener("click", () => {
+  if (pairingBusy) return;
+  playUiSound("confirm");
+  setPairingMethod(pairingMethod === "manual" ? "code" : "manual");
+});
+pairingErrorAction.addEventListener("click", () => {
+  if (pairingBusy) return;
+  playUiSound("confirm");
+  if (pairingErrorActionKind === "manual") setPairingMethod("manual");
 });
 installXeniaBtn.addEventListener("click", () => runMenuAction(installXeniaBtn, async () => {
   const config = await invoke("install_xenia");
@@ -3581,6 +4045,7 @@ saveConflictRows.forEach((btn) => {
 function handleDirection(dir) {
   if (installConfirmOpen) { moveInstallConfirmFocus(dir); return; }
   if (removeConfirmOpen) { moveRemoveConfirmFocus(dir); return; }
+  if (rePairConfirmOpen) { moveRePairConfirmFocus(dir); return; }
   if (saveConflictOpen) { moveSaveConflictFocus(dir); return; }
   if (userPickerOpen) { moveUserPickerFocus(dir); return; }
   if (quickOpen) { moveQuickFocus(dir); return; }
@@ -3590,6 +4055,12 @@ function handleDirection(dir) {
   if (cacheOpen) { moveCache(dir); return; }
   if (osk.open) {
     oskMove(dir);
+    return;
+  }
+  // Pairing form: up/down walk the fields and actions in order
+  // (left/right stay free for the text caret inside a field).
+  if (currentScreen === "pairing") {
+    movePairingFocus(dir);
     return;
   }
   // Launch failure (issue #94): left/right moves between its two
@@ -3603,6 +4074,15 @@ function handleDirection(dir) {
     return;
   }
   if (!launchViewEl.hidden) return;
+  // Notice with two actions (Retry / Open Settings, #158): left/right
+  // moves between the buttons; the shelf behind stays put.
+  if (noticeActive && isHome(currentScreen)) {
+    if ((dir === "left" || dir === "right") && !noticeSecondaryBtn.hidden) {
+      playUiSound("move");
+      (document.activeElement === noticeSecondaryBtn ? noticeBtn : noticeSecondaryBtn).focus();
+    }
+    return;
+  }
   if (busy) return;
   if (!isHome(currentScreen)) {
     movePanel(dir);
@@ -3632,6 +4112,11 @@ function handleDirection(dir) {
 
 function activateFocused() {
   if (installConfirmOpen) {
+    const el = document.activeElement;
+    if (el && el.tagName === "BUTTON") el.click();
+    return;
+  }
+  if (rePairConfirmOpen) {
     const el = document.activeElement;
     if (el && el.tagName === "BUTTON") el.click();
     return;
@@ -3671,6 +4156,15 @@ function activateFocused() {
     oskPressFocused();
     return;
   }
+  // Pairing screen: pad A on a field opens the on-screen keyboard
+  // (keyboard typing works directly); A on a button clicks it.
+  if (currentScreen === "pairing") {
+    if (pairingBusy) return;
+    const el = document.activeElement;
+    if (el && el.tagName === "INPUT") { playUiSound("confirm"); openOsk(el, el); }
+    else if (el && el.tagName === "BUTTON") { playUiSound("confirm"); el.click(); }
+    return;
+  }
   if (launchFailureOpen) {
     playUiSound("confirm");
     (document.activeElement === launchBackBtn ? launchBackBtn : launchRetryBtn).click();
@@ -3697,6 +4191,8 @@ function goBack() {
   // B on the conflict dialog is its Cancel row: nothing is
   // written or uploaded and the game does not launch.
   if (removeConfirmOpen) { playUiSound("back"); closeRemoveConfirm(); return; }
+  // B on the re-pair confirm is Cancel: nothing changes (#158).
+  if (rePairConfirmOpen) { playUiSound("back"); closeRePairConfirm(); return; }
   if (saveConflictOpen) { void chooseSaveConflict("cancel"); return; }
   if (userPickerOpen) { backUserPicker(); return; }
   if (quickOpen) { playUiSound("back"); closeQuickProfile(); return; }
@@ -3713,6 +4209,12 @@ function goBack() {
   // Mid-transition (issue #108): queue this back step for the
   // end of the animation instead of losing a fast second Esc/B.
   if (busy) { pendingBack = true; return; }
+  // Pairing screen: first access has nowhere to go back to (silent);
+  // the repair view opened from Settings returns there on B/Esc.
+  if (currentScreen === "pairing") {
+    if (!pairingBusy && pairingView === "repair") { playUiSound("back"); navigate("settings", "back"); }
+    return;
+  }
   // Issue #102 Low 2: Esc on a notice dismisses it (and still
   // takes the one step back from library to systems) instead
   // of navigating away with the notice left visible.
@@ -3746,7 +4248,8 @@ function playCurrent() {
   if (!launchViewEl.hidden) return;
   playUiSound("confirm");
   if (noticeActive) {
-    if (noticeAction) noticeAction();
+    if (document.activeElement === noticeSecondaryBtn && noticeSecondaryAction) noticeSecondaryAction();
+    else if (noticeAction) noticeAction();
     return;
   }
   if (emptyLibrary && currentScreen === "systems") {
@@ -3931,6 +4434,27 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
+  if (rePairConfirmOpen) {
+    // Modal re-pair confirmation (#158): arrows move between Cancel
+    // and Re-pair, Enter clicks the focused pill, Esc cancels, Tab
+    // traps. Cancel holds the initial focus.
+    const dirs = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    if (dirs[event.key]) {
+      event.preventDefault();
+      moveRePairConfirmFocus(dirs[event.key]);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const el = document.activeElement;
+      if (el && el.tagName === "BUTTON") el.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      playUiSound("back");
+      closeRePairConfirm();
+    } else if (event.key === "Tab") {
+      trapDialog(event, [rePairCancelBtn, rePairConfirmBtn]);
+    }
+    return;
+  }
   if (optionsOpen) {
     // Modal options sheet (issue #105): arrows move between rows,
     // Enter clicks the focused row (Space keeps the native button
@@ -3972,11 +4496,36 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     // Issue #102 Low 1: while a notice button is showing, Tab
-    // cycles on it instead of opening Settings underneath.
-    if (noticeActive && isHome(currentScreen) && !noticeEl.hidden && !noticeBtn.hidden) {
-      trapDialog(event, [noticeBtn]);
+    // cycles on its buttons instead of opening Settings underneath.
+    const noticeButtons = [noticeBtn, noticeSecondaryBtn].filter((b) => !b.hidden);
+    if (noticeActive && isHome(currentScreen) && !noticeEl.hidden && noticeButtons.length) {
+      trapDialog(event, noticeButtons);
       return;
     }
+  }
+  // Pairing screen (#158): Tab walks the card in order; Up/Down walk
+  // the fields and actions (Left/Right stay the text caret in a field);
+  // Enter submits from a field (native form submit) or presses a
+  // focused button; Esc/B returns only from the repair view.
+  if (currentScreen === "pairing") {
+    if (pairingBusy) {
+      if (event.key === "Tab") event.preventDefault();
+      return;
+    }
+    if (event.key === "Tab") {
+      trapDialog(event, pairingFocusable());
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      movePairingFocus(event.key === "ArrowDown" ? "down" : "up");
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      goBack();
+    }
+    return;
   }
   if (!isHome(currentScreen)) {
     const sideways = event.key === "ArrowLeft" || event.key === "ArrowRight";
@@ -4132,7 +4681,10 @@ function pollGamepad() {
       // Modal launch view (#94 QA): Menu/Start must not open Settings
       // underneath it while the steps run or the failure waits.
       else if (RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) { /* modal launch view: Menu does nothing */ }
-      else if (isHome(currentScreen)) openQuickProfile();
+      // First-access pairing: Menu opens the avatar quick menu (the pad
+      // way into Settings). Repair keeps focus on the form; B goes back.
+      else if (isHome(currentScreen) || (currentScreen === "pairing" && !paired)) openQuickProfile();
+      else if (currentScreen === "pairing") { /* repair view: no quick menu */ }
       else goHome();
     }
   }
@@ -4379,6 +4931,12 @@ if (listen) {
 }
 
 noticeBtn.addEventListener("click", playCurrent);
+noticeSecondaryBtn.addEventListener("click", () => {
+  if (noticeActive && noticeSecondaryAction) {
+    playUiSound("confirm");
+    noticeSecondaryAction();
+  }
+});
 launchRetryBtn.addEventListener("click", () => {
   const game = launchGame;
   hideLaunchView();
@@ -4408,10 +4966,11 @@ function updateClock() {
 updateClock();
 setInterval(updateClock, 20000);
 applyScreen("systems");
+applyLanguage();
 refreshHintMode();
 if (navigator.getGamepads) pollGamepad();
-loadConfig().then(() => {
-  if (paired) refreshGames().then(() => maybeShowUserPickerAtStartup());
+loadConfig().then((ok) => {
+  if (ok && paired) refreshGames().then(() => maybeShowUserPickerAtStartup());
   checkForUpdateAtStartup();
 });
 

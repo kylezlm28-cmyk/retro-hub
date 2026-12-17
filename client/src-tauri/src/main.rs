@@ -386,6 +386,20 @@ async fn pair_server(
     Ok(view(&cfg, &root))
 }
 
+/// Disconnect this PC from its paired server (issue #158):
+/// clears the stored pairing token and drops cached inlined
+/// images, so the first-access pairing screen returns. The
+/// remembered server URL stays prefilled for re-pairing.
+#[tauri::command]
+async fn unpair_server(app: AppHandle) -> Result<ConfigView, String> {
+    let mut cfg = load_config(&app)?;
+    cfg.token.clear();
+    cfg.save(&config_path(&app)?)?;
+    library::clear_image_cache();
+    let root = cache_root(&app, &cfg)?;
+    Ok(view(&cfg, &root))
+}
+
 /// In-app update check (issue #35, slice 1): never errors for
 /// network/feed problems — see `update::UpdateStatus`.
 #[tauri::command]
@@ -822,6 +836,7 @@ fn main() {
             remove_game_from_device,
             install_xenia,
             pair_server,
+            unpair_server,
             check_for_update,
             download_update,
             show_update_file,

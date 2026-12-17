@@ -30,7 +30,8 @@ test("empty library is the full-screen notice state with its folder icon (#94)",
   assert.ok(!js.includes("EMPTY_LIBRARY_TEXT"), "folder layout is not rendered by app.js");
   const notice = html.slice(html.indexOf('id="notice"'), html.indexOf('id="launch-view"'));
   assert.ok(notice.includes('data-notice-icon="folder"'), "folder icon exists");
-  assert.ok(notice.includes('id="notice-btn"'), "notice keeps its one button");
+  assert.ok(notice.includes('id="notice-btn"'), "notice keeps its primary action button");
+  assert.ok(notice.includes('id="notice-secondary"'), "notice has the secondary Retry/Settings action (#158)");
 });
 
 test("folder-layout instructions live in Settings, not the main view", () => {
@@ -40,24 +41,32 @@ test("folder-layout instructions live in Settings, not the main view", () => {
   assert.ok(pane.includes("GOD package"), "GOD layout in Settings");
 });
 
-test("Settings leads with Server URL, Pairing code and Pair with server only", () => {
+test("Settings > Server shows the paired server, with Re-pair only behind Advanced (#158)", () => {
   const pane = html.slice(html.indexOf('data-pane="server"'), html.indexOf('data-pane="storage"'));
-  assert.ok(pane.includes("<span>Server URL</span>"), "Server URL row");
-  assert.ok(pane.includes("<span>Pairing code</span>"), "Pairing code row");
-  assert.ok(pane.includes('id="pair">Pair with server</button>'), "Pair with server button");
-  assert.ok(!pane.includes("Server address"), "old label is gone");
-  assert.ok(!/<span>Token<\/span>|Manual token/i.test(pane), "no normal sign-in-secret row");
-  // The manual entry survives only inside the collapsed Advanced fold.
+  // Paired (normal) state: read-only server address, no pairing code
+  // field and no Pair button in Settings default.
+  assert.ok(pane.includes('id="server-paired-rows"'), "paired rows exist");
+  assert.ok(pane.includes('id="server-paired-url"'), "paired server address value exists");
+  assert.ok(pane.includes(">Server address</span>"), "paired row is labelled Server address");
+  assert.ok(!pane.includes("<span>Pairing code</span>"), "no pairing code row in Settings");
+  assert.ok(!pane.includes('id="pair">Pair with server</button>'), "no Pair with server button in Settings");
+  assert.ok(!html.includes('id="pair-code"'), "no pairing code input in Settings");
+  assert.ok(!html.includes('id="manual-signin"'), "manual sign-in moved to the first-access pairing screen");
+  assert.ok(pane.includes('id="server-unpaired-rows" hidden'), "unpaired rows start hidden");
+  assert.ok(pane.includes('id="open-pairing"'), "unpaired pane points back to the pairing screen");
+  // Re-pair sits inside the collapsed Advanced fold.
   const foldAt = pane.indexOf('id="advanced-toggle"');
-  const pairAt = pane.indexOf('id="pair"');
-  assert.ok(foldAt > pairAt, "Advanced fold sits below Pair with server");
-  assert.ok(pane.includes('aria-expanded="false"'), "fold starts closed");
-  assert.ok(pane.includes('<div id="advanced-signin" hidden>'), "fold content hidden by default");
-  assert.ok(pane.includes("<span>Manual sign-in</span>"), "fold row uses sign-in wording");
-  // Its input is empty by default (no value attribute at all).
-  const input = html.match(/<input id="manual-signin"[^>]*>/);
-  assert.ok(input, "manual sign-in input exists for the override mode");
-  assert.ok(!/\bvalue=/.test(input[0]), "manual sign-in input starts empty");
+  assert.ok(foldAt >= 0, "Advanced toggle exists");
+  assert.ok(pane.includes('id="advanced-server" hidden'), "Advanced content hidden by default");
+  assert.ok(pane.indexOf('id="re-pair"') > pane.indexOf('id="advanced-server"'), "Re-pair lives inside Advanced");
+  assert.ok(pane.includes(">Advanced</button>"), "Advanced label");
+  assert.ok(pane.includes(">Re-pair this PC</span>"), "Re-pair row label");
+  assert.ok(html.includes('id="re-pair-confirm-dialog"'), "re-pair confirmation dialog exists");
+  const dialog = html.slice(html.indexOf('id="re-pair-confirm-dialog"'), html.indexOf('id="update-install-dialog"'));
+  assert.ok(dialog.includes('id="re-pair-cancel"') && dialog.includes('id="re-pair-confirm"'), "Cancel and Re-pair actions");
+  assert.ok(js.includes("openRePairConfirm"), "Re-pair opens the confirmation");
+  assert.ok(js.includes('invoke("unpair_server")'), "confirming disconnects via the Rust unpair command");
+  assert.ok(js.includes('openPairing("repair")'), "confirming opens the pairing screen");
 });
 
 test("no visible UI text names a token", () => {
@@ -222,8 +231,9 @@ test("focus stays sensible on the empty notice screen (#94)", () => {
   // its action through playCurrent, and Tab/Menu still reach
   // Settings from the home screens.
   assert.ok(js.includes('"Refresh", refreshGames, "empty")'), "empty notice Refresh wired to refreshGames");
-  assert.ok(js.includes("if (noticeActive) {\n    if (noticeAction) noticeAction();"), "A/Enter runs the notice action");
+  assert.ok(js.includes("if (noticeActive) {\n    if (document.activeElement === noticeSecondaryBtn && noticeSecondaryAction) noticeSecondaryAction();\n    else if (noticeAction) noticeAction();"), "A/Enter runs the focused notice action");
   assert.ok(js.includes('noticeBtn.addEventListener("click", playCurrent)'), "click runs the same action");
+  assert.ok(js.includes('noticeSecondaryBtn.addEventListener("click"'), "secondary notice button wired");
 });
 
 test("the launch view is modal: Tab traps or is ignored, pad Menu and openMenu cannot open Settings under it (#94 QA Medium)", () => {
@@ -239,7 +249,7 @@ test("the launch view is modal: Tab traps or is ignored, pad Menu and openMenu c
   assert.ok(js.includes("RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)"), "launch guard consulted by pad and menu paths");
   const padMenu = js.indexOf("padPrevButtons, pad.buttons, 9) && !busy");
   const padGuard = js.indexOf("settingsBlockedByLaunch", padMenu);
-  const padOpen = js.indexOf("else if (isHome(currentScreen)) openQuickProfile();", padMenu);
+  const padOpen = js.indexOf("else if (isHome(currentScreen) || (currentScreen === \"pairing\" && !paired)) openQuickProfile();", padMenu);
   assert.ok(padMenu >= 0 && padGuard > padMenu && padGuard < padOpen, "pad Menu guard sits before the quick menu opens (v3: Menu toggles the avatar card, #138)");
   // Defense in depth: openMenu itself refuses while the view is up.
   const openMenuAt = js.indexOf("function openMenu(");
@@ -285,8 +295,9 @@ test("standalone Profile dialog fits its grown surface without clipping Save (#1
 });
 
 test("notice focus, Esc dismissal and letter-sheet focus return (#102 Lows 1-3)", () => {
-  assert.ok(js.includes("if (!noticeEl.hidden && !noticeBtn.hidden) noticeBtn.focus();"), "showNotice focuses its button");
-  assert.ok(js.includes("trapDialog(event, [noticeBtn])"), "Tab traps on the notice button instead of opening Settings");
+  assert.ok(js.includes("if (!noticeEl.hidden && !noticeBtn.hidden) noticeBtn.focus();"), "showNotice focuses its primary button");
+  assert.ok(js.includes("const noticeButtons = [noticeBtn, noticeSecondaryBtn].filter((b) => !b.hidden);"), "notice Tab trap includes both actions");
+  assert.ok(js.includes("trapDialog(event, noticeButtons)"), "Tab traps on the notice buttons instead of opening Settings");
   const goBack = js.slice(js.indexOf("function goBack()"), js.indexOf("function playCurrent()"));
   assert.ok(goBack.includes("if (noticeActive && isHome(currentScreen))"), "goBack has a notice branch");
   assert.ok(goBack.includes("clearNotice();"), "Esc on a notice clears it");
@@ -693,7 +704,7 @@ test("v3 remaining screens: quick menu, settings sizes, sheets, notices, picker 
   }
   assert.ok(html.includes('id="quick-server-status"'), "quick menu shows the server state");
   assert.ok(js.includes("function openQuickProfile()"), "avatar opens the quick menu");
-  assert.ok(js.includes('else if (isHome(currentScreen)) openQuickProfile();'), "pad Menu opens the quick menu on home screens");
+  assert.ok(js.includes('else if (isHome(currentScreen) || (currentScreen === "pairing" && !paired)) openQuickProfile();'), "pad Menu opens the quick menu on home screens and first-access pairing");
   assert.ok(js.includes("if (quickOpen) { moveQuickFocus(dir); return; }"), "arrows move through the quick menu");
   assert.ok(js.includes("if (quickOpen) { playUiSound(\"back\"); closeQuickProfile(); return; }"), "B/Esc closes the quick menu");
   assert.ok(js.includes("trapDialog(event, quickActions)"), "Tab traps in the quick menu");
@@ -723,11 +734,12 @@ test("v3 remaining screens: quick menu, settings sizes, sheets, notices, picker 
   assert.ok(html.includes('id="saves-versions-list"'), "server versions list kept");
   assert.ok(html.includes('id="saves-restore-confirm-btn"'), "restore confirm kept");
   assert.ok(css.includes('#saves-restore-confirm .options-rows { display: flex;'), "restore choices are pills");
-  // Notices: pairing steps and the select legend.
-  assert.ok(html.includes('id="notice-steps"'), "numbered pairing steps exist");
-  assert.ok(js.includes('title === "Connect to your server"'), "steps show only for the pairing notice");
+  // Notices: ordering legend (no pairing steps in the notice) and
+  // the first-access pairing screen carries the numbered steps.
+  assert.ok(!html.includes('id="notice-steps"'), "pairing steps left the notice");
+  assert.ok(html.includes('id="pairing-steps"'), "pairing screen has numbered steps");
   assert.ok(html.includes('id="notice-legend"'), "notice legend exists");
-  assert.ok(css.includes('#notice-btn[hidden] ~ .notice-legend { display: none; }'), "legend hides without a notice button");
+  assert.ok(css.includes(".notice-actions:not(:has(button:not([hidden]))) + .notice-legend { display: none; }"), "legend hides without a notice action button");
   assert.ok(css.includes('#notice-title { font-size: calc(var(--u) * 84); }'), "84u notice title");
   // User picker: cards on a sheet, preview + error in add view.
   assert.ok(css.includes('#user-picker-dialog { place-items: stretch; background: var(--bg); }'), "picker is a sheet");
@@ -741,9 +753,9 @@ test("v3 remaining screens: quick menu, settings sizes, sheets, notices, picker 
   // Server indicator states are distinct (QA #139 Low): Not
   // paired and Access denied never masquerade as offline.
   assert.ok(js.includes('setServerState("notPaired")'), "unpaired shows its own state");
-  assert.ok(js.includes('state === "notPaired" ? "Not paired"'), "Not paired label");
+  assert.ok(js.includes('notPaired: ["server.notPaired", "server.notPaired"]'), "Not paired label comes from i18n");
   assert.ok(js.includes('e && e.kind === "unauthorized" ? "accessDenied" : "offline"'), "401/403 shows Access denied, not offline");
-  assert.ok(js.includes('state === "accessDenied" ? "Access denied"'), "Access denied label");
+  assert.ok(js.includes('accessDenied: ["server.accessDenied", "server.accessDenied"]'), "Access denied label");
   assert.ok(css.includes('.server-indicator[data-state="notPaired"]'), "amber dot styling for the new states");
   assert.ok(css.includes('#settings[data-menu-mode="profile"] .profile-bar, #settings .profile-bar { display: none; }'), "top-bar preview bar hidden so it cannot overlap the help line");
 });
