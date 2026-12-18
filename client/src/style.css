@@ -599,45 +599,39 @@ body {
   pointer-events: none;
 }
 
-/* Swapping the picture for a licensed photo: same box, same floor. */
-.stage-item img {
+/* Original system art family (#182): one shared frame for every SVG,
+   the illustration sits on the same line above the floor. */
+.stage-art {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  bottom: calc(var(--u) * 26);
+  width: calc(var(--u) * 650);
+  margin-left: calc(var(--u) * -325);
+}
+.stage-item img {
+  display: block;
   width: 100%;
-  height: 100%;
-  object-fit: contain;
-  object-position: 50% 100%;
+  height: auto;
   user-select: none;
   -webkit-user-drag: none;
 }
 
-/* The visible edge sits just above the floor for every controller. */
-.stage-photo {
-  position: absolute;
-  left: calc(50% + var(--u) * var(--photo-left));
-  bottom: calc(var(--u) * var(--photo-bottom));
-  width: calc(var(--u) * var(--photo-width));
-}
-.stage-photo img {
-  position: static;
-  display: block;
-  height: auto;
-}
-
-/* No shipped controller art for this system: the mirrored initials,
-   typeset like a game tile without a cover. */
+/* No shipped art for an unknown system: a neutral plate with the
+   initials, same language as the console family. */
 .stage-fallback {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--u) * 40);
-  transform: translateX(-50%);
+  bottom: calc(var(--u) * 42);
+  margin-left: calc(var(--u) * -260);
   display: flex;
   align-items: center;
   justify-content: center;
-  width: calc(var(--u) * 420);
-  height: calc(var(--u) * 300);
-  border-radius: calc(var(--u) * 24);
-  background: var(--stage-fallback-color, #3b5fa8);
+  width: calc(var(--u) * 520);
+  height: calc(var(--u) * 360);
+  box-sizing: border-box;
+  border-radius: calc(var(--u) * 30);
+  border: 1px solid #5d6575;
+  background: #20252f;
   color: #fff;
   font-size: calc(var(--u) * 120);
   font-weight: 700;
@@ -670,8 +664,7 @@ body {
   to { transform: scaleX(0.94); opacity: 0.78; }
 }
 
-.stage-item.focused > img,
-.stage-item.focused .stage-photo {
+.stage-item.focused .stage-art {
   animation: hero-float 4.8s ease-in-out infinite alternate;
 }
 
@@ -1217,7 +1210,7 @@ body {
   #job.waiting #job-bar span,
   #job.checking #job-bar span,
   .stage-item.focused > img,
-  .stage-item.focused .stage-photo,
+  .stage-item.focused .stage-art,
   .stage-item.focused::after {
     animation: none;
   }
@@ -1322,18 +1315,15 @@ body {
 
 /* R5 preview · room colors, one focus style and stable menu geometry. */
 :root {
-  --menu-room: #172b32;
-  --menu-surface: #233a42;
-  --menu-row: #2b454e;
-  --menu-edge: #667c83;
-  --menu-ink: #f7f8f8;
-  --menu-muted: #cfdbdf;
-  --menu-focus: #eef4ec;
-  --menu-focus-ink: #182a27;
+  --menu-room: #161a22;
+  --menu-surface: #20252f;
+  --menu-row: #2d3340;
+  --menu-edge: #5d6575;
+  --menu-ink: #ffffff;
+  --menu-muted: rgb(255 255 255 / .76);
+  --menu-focus: #ffffff;
+  --menu-focus-ink: #161a22;
 }
-:root[data-r5-room="storage"] { --menu-room: #16282b; --menu-surface: #23393b; --menu-row: #2b4547; --menu-edge: #667f80; }
-:root[data-r5-room="profile"] { --menu-room: #2b2137; --menu-surface: #3a2d49; --menu-row: #463759; --menu-edge: #81708e; }
-:root[data-r5-room="about"] { --menu-room: #252936; --menu-surface: #323748; --menu-row: #3a4154; --menu-edge: #767e93; }
 
 #topbar { height: calc(80 * var(--u)); top: calc(40 * var(--u)); }
 #top-right { gap: calc(20 * var(--u)); }
@@ -1496,13 +1486,11 @@ button.menu-row .row-value { margin-left: auto; }
 .menu-pane[data-pane="profile"] .pane-head { min-height: calc(64 * var(--u)); margin-bottom: calc(12 * var(--u)); }
 .menu-pane[data-pane="profile"] .menu-row { min-height: calc(68 * var(--u)); }
 /* Profile pane budget (issue #102): the pane (name row, three
-   sound rows, avatar/color lines and, standalone, the preview
-   bar) is taller than the fixed surface, so the Color row and
-   the Saved/Save row spilled outside the card. Like About
-   (#91 QA), the surface grows while Profile is showing and
-   the Save row insets inside the grown card; the pane's own
-   spacing compacts a little so content ends well above the
-   bottom edge and the Save row is never clipped. */
+   sound rows, avatar/color lines) is taller than the fixed
+   surface, so the surface grows while Profile is showing and the
+   Save bar insets inside the grown card (Profile has editable
+   drafts, #183); the pane's own spacing compacts a little so
+   content ends well above the bottom edge. */
 .menu-surface:has(.menu-pane[data-pane="profile"]:not([hidden])) {
   height: calc(700 * var(--u));
 }
@@ -1581,12 +1569,16 @@ button.menu-row .row-value { margin-left: auto; }
    the full API URL) stays readable above the buttons (#91 QA). */
 .menu-pane[data-pane="about"]:has(#update-detail:not([hidden])) #update-notes { display: none; }
 /* The help line must never paint over the About buttons (QA on
-   #91): while About is open the surface grows, the pane flexes,
-   and the help line takes reserved flow space at the bottom
-   instead of floating over the pane content. */
+   #91): the pane flexes and the help line takes reserved flow space
+   at the bottom instead of floating over the pane content. About has
+   no Save bar (#183), so its card uses the standard 604u height and
+   only grows while update notes/detail/progress need the extra room. */
 .menu-surface:has(.menu-pane[data-pane="about"]:not([hidden])) {
   display: flex;
   flex-direction: column;
+  height: calc(604 * var(--u));
+}
+.menu-surface:has(.menu-pane[data-pane="about"]:not([hidden])):has(#update-notes:not([hidden]), #update-detail:not([hidden]), #update-progress:not([hidden])) {
   height: calc(700 * var(--u));
 }
 .menu-surface:has(.menu-pane[data-pane="about"]:not([hidden])) .menu-pane[data-pane="about"] {
@@ -1597,16 +1589,8 @@ button.menu-row .row-value { margin-left: auto; }
   position: static;
   margin-top: calc(16 * var(--u));
   flex: none;
-  /* Stay clear of the Saved/Save-settings row at the surface's
-     bottom right instead of running underneath it. */
   max-width: calc(640 * var(--u));
   overflow-wrap: anywhere;
-}
-/* The grown About card must not swallow the Save row: inset it
-   by the surface padding and keep its bottom inside the card. */
-#settings:has(.menu-pane[data-pane="about"]:not([hidden])) .menu-save {
-  top: calc(872 * var(--u));
-  right: calc(134 * var(--u));
 }
 .menu-pane[data-pane="about"]:has(#update-notes:not([hidden])) #update-disclaimer,
 .menu-pane[data-pane="about"]:has(#update-detail:not([hidden])) #update-disclaimer,
@@ -2629,7 +2613,7 @@ button.menu-row:focus .row-value { color: #344940; }
 }
 .pair-input::placeholder { color: rgb(255 255 255 / .58); font-weight: 500; opacity: 1; }
 .pair-input:focus {
-  background: #1d363e;
+  background: var(--menu-surface);
   border-color: #ffffff;
   outline: calc(var(--u) * 3) solid #ffffff;
   outline-offset: calc(var(--u) * 3);
@@ -2689,7 +2673,7 @@ button.menu-row:focus .row-value { color: #344940; }
   font-weight: 650;
   color: #ffffff;
   background: var(--menu-room);
-  border: 2px solid #a7bcc1;
+  border: 2px solid var(--menu-edge);
   border-radius: calc(14 * var(--u));
   cursor: pointer;
 }

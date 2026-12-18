@@ -1172,6 +1172,7 @@ function paintMenuChrome() {
   if (profileHeading) profileHeading.textContent = menuMode === "profile" ? t("settings.appearance.title") : t("settings.profile.title");
   if (saveState) saveState.textContent = t("settings." + (saveState.dataset.dirty || "saved"));
   paintLanguageRow();
+  syncSaveBar();
 }
 
 // Re-renders the update pane in the active language after a language
@@ -1388,19 +1389,24 @@ function lastPlayedSystem() {
   return RetroNav.lastPlayedSystemIndex(systems, playedAt);
 }
 
-// Controller cutouts shipped with the client, from 'self' only
-// (client/src/controllers/). Systems without one fall back to a
-// typeset tile. Metrics are the preview placements (design px).
-const CONTROLLERS = {
-  xbox360: { src: "controllers/xbox360.png", width: 775, left: -387.5, bottom: 6.08, shadowHalf: 319, lift: 0.08 },
-  snes: { src: "controllers/snes.png", width: 798.36, left: -399.18, bottom: 36.12, shadowHalf: 319, lift: 42.38 },
-  gba: { src: "controllers/gba.png", width: 796.78, left: -398.12, bottom: 18.3, shadowHalf: 319, lift: 23.45 },
+// Original system art family shipped with the client and shared with
+// the web admin (#182): client/src/systems/<id>.svg, from 'self' only.
+// One flat illustration style and palette covers every system; the
+// admin embeds the same files at /admin/assets/<id>.svg. Unknown
+// systems fall back to a neutral typeset plate.
+const SYSTEM_ART = {
+  xbox360: "systems/xbox360.svg",
+  snes: "systems/snes.svg",
+  gba: "systems/gba.svg",
+  gb: "systems/gb.svg",
+  gbc: "systems/gbc.svg",
+  nds: "systems/nds.svg",
+  psp: "systems/psp.svg",
 };
 function stageFallback(info) {
   const span = document.createElement("span");
   span.className = "stage-fallback";
   span.textContent = RetroNav.initials(info.name);
-  span.style.setProperty("--stage-fallback-color", info.color);
   return span;
 }
 
@@ -1415,29 +1421,26 @@ function renderSystems() {
     item.className = "stage-item";
     item.setAttribute("role", "option");
     item.setAttribute("aria-label", info.name + ", " + countText(sys.games.length));
-    const img = document.createElement("img");
-    img.alt = "";
-    img.draggable = false;
-    const controller = CONTROLLERS[sys.id];
+    const artSrc = SYSTEM_ART[sys.id];
     let artwork;
-    if (controller) {
-      // The wrapper holds the original transparent PNG without distorting it.
-      const photo = document.createElement("span");
-      photo.className = "stage-photo";
-      photo.style.setProperty("--photo-left", controller.left);
-      photo.style.setProperty("--photo-bottom", controller.bottom);
-      photo.style.setProperty("--photo-width", controller.width);
-      item.style.setProperty("--shadow-half", controller.shadowHalf);
-      item.style.setProperty("--lift", controller.lift);
-      photo.append(img);
-      artwork = photo;
+    if (artSrc) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.draggable = false;
+      // One uniform frame size for every system: the SVG carries its
+      // own flat illustration, so nothing needs per-system photo
+      // placement metrics.
+      const art = document.createElement("span");
+      art.className = "stage-art";
+      art.append(img);
+      artwork = art;
       img.addEventListener("error", () => {
-        artwork.replaceWith(stageFallback(info));
-        artwork = photo;
+        const fallback = stageFallback(info);
+        art.replaceWith(fallback);
+        artwork = fallback;
       }, { once: true });
-      img.src = controller.src;
+      img.src = artSrc;
     } else {
-      // No shipped cutout for this system: typeset fallback.
       artwork = stageFallback(info);
     }
     const progress = document.createElement("div");
@@ -1730,9 +1733,9 @@ function renderShelf(games) {
 function paintBackdrop() {
   const plain = () => { setBackdrop(hexToRgb(SETTINGS_COLOR), null, "plain"); syncMusic(); };
   if (currentScreen === "settings") {
-    setBackdrop(hexToRgb(MENU_ROOMS[menuCategory]), null, "menu");
+    setBackdrop(hexToRgb(SETTINGS_ROOM), null, "menu");
   } else if (currentScreen === "pairing") {
-    setBackdrop(hexToRgb(MENU_ROOMS.server), null, "menu");
+    setBackdrop(hexToRgb(SETTINGS_ROOM), null, "menu");
   } else if (noticeActive) {
     plain();
   } else if (currentScreen === "systems") {
@@ -2351,12 +2354,14 @@ const categories = [...menu.querySelectorAll(".category")];
 const menuHelp = document.getElementById("menu-help");
 const saveState = document.getElementById("menu-save-state");
 const saveButton = document.getElementById("menu-save-btn");
+const saveBar = document.getElementById("menu-save");
 const cacheDialog = document.getElementById("cache-dialog");
 const cacheButton = document.getElementById("cache-choice");
 const cacheOptions = [...cacheDialog.querySelectorAll("[data-limit]")];
 const profileInput = document.getElementById("profile-input");
 const field = (id) => document.getElementById(id);
-const MENU_ROOMS = { server: "#172b32", storage: "#16282b", profile: "#2b2137", about: "#252936" };
+// One neutral settings room for every category (DESIGN.md v2; #183).
+const SETTINGS_ROOM = "#161a22";
 const avatars = [
   ["Spark", '<path d="M16 3l3.1 9.9L29 16l-9.9 3.1L16 29l-3.1-9.9L3 16l9.9-3.1z"/>'],
   ["Peak", '<path d="M3 25l9-15 4 6 4-9 9 18zM9 15l3 4 3-4m3-3 2 3 2-3"/>'],
@@ -2378,6 +2383,8 @@ let menuMode = "settings";
 let cacheOpen = false;
 let pendingAction = false;
 let isPaired = false;
+let saveChipTimer = 0;
+let saveChipUntil = 0;
 let menuError = null;
 const formInputs = [...menu.querySelectorAll("input")];
 
@@ -2923,11 +2930,40 @@ field("language-toggle").addEventListener("click", () => {
   setAppLanguage(next);
 });
 
+// Save bar visibility (#183): Storage and Profile own editable drafts;
+// Server only while unpaired (there the address row is editable);
+// About has no editable fields. The v3 chip stays hidden when clean,
+// shows "Unsaved" while editing and "Saved" for 2.5 s after saving.
+function paneHasSave(category) {
+  if (category === "server") return !isPaired;
+  return category === "storage" || category === "profile";
+}
+function syncSaveBar() {
+  const show = paneHasSave(menuCategory);
+  if (saveBar) saveBar.hidden = !show;
+  const key = saveState.dataset.dirty || "saved";
+  const dirty = key === "unsaved";
+  const savedFlash = (key === "saved" || key === "profileSaved") && Date.now() < saveChipUntil;
+  saveState.hidden = !show || (!dirty && !savedFlash);
+}
+function flashSavedChip() {
+  saveChipUntil = Date.now() + 2500;
+  clearTimeout(saveChipTimer);
+  saveChipTimer = setTimeout(() => {
+    saveChipTimer = 0;
+    saveChipUntil = 0;
+    syncSaveBar();
+  }, 2600);
+  syncSaveBar();
+}
+
 function setDirty(value, stateKey) {
   const key = stateKey || (value ? "unsaved" : "saved");
   saveState.dataset.dirty = key;
   saveState.textContent = t("settings." + key);
   saveState.dataset.good = key === "saved" ? "true" : "false";
+  if (key === "unsaved") saveChipUntil = 0;
+  syncSaveBar();
 }
 
 function hasConfigDraft() {
@@ -2987,6 +3023,7 @@ function renderMenuConfig(config) {
   folder.textContent = config.cacheDir || t("common.unavailable");
   folder.title = folder.textContent;
   syncRows();
+  syncSaveBar();
 }
 
 function menuFeedback(message, error = false) {
@@ -2997,7 +3034,6 @@ function menuFeedback(message, error = false) {
 function setCategory(category, animate = true) {
   const previous = menuCategory;
   menuCategory = category;
-  document.documentElement.dataset.r5Room = category;
   categories.forEach(btn => {
     if (btn.dataset.category === category) btn.setAttribute("aria-current", "true");
     else btn.removeAttribute("aria-current");
@@ -3009,6 +3045,7 @@ function setCategory(category, animate = true) {
   });
   field("panel-profile").textContent = menuMode === "profile" ? t("settings.appearance.title") : t("settings.profile.title");
   paintLanguageRow();
+  syncSaveBar();
   menuFeedback(menuError?.category === category ? menuError.text : "", menuError?.category === category);
   if (currentScreen === "settings") {
     paintBackdrop();
@@ -3056,7 +3093,7 @@ function panelButtons() {
   const rows = [...pane.querySelectorAll("button:not(:disabled):not([data-profile-key])")]
     .filter((el) => !el.closest("[hidden]"));
   pane.querySelectorAll('[role="group"]').forEach(group => rows.push(activeOptions(group)));
-  if (!saveButton.disabled) rows.push(saveButton);
+  if (saveBar && !saveBar.hidden && !saveButton.disabled) rows.push(saveButton);
   return rows;
 }
 
@@ -3886,6 +3923,7 @@ function saveSettings(event) {
     const hasOtherDrafts = menuMode === "profile" && hasConfigDraft();
     if (!hasOtherDrafts) formInputs.forEach(el => delete el.dataset.changed);
     setDirty(hasOtherDrafts, hasOtherDrafts ? "profileSaved" : "saved");
+    flashSavedChip();
     menuFeedback("");
   }, t("settings.error.save"));
 }
@@ -4222,6 +4260,7 @@ makeOptions(field("profile-avatars"), "avatar", avatars, true);
 makeOptions(field("profile-colors"), "color", colors, false);
 syncRows();
 setDirty(false);
+syncSaveBar();
 
 
 // Save-conflict dialog (issue #6, slice 2): play_game waits in

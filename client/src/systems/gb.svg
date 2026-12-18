@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 400">
+  <!-- Retro Hub original system art family (#182): vertical handheld console. -->
+  <path d="M202 60H378C389 60 398 69 398 80V308C398 340 372 364 340 364H202C192 364 184 356 184 346V80C184 69 191 60 202 60Z" fill="#c9d1db"/>
+  <path d="M198 52H370C381 52 390 61 390 72V298C390 330 364 356 332 356H198C188 356 180 348 180 338V72C180 61 187 52 198 52Z" fill="#eef1f5"/>
+  <rect x="212" y="94" width="146" height="118" rx="12" fill="#9aa5b4"/>
+  <rect x="226" y="106" width="118" height="86" rx="5" fill="#161a22"/>
+  <rect x="236" y="116" width="30" height="7" rx="3.5" fill="#334155"/>
+  <circle cx="342" cy="192" r="5" fill="#9faf8a"/>
+  <path d="M214 240h42v18h-42zM226 228h18v42h-18z" fill="#2d3340" stroke="#2d3340" stroke-width="8" stroke-linejoin="round"/>
+  <circle cx="312" cy="288" r="21" fill="#9faf8a"/>
+  <circle cx="352" cy="254" r="21" fill="#9faf8a"/>
+  <rect x="266" y="292" width="32" height="11" rx="5.5" fill="#9aa5b4" transform="rotate(-22 282 297)"/>
+  <rect x="296" y="316" width="32" height="11" rx="5.5" fill="#9aa5b4" transform="rotate(-22 312 321)"/>
+  <g fill="none" stroke="#9aa5b4" stroke-width="5" stroke-linecap="round">
+    <path d="M316 338l20-12"/>
+    <path d="M330 344l20-12"/>
+    <path d="M344 350l20-12"/>
+  </g>
+</svg>

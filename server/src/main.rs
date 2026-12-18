@@ -1217,9 +1217,10 @@ mod tests {
         (status, headers, bytes)
     }
 
-    /// S1 (issue #36): the embedded admin pages serve with a
-    /// same-origin CSP, known platform photos answer as PNG, and
-    /// unknown assets are 404 (never a filesystem lookup).
+    /// S1 (issue #36; #182): the embedded admin pages serve with a
+    /// same-origin CSP, the seven shared system SVGs answer as
+    /// image/svg+xml, and unknown assets are 404 (never a filesystem
+    /// lookup).
     #[tokio::test]
     async fn admin_pages_serve_embedded_with_self_csp() {
         let app = test_app().await;
@@ -1264,23 +1265,30 @@ mod tests {
             "app.js must not use inline style attributes"
         );
 
-        for system in ["xbox360", "snes", "gba"] {
-            let uri = format!("/admin/assets/{system}.png");
+        for system in ["xbox360", "snes", "gba", "gb", "gbc", "nds", "psp"] {
+            let uri = format!("/admin/assets/{system}.svg");
             let (status, headers, bytes) = get(app.clone(), &uri).await;
             assert_eq!(status, StatusCode::OK, "uri {uri}");
             assert_eq!(
                 headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
-                "image/png"
+                "image/svg+xml"
             );
-            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "uri {uri} is a PNG");
+            let body = String::from_utf8_lossy(&bytes);
+            assert!(body.contains("<svg"), "uri {uri} is an SVG");
+            assert!(
+                body.contains("viewBox=\"0 0 560 400\""),
+                "uri {uri} shares the family viewBox"
+            );
+            assert!(
+                !body.contains("<script"),
+                "uri {uri} stays a static drawing"
+            );
         }
         for uri in [
-            "/admin/assets/nes.png",
-            // No shipped controller art for GB/GBC yet (issue #119
-            // licensing flag): the admin typeset-tile fallback
-            // serves them, the asset endpoint stays 404.
+            "/admin/assets/nes.svg",
+            // The old photo files and other formats stay gone (#182).
+            "/admin/assets/xbox360.png",
             "/admin/assets/gb.png",
-            "/admin/assets/gbc.png",
             "/admin/assets/../style.css",
             "/admin/nope.js",
         ] {

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 400">
+  <!-- Retro Hub original system art family (#182): wide-screen handheld console. -->
+  <rect x="64" y="88" width="96" height="34" rx="15" fill="#9aa5b4"/>
+  <rect x="400" y="88" width="96" height="34" rx="15" fill="#9aa5b4"/>
+  <rect x="28" y="126" width="504" height="192" rx="96" fill="#c9d1db"/>
+  <rect x="28" y="110" width="504" height="192" rx="96" fill="#eef1f5"/>
+  <rect x="152" y="134" width="256" height="146" rx="14" fill="#9aa5b4"/>
+  <rect x="166" y="146" width="228" height="122" rx="7" fill="#161a22"/>
+  <rect x="178" y="156" width="42" height="9" rx="4.5" fill="#334155"/>
+  <path d="M76 206h40v18h-40zM87 195h18v40h-18z" fill="#2d3340" stroke="#2d3340" stroke-width="8" stroke-linejoin="round"/>
+  <circle cx="96" cy="272" r="17" fill="#9aa5b4"/>
+  <circle cx="96" cy="272" r="9" fill="#2d3340"/>
+  <circle cx="464" cy="190" r="14" fill="#78b6d8"/>
+  <circle cx="464" cy="242" r="14" fill="#78b6d8"/>
+  <circle cx="438" cy="216" r="14" fill="#78b6d8"/>
+  <circle cx="490" cy="216" r="14" fill="#78b6d8"/>
+  <rect x="252" y="286" width="24" height="8" rx="4" fill="#9aa5b4" transform="rotate(-22 264 290)"/>
+  <rect x="284" y="286" width="24" height="8" rx="4" fill="#9aa5b4" transform="rotate(-22 296 290)"/>
+</svg>
