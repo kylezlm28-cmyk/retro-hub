@@ -105,6 +105,60 @@ test("the available branch still offers the candidate", () => {
   assert.equal(s.updateBtn.dataset.state, "available");
 });
 
+test("language repaint keeps a downloaded path visible and skips an in-flight reset (#171, #185)", () => {
+  const start = js.indexOf("function repaintUpdateForLanguage() {");
+  const end = js.indexOf("\n}\n", start);
+  assert.ok(start >= 0 && end > start, "repaintUpdateForLanguage found in app.js");
+  const repaintFn = js.slice(start, end + 3);
+  const applyFn = js.slice(js.indexOf("function applyLanguage() {"), js.indexOf("function setAppLanguage(lang) {"));
+  assert.ok(applyFn.includes("repaintUpdateForLanguage();"), "applyLanguage repaints update copy");
+  const rig = () => {
+    let renders = 0;
+    const s = {
+      t: (key, vars) => I18n.t(key, vars),
+      lastUpdateStatus: {
+        state: "available",
+        currentVersion: "0.1.0",
+        candidate: { version: "0.2.0", tag: "v0.2.0", installerName: "setup.exe", notes: "fixes" },
+      },
+      updateDownloadInFlight: false,
+      downloadedUpdate: { tag: "v0.2.0", path: "C:\\Users\\Ana\\Downloads\\RetroHub.exe" },
+      updateInstallBtn: el(),
+      updateDetailEl: el(),
+      getRenders: () => renders,
+      renderUpdateStatus() {
+        renders += 1;
+        s.updateDetailEl.textContent = "";
+        s.updateDetailEl.hidden = true;
+      },
+    };
+    vm.createContext(s);
+    vm.runInContext(repaintFn + "\nthis.__repaint = repaintUpdateForLanguage;", s);
+    return s;
+  };
+  // Language switch with the installer already downloaded: the path
+  // detail must be visible again after renderUpdateStatus clears it.
+  const downloaded = rig();
+  downloaded.updateDetailEl.hidden = true;
+  downloaded.__repaint();
+  assert.equal(downloaded.getRenders(), 1, "downloaded status re-rendered");
+  assert.equal(
+    downloaded.updateDetailEl.textContent,
+    I18n.t("update.downloadedDetail", { path: downloaded.downloadedUpdate.path }),
+  );
+  assert.equal(downloaded.updateDetailEl.hidden, false, "downloaded path visible");
+  // Language switch mid-download: no render that would zero/hide the
+  // progress bar; detail shows the localized downloading label.
+  const inFlight = rig();
+  inFlight.updateDownloadInFlight = true;
+  inFlight.updateDetailEl.hidden = false;
+  inFlight.updateDetailEl.textContent = "Baixando 1 MB de 2 MB";
+  inFlight.__repaint();
+  assert.equal(inFlight.getRenders(), 0, "in-flight status not reset");
+  assert.equal(inFlight.updateDetailEl.textContent, I18n.t("update.downloading"));
+  assert.equal(inFlight.updateDetailEl.hidden, false, "in-flight detail stays visible");
+});
+
 test("a newly found version clears a stale download error and progress (#108)", () => {
   const s = rig();
   stale(s);
