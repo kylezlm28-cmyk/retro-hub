@@ -330,8 +330,12 @@ async fn list_games(
     app: AppHandle,
     system: Option<String>,
 ) -> Result<Vec<library::ClientGame>, library::ApiError> {
-    let cfg =
+    let mut cfg =
         ClientConfig::load(&config_path(&app).map_err(|m| library::api_error("server_error", m))?);
+    // Every library listing carries this install's machine id so the
+    // server registers the machine for admin visibility (#178); old
+    // configs mint and persist one on their first listing.
+    saves::ensure_machine_id(&app, &mut cfg);
     let root = cache_root(&app, &cfg).map_err(|m| library::api_error("server_error", m))?;
     library::list_games_for_ui(&cfg, system.as_deref(), &root).await
 }
@@ -449,6 +453,9 @@ async fn pair_server(
     let url = config::normalize_server_url(&server_url)?;
     cfg.token = library::pair_with_code(&url, &code).await?;
     cfg.server_url = url;
+    // A freshly paired PC gets its machine id now (issue #178), so the
+    // first library load already identifies this machine to the server.
+    saves::fill_machine_id(&mut cfg);
     cfg.save(&config_path(&app)?)?;
     // New pairing (possibly a new server): refetch covers fresh.
     library::clear_image_cache();
@@ -620,6 +627,12 @@ async fn download_and_verify(
                 return Err("download stopped".to_string());
             }
         }
+    }
+
+    // A pause/cancel racing the last file must not fall through to
+    // hashing and launching the emulator (#175 review).
+    if downloads::state_of(game_id) != Some(downloads::JobState::Downloading) {
+        return Err(downloads::stopped_message(game_id));
     }
 
     let mut verified = false;

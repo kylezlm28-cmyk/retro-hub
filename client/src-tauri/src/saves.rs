@@ -298,10 +298,21 @@ pub fn random_hex_id() -> String {
     digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
-/// Mint and persist this install's machine id on first use.
-pub fn ensure_machine_id(app: &AppHandle, cfg: &mut ClientConfig) -> String {
+/// Fill an empty machine id in `cfg` without touching disk. Returns
+/// true when a fresh id was minted, so callers that already save the
+/// config (pairing) can persist it in the same write (issue #178).
+pub fn fill_machine_id(cfg: &mut ClientConfig) -> bool {
     if cfg.machine_id.trim().is_empty() {
         cfg.machine_id = random_hex_id();
+        true
+    } else {
+        false
+    }
+}
+
+/// Mint and persist this install's machine id on first use.
+pub fn ensure_machine_id(app: &AppHandle, cfg: &mut ClientConfig) -> String {
+    if fill_machine_id(cfg) {
         if let Ok(path) = crate::config_path(app) {
             if let Err(e) = cfg.save(&path) {
                 eprintln!("saves: cannot persist machine id: {e}");
@@ -1333,6 +1344,23 @@ mod tests {
     fn registry_serial() -> &'static tokio::sync::Mutex<()> {
         static SERIAL: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
         SERIAL.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
+    #[test]
+    fn fill_machine_id_mints_once_and_keeps_existing() {
+        let mut cfg = ClientConfig::default();
+        assert!(cfg.machine_id.is_empty());
+        assert!(fill_machine_id(&mut cfg), "empty config gets a fresh id");
+        let id = cfg.machine_id.clone();
+        assert_eq!(id.len(), 32, "16 random bytes as hex");
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit()), "hex id: {id}");
+        assert!(!fill_machine_id(&mut cfg), "existing id is kept");
+        assert_eq!(cfg.machine_id, id);
+        cfg.machine_id = "   ".to_string();
+        assert!(
+            fill_machine_id(&mut cfg),
+            "whitespace-only id counts as empty"
+        );
     }
 
     struct Tmp(PathBuf);

@@ -514,6 +514,19 @@
     };
   }
 
+  // A launch stopped on purpose by pause/cancel from the Downloads
+  // screen or the launch view (issue #175): the Rust job state maps
+  // to the plain message played back by play_game. These are not
+  // launch failures, so the UI returns to the library with a status
+  // line instead of the Try again / Back failure view.
+  function downloadStopKind(errorText) {
+    const text = typeof errorText === "string" ? errorText.trim() : "";
+    if (text === "Download cancelled") return "cancelled";
+    if (text === "Download paused") return "paused";
+    if (text === "Download stopped") return "stopped";
+    return null;
+  }
+
   // Modal launch view (issue #94, QA): while #launch-view is visible
   // it sits over every screen, so Tab and the pad Menu/Start button
   // must not open Settings underneath it. While the steps run there
@@ -830,6 +843,7 @@
     launchStepFor,
     noticeIconFor,
     launchFailureCopy,
+    downloadStopKind,
     launchTabAction,
     settingsBlockedByLaunch,
     displayImageSrc,

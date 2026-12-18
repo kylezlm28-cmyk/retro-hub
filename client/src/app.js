@@ -384,6 +384,7 @@ const savesVersionsTitleEl = document.getElementById("saves-versions-title");
 const savesVersionsListEl = document.getElementById("saves-versions-list");
 const savesVersionsEmptyEl = document.getElementById("saves-versions-empty");
 const savesVersionsErrorEl = document.getElementById("saves-versions-error");
+const savesVersionsNoteEl = document.getElementById("saves-versions-note");
 const savesRestoreConfirmEl = document.getElementById("saves-restore-confirm");
 const savesRestoreSubEl = document.getElementById("saves-restore-sub");
 const savesRestoreCancelBtn = document.getElementById("saves-restore-cancel");
@@ -454,17 +455,27 @@ const launchTitleEl = document.getElementById("launch-title");
 const launchSystemEl = document.getElementById("launch-system");
 const launchStepsEl = document.getElementById("launch-steps");
 const launchDetailEl = document.getElementById("launch-detail");
+const launchProgressRowEl = document.getElementById("launch-progress-row");
+const launchProgressEl = document.getElementById("launch-progress");
+const launchProgressPctEl = document.getElementById("launch-progress-pct");
+const launchCancelBtn = document.getElementById("launch-cancel");
 const launchFailEl = document.getElementById("launch-fail");
 const launchFailTextEl = document.getElementById("launch-fail-text");
 const launchFailDetailEl = document.getElementById("launch-fail-detail");
 const launchRetryBtn = document.getElementById("launch-retry");
 const launchBackBtn = document.getElementById("launch-back");
 const launchLegendEl = document.getElementById("launch-legend");
+const launchLegendRetryEl = document.getElementById("launch-legend-retry");
+const launchLegendBackEl = document.getElementById("launch-legend-back");
+const launchLegendDownloadsEl = document.getElementById("launch-legend-downloads");
+const launchLegendCancelEl = document.getElementById("launch-legend-cancel");
 
 let playing = false;
-// The game being prepared: { id, title, pct, text }. Progress belongs
-// to it, not to whatever box has the focus. null when idle.
+// The game being prepared: { id, title, pct, text, hasProgress,
+// cancellable }. Progress belongs to it, not to whatever box has
+// the focus. null when idle.
 let job = null;
+let launchCancelBusy = false;
 // Last play failure, shown under that game's title: { id, text }.
 let playError = null;
 // The game this session last started: certainly on this PC, even when
@@ -1222,6 +1233,7 @@ function applyLanguage() {
   if (optionsOpen && optionsGame) {
     optionsSubEl.textContent = systemName(optionsGame.system_id) + " · " + formatSize(optionsGame.size_bytes);
     renderSavesList(optionsGame);
+    if (optionsView === "saves" && !restoreConfirmOpen) renderVersions(optionsGame);
     renderInfoView(optionsGame);
     updateOptionsSavesCount();
     if (restoreConfirmOpen && restoreTarget) {
@@ -3320,8 +3332,11 @@ async function refreshDownloads() {
 }
 
 async function openDownloads() {
-  if (downloadsOpen || optionsOpen || busy || playing || noticeActive || cacheOpen || osk.open
-    || letterSheetOpen || quickOpen || RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)) return;
+  // Downloads stays reachable while Play is preparing/downloading
+  // (#175): the dialog stacks above the launch view so pause/cancel
+  // are never locked behind it.
+  if (downloadsOpen || optionsOpen || busy || noticeActive || cacheOpen || osk.open
+    || letterSheetOpen || quickOpen) return;
   if (!isHome(currentScreen)) return;
   downloadsOrigin = document.activeElement;
   downloadsOpen = true;
@@ -3341,6 +3356,18 @@ function closeDownloads() {
   if (downloadsRefreshTimer !== null) {
     clearTimeout(downloadsRefreshTimer);
     downloadsRefreshTimer = null;
+  }
+  // The launch view may still be running under the closed dialog:
+  // return focus to its visible action (or failure Retry), never to
+  // the shelf hidden behind it (#175).
+  if (!launchViewEl.hidden) {
+    const target = launchFailureOpen
+      ? launchRetryBtn
+      : (!launchCancelBtn.hidden && !launchCancelBtn.disabled ? launchCancelBtn : null);
+    if (target) target.focus({ preventScroll: true });
+    else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    downloadsOrigin = null;
+    return;
   }
   // Focus restore, letter-sheet style (issue #108): back to the
   // focused shelf item / system tile. The recorded origin is
@@ -3427,12 +3454,12 @@ function ensureSavesLoaded(game) {
   });
 }
 
-// Server versions for the Saves view (issue #6 history slice):
-// fetched only for a game on this device, like the local list.
-// Failures stay visible as an error line, never as empty.
+// Server versions for the Saves view (issue #6 history slice, #174):
+// fetched for every game, including server-only ones, so a player can
+// check cloud saves before downloading the game. Failures stay
+// visible as an error line, never as empty.
 function ensureVersionsLoaded(game) {
-  const here = game && (game.cached === true || game.id === startedId);
-  if (!here || saveVersions[game.id] !== undefined || versionsLoading.has(game.id)) {
+  if (!game || saveVersions[game.id] !== undefined || versionsLoading.has(game.id)) {
     return Promise.resolve(saveVersions[game.id] || null);
   }
   versionsLoading.add(game.id);
@@ -3470,6 +3497,7 @@ function saveVersionSize(version) {
 function renderVersions(game) {
   const versions = game ? saveVersions[game.id] : undefined;
   const error = game ? saveVersionsError[game.id] : null;
+  const here = !!game && (game.cached === true || game.id === startedId);
   savesVersionsListEl.replaceChildren();
   if (error) {
     savesVersionsErrorEl.textContent = t("saves.versionsError", { error });
@@ -3479,10 +3507,12 @@ function renderVersions(game) {
     savesVersionsErrorEl.hidden = true;
   }
   savesVersionsEmptyEl.hidden = !(versions && versions.length === 0 && !error);
+  savesVersionsNoteEl.hidden = !(!here && versions && versions.length > 0 && !error);
   (versions || []).forEach((version) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "option-row";
+    btn.disabled = !here;
     const label = saveVersionWhen(version) + " · " + saveVersionPc(version);
     const ariaLabel = label + (saveVersionSize(version) ? ", " + saveVersionSize(version) : "");
     btn.setAttribute("aria-label", t("saves.restoreAria", { label: ariaLabel }));
@@ -3497,7 +3527,7 @@ function renderVersions(game) {
       btn.appendChild(count);
     }
     btn.addEventListener("click", () => openRestoreConfirm(version, btn));
-    btn.addEventListener("mouseenter", () => btn.focus());
+    if (here) btn.addEventListener("mouseenter", () => btn.focus());
     savesVersionsListEl.appendChild(btn);
   });
   savesVersionsTitleEl.hidden = restoreConfirmOpen;
@@ -3515,6 +3545,9 @@ function renderVersions(game) {
 // while the game runs, and uploads the result as a new version.
 function openRestoreConfirm(version, returnEl) {
   if (!optionsGame || restoreConfirmOpen || restoreBusy || !version) return;
+  // A server-only game has no local cache target yet; Rust refuses
+  // the restore, and the disabled rows + note explain why (#174).
+  if (!(optionsGame.cached === true || optionsGame.id === startedId)) return;
   restoreTarget = version;
   restoreReturnEl = returnEl || null;
   savesRestoreSubEl.textContent = t("saves.restoreConfirm", {
@@ -3666,7 +3699,10 @@ function optionsStepBack() {
 
 function renderSavesList(game) {
   const list = (game && saveLists[game.id]) || [];
-  savesSubEl.textContent = t("saves.sub", { title: game.title, count: RetroNav.saveCountText(list.length) });
+  const here = !!game && (game.cached === true || game.id === startedId);
+  savesSubEl.textContent = here
+    ? t("saves.sub", { title: game.title, count: RetroNav.saveCountText(list.length) })
+    : t("saves.subNotOnDevice", { title: game.title });
   savesListEl.replaceChildren();
   list.forEach((save, i) => {
     const row = document.createElement("div");
@@ -3694,6 +3730,7 @@ function renderSavesList(game) {
     }
     savesListEl.appendChild(row);
   });
+  savesEmptyEl.textContent = t(here ? "saves.empty" : "saves.notOnDevice");
   savesEmptyEl.hidden = list.length > 0;
 }
 
@@ -4400,7 +4437,13 @@ function activateFocused() {
     (document.activeElement === launchBackBtn ? launchBackBtn : launchRetryBtn).click();
     return;
   }
-  if (!launchViewEl.hidden) return;
+  if (!launchViewEl.hidden) {
+    if (document.activeElement === launchCancelBtn
+      && !launchCancelBtn.hidden && !launchCancelBtn.disabled) {
+      launchCancelBtn.click();
+    }
+    return;
+  }
   if (busy) return;
   if (!isHome(currentScreen)) {
     playUiSound("confirm");
@@ -4432,10 +4475,13 @@ function goBack() {
   if (cacheOpen) { playUiSound("back"); closeCache(); return; }
   if (osk.open) { playUiSound("back"); closeOsk(); return; }
   // Launch failure: B / Esc dismisses back to the library (the
-  // failed badge stays on the shelf). While the launch steps
-  // show there is no cancel command, so B does nothing.
+  // failed badge stays on the shelf). While the launch steps run,
+  // B / Esc cancels the game download when there is one (#175).
   if (launchFailureOpen) { playUiSound("back"); dismissLaunchFailure(); return; }
-  if (!launchViewEl.hidden) return;
+  if (!launchViewEl.hidden) {
+    if (job && job.cancellable) void cancelLaunchDownload();
+    return;
+  }
   // Mid-transition (issue #108): queue this back step for the
   // end of the animation instead of losing a fast second Esc/B.
   if (busy) { pendingBack = true; return; }
@@ -4885,7 +4931,7 @@ function pollGamepad() {
     // Y opens Downloads on both home screens (#104); R (keyboard
     // only) is now the only refresh key. Y must not open
     // Downloads over the options sheet either (#105 QA).
-    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !playing && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {
+    if (RetroNav.edgePressed(padPrevButtons, pad.buttons, 3) && isHome(currentScreen) && !letterSheetOpen && !downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {
       void openDownloads();
     }
     // LB / RB: the previous / next system. Inside a library that
@@ -4971,6 +5017,18 @@ function fillLaunchGame(game) {
   }
 }
 
+function renderLaunchLegend() {
+  const visible = !launchViewEl.hidden;
+  const failure = visible && launchFailureOpen;
+  const running = visible && !launchFailureOpen;
+  launchLegendEl.hidden = !visible;
+  if (!visible) return;
+  launchLegendRetryEl.hidden = !failure;
+  launchLegendBackEl.hidden = !failure;
+  launchLegendDownloadsEl.hidden = !running;
+  launchLegendCancelEl.hidden = !(running && job && job.cancellable);
+}
+
 function renderLaunchSteps() {
   if (launchViewEl.hidden || launchFailureOpen) return;
   const step = RetroNav.launchStepFor(job);
@@ -4981,15 +5039,28 @@ function renderLaunchSteps() {
   });
   launchDetailEl.textContent = job ? job.text : "";
   launchDetailEl.hidden = !job || !job.text;
+  const pct = job ? Math.round(job.pct) : 0;
+  const showProgress = !!(job && job.hasProgress);
+  launchProgressRowEl.hidden = !showProgress;
+  launchProgressEl.value = showProgress ? pct : 0;
+  launchProgressPctEl.textContent = showProgress ? pct + "%" : "";
+  const canCancel = !!(job && job.cancellable);
+  const cancelWasHidden = launchCancelBtn.hidden;
+  launchCancelBtn.hidden = !canCancel;
+  launchCancelBtn.disabled = !canCancel || launchCancelBusy;
+  renderLaunchLegend();
+  if (canCancel && cancelWasHidden && !launchCancelBusy && document.activeElement === document.body) {
+    launchCancelBtn.focus({ preventScroll: true });
+  }
 }
 
 function showLaunchView(game) {
   launchGame = game;
   launchFailureOpen = false;
+  launchCancelBusy = false;
   fillLaunchGame(game);
   launchFailEl.hidden = true;
   launchStepsEl.hidden = false;
-  launchLegendEl.hidden = true;
   launchViewEl.hidden = false;
   renderLaunchSteps();
 }
@@ -4998,6 +5069,9 @@ function hideLaunchView() {
   launchViewEl.hidden = true;
   launchFailureOpen = false;
   launchGame = null;
+  launchLegendEl.hidden = true;
+  launchCancelBtn.hidden = true;
+  launchProgressRowEl.hidden = true;
 }
 
 function showLaunchFailure(game, errorText) {
@@ -5006,13 +5080,16 @@ function showLaunchFailure(game, errorText) {
   launchFailureOpen = true;
   launchStepsEl.hidden = true;
   launchDetailEl.hidden = true;
+  launchProgressRowEl.hidden = true;
+  launchCancelBtn.hidden = true;
+  launchCancelBtn.disabled = true;
   const copy = RetroNav.launchFailureCopy(errorText);
   launchFailTextEl.textContent = copy.message;
   launchFailDetailEl.textContent = copy.detail;
   launchFailDetailEl.hidden = !copy.detail;
   launchFailEl.hidden = false;
-  launchLegendEl.hidden = false;
   launchViewEl.hidden = false;
+  renderLaunchLegend();
   launchRetryBtn.focus();
 }
 
@@ -5022,10 +5099,30 @@ function dismissLaunchFailure() {
   launchBackBtn.blur();
 }
 
-function setJob(pct, text) {
+async function cancelLaunchDownload() {
+  if (launchViewEl.hidden || launchFailureOpen || launchCancelBusy) return;
+  if (!job || !job.cancellable || !launchGame) return;
+  launchCancelBusy = true;
+  launchCancelBtn.disabled = true;
+  playUiSound("back");
+  try {
+    await invoke("cancel_download", { gameId: job.id });
+  } catch (e) {
+    launchCancelBusy = false;
+    if (!launchViewEl.hidden && !launchFailureOpen && job && job.cancellable) {
+      launchCancelBtn.disabled = false;
+    }
+    return;
+  }
+  hideLaunchView();
+}
+
+function setJob(pct, text, opts = {}) {
   if (!job) return;
   job.pct = Math.max(0, Math.min(100, pct));
   job.text = text;
+  job.hasProgress = true;
+  if (opts.cancellable) job.cancellable = job.pct < 100;
   if (/^(Checking|Conferindo)/.test(text)) job.seenChecking = true;
   renderPlayState(false);
   renderLaunchSteps();
@@ -5035,7 +5132,11 @@ async function play(gameId, title) {
   if (playing) return;
   playing = true;
   playError = null;
-  job = { id: gameId, title, pct: 0, text: t("launch.gettingReady"), seenChecking: false };
+  launchCancelBusy = false;
+  job = {
+    id: gameId, title, pct: 0, text: t("launch.gettingReady"),
+    seenChecking: false, hasProgress: false, cancellable: false,
+  };
   setStatus("");
   renderPlayState(true);
   showLaunchView(currentGames.find((g) => g.id === gameId) || { id: gameId, title, system_id: "" });
@@ -5063,6 +5164,19 @@ async function play(gameId, title) {
   } catch (e) {
     musicGameSuspended = false;
     syncMusic();
+    const stopKind = RetroNav.downloadStopKind(e);
+    if (stopKind) {
+      // Paused or cancelled on purpose (#175): back to the library
+      // with a plain status line, not the launch-failure view.
+      hideLaunchView();
+      const key = stopKind === "paused"
+        ? "status.downloadPaused"
+        : stopKind === "stopped"
+          ? "status.downloadStopped"
+          : "status.downloadCancelled";
+      setStatus(t(key, { title }));
+      return;
+    }
     if (String(e).includes("save conflict cancelled")) {
       // The conflict ended without a pick — the player
       // cancelled, or Rust resolved as Cancel after its answer
@@ -5088,6 +5202,7 @@ async function play(gameId, title) {
   } finally {
     playing = false;
     job = null;
+    launchCancelBusy = false;
     renderPlayState(true);
   }
 }
@@ -5132,7 +5247,7 @@ if (listen) {
     const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
     setJob(pct, pct < 100
       ? t("launch.downloading", { done: formatSize(p.downloadedBytes), total: formatSize(p.totalBytes) })
-      : t("launch.checkingFiles"));
+      : t("launch.checkingFiles"), { cancellable: pct < 100 });
   }).catch(() => {});
 
   // Save conflict (issue #6, slice 2): play_game is blocked in
@@ -5171,6 +5286,10 @@ noticeSecondaryBtn.addEventListener("click", () => {
     playUiSound("confirm");
     noticeSecondaryAction();
   }
+});
+launchCancelBtn.addEventListener("click", () => { void cancelLaunchDownload(); });
+launchCancelBtn.addEventListener("mouseenter", () => {
+  if (!launchCancelBtn.hidden && !launchCancelBtn.disabled) launchCancelBtn.focus();
 });
 launchRetryBtn.addEventListener("click", () => {
   const game = launchGame;

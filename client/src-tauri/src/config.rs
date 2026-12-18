@@ -17,10 +17,11 @@ pub struct ClientConfig {
     pub server_url: String,
     /// Bearer token for the download endpoints; empty = not set.
     pub token: String,
-    /// This install's machine id for save sync (issue #6): random,
-    /// minted once, never shown in the UI. Empty on old configs
-    /// until first save sync mints one. The shared token above
-    /// identifies the household, this identifies the PC.
+    /// This install's machine id (issues #6, #178): random, minted
+    /// once at pairing or on the first library load, never shown in
+    /// the UI. Empty on old configs until the next library load or
+    /// save sync mints one. The shared token above identifies the
+    /// household, this identifies the PC.
     #[serde(default)]
     pub machine_id: String,
     /// Path to the Xenia Canary executable. Empty (or a path whose
@@ -129,6 +130,22 @@ mod tests {
         assert_eq!(apply_token_update("secret", Some("")), "secret");
         assert_eq!(apply_token_update("secret", Some("  ")), "secret");
         assert_eq!(apply_token_update("secret", Some(" new ")), "new");
+    }
+
+    #[test]
+    fn machine_id_round_trips_in_config() {
+        let path = std::env::temp_dir().join(format!(
+            "retro-hub-config-test-{}/config.json",
+            std::process::id()
+        ));
+        let cfg = ClientConfig {
+            machine_id: "0123456789abcdef0123456789abcdef".to_string(),
+            ..ClientConfig::default()
+        };
+        cfg.save(&path).expect("save config");
+        let loaded = ClientConfig::load(&path);
+        assert_eq!(loaded.machine_id, cfg.machine_id);
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
 
     #[test]
