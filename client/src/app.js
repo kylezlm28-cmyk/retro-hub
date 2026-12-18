@@ -1202,11 +1202,23 @@ function applyLanguage() {
       });
     }
   }
-  if (lastUpdateStatus) {
-    renderUpdateStatus(lastUpdateStatus);
-    if (downloadedUpdate && !updateDownloadInFlight && !updateInstallBtn.hidden) {
-      updateDetailEl.textContent = t("update.downloadedDetail", { path: downloadedUpdate.path });
-    }
+  repaintUpdateForLanguage();
+}
+
+// A language switch after an update check: keep a live download's
+// progress bar alone, and restore the downloaded installer path that
+// renderUpdateStatus's available branch hides (#185 review).
+function repaintUpdateForLanguage() {
+  if (!lastUpdateStatus) return;
+  if (updateDownloadInFlight) {
+    updateDetailEl.hidden = false;
+    updateDetailEl.textContent = t("update.downloading");
+    return;
+  }
+  renderUpdateStatus(lastUpdateStatus);
+  if (downloadedUpdate && !updateInstallBtn.hidden) {
+    updateDetailEl.textContent = t("update.downloadedDetail", { path: downloadedUpdate.path });
+    updateDetailEl.hidden = false;
   }
 }
 
