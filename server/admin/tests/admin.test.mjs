@@ -354,8 +354,8 @@ test("login/setup pages are bilingual via the shared table (#122, #157)", () => 
   assert.ok(auth.includes("pickLanguage"), "auth.js picks the language like app.js");
   assert.ok(auth.includes("data-i18n"), "auth.js applies data-i18n strings");
   assert.ok(auth.includes("auth.unreachable"), "auth.js localizes the unreachable error");
-  assert.ok(auth.includes('document.getElementById("login-username").value'), "login posts username");
-  assert.ok(auth.includes('document.getElementById("setup-username").value'), "setup posts username");
+  assert.ok(auth.includes('document.getElementById("login-username")'), "login reads the username field");
+  assert.ok(auth.includes('document.getElementById("setup-username")'), "setup reads the username field");
   assert.ok(!auth.includes("setup-code"), "auth.js no longer reads a setup code");
   assert.ok(!/\bcode\s*:/.test(auth), "auth.js no longer posts a code field");
   assert.ok(auth.includes("auth.errorInvalidLogin"), "login errors map to localized copy");
@@ -438,4 +438,145 @@ test("machines screen: strings in both languages, endpoint and writes wired (#7 
   assert.ok(app.includes("machines.allSystems"), "allow-all state labeled, never shown as a restriction");
   assert.ok(css.includes(".mach-systems"), "toggle row styled");
   assert.ok(css.includes(".machlist"), "machine list styled");
+});
+
+test("#180 provider status lines are localized in both languages with env vars in code style", () => {
+  for (const lang of ["en", "pt-BR"]) {
+    for (const key of [
+      "sources.detail.wikidataOn", "sources.detail.wikidataOff",
+      "sources.detail.libretroOn", "sources.detail.libretroOff",
+      "sources.detail.hasheousOn", "sources.detail.hasheousOff",
+    ]) {
+      assert.notEqual(I18n.createTranslator(lang).t(key), key, `${lang} has ${key}`);
+      assert.ok(I18n.createTranslator(lang).t(key).trim().length > 0, `${lang}.${key} not empty`);
+    }
+  }
+  const wikidataOffPt = I18n.providerDetail({ id: "wikidata", enabled: false }, "pt-BR");
+  assert.match(wikidataOffPt, /^Desativada\. Para ativar, inicie o servidor com RETRO_HUB_METADATA_ONLINE=1\.$/);
+  assert.ok(!/Disabled|to enable/.test(wikidataOffPt), "pt-BR does not fall back to English server text");
+  assert.match(I18n.providerDetail({ id: "wikidata", enabled: false }, "en"), /^Off\. To enable, start the server with RETRO_HUB_METADATA_ONLINE=1\.$/);
+  assert.match(I18n.providerDetail({ id: "libretro", enabled: false }, "pt-BR"), /RETRO_HUB_METADATA_KEYLESS=1/);
+  assert.match(I18n.providerDetail({ id: "hasheous", enabled: false }, "en"), /RETRO_HUB_METADATA_KEYLESS=1/);
+  assert.match(I18n.providerDetail({ id: "wikidata", enabled: true }, "pt-BR"), /^Ativada\./);
+  assert.equal(
+    I18n.providerDetail({ id: "unknown", enabled: false, status: "Not wired up on this server" }, "pt-BR"),
+    "Not wired up on this server",
+    "unknown providers fall back to the raw server status",
+  );
+  const app = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "app.js"), "utf8");
+  assert.ok(app.includes("I18n.providerDetail ? I18n.providerDetail(pr, LANG)"), "Sources uses the localized detail helper");
+  assert.ok(app.includes('replace(/(RETRO_HUB_[A-Z0-9_]+(?:=[A-Za-z0-9_]+)?)/g, "<code>$1</code>")'), "env var names are wrapped in code markup");
+  assert.ok(!app.includes("esc(pr.status || t(badgeKey))"), "raw English server status is never shown directly for known providers");
+});
+
+test("#180 cover picker uses a hidden native input, localized button and filename", () => {
+  for (const lang of ["en", "pt-BR"]) {
+    assert.notEqual(I18n.createTranslator(lang).t("cover.choose"), "cover.choose", `${lang} cover.choose`);
+    assert.notEqual(I18n.createTranslator(lang).t("cover.noFileChosen"), "cover.noFileChosen", `${lang} cover.noFileChosen`);
+  }
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const app = readFileSync(join(dir, "..", "app.js"), "utf8");
+  const css = readFileSync(join(dir, "..", "style.css"), "utf8");
+  assert.ok(app.includes('id="cover-file" hidden accept="image/png,image/jpeg,image/webp"'), "native input is hidden");
+  assert.ok(app.includes('id="cover-choose"'), "localized choose button present");
+  assert.ok(app.includes('id="cover-file-name"'), "localized filename slot present");
+  assert.ok(app.includes('t("cover.choose")') && app.includes('t("cover.noFileChosen")'), "button and empty filename use the translation table");
+  assert.ok(app.includes('e.target.closest("#cover-choose")') && app.includes("input.click()"), "button opens the hidden file picker");
+  assert.ok(app.includes('e.target.id !== "cover-file"') && app.includes("file.name"), "change handler shows the chosen filename");
+  assert.ok(css.includes(".cover-filename"), "filename row styled");
+});
+
+test("#180 auth pages switch language visibly, persist it and validate inline with localized copy", () => {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const login = readFileSync(join(dir, "..", "login.html"), "utf8");
+  const setup = readFileSync(join(dir, "..", "setup.html"), "utf8");
+  const auth = readFileSync(join(dir, "..", "auth.js"), "utf8");
+  const app = readFileSync(join(dir, "..", "app.js"), "utf8");
+  const css = readFileSync(join(dir, "..", "style.css"), "utf8");
+  for (const [page, html] of [["login", login], ["setup", setup]]) {
+    assert.ok(html.includes('novalidate'), `${page} disables native validation bubbles`);
+    assert.ok(html.includes('data-set-lang="en"') && html.includes('data-set-lang="pt-BR"'), `${page} has a visible language switch`);
+    assert.ok(html.includes('class="auth-bar"') && html.includes('class="brand auth-brand"'), `${page} shares the admin brand lockup`);
+    assert.ok(html.includes('data-i18n-aria-label="nav.language"'), `${page} localizes the language group label`);
+  }
+  assert.ok(login.includes('id="auth-notice"'), "login has a notice slot for the exists redirect");
+  assert.ok(login.includes('id="register-hint"') && login.includes('auth-alt'), "register hint can be hidden and has separated spacing");
+  assert.ok(login.includes('data-i18n="auth.loginHeading"'), "login heading uses its own key");
+  for (const key of ["auth.loginHeading", "auth.noticeAccountExists", "auth.errorPasswordRequired"]) {
+    for (const lang of ["en", "pt-BR"]) {
+      assert.notEqual(I18n.createTranslator(lang).t(key), key, `${lang} has ${key}`);
+    }
+  }
+  assert.ok(auth.includes("I18n.readStoredLang()") && auth.includes("I18n.saveLang(next)"), "auth pages share the stored language");
+  assert.ok(auth.includes("data-i18n-aria-label") && auth.includes("[data-set-lang]"), "auth language switch updates labels and pressed state");
+  assert.ok(auth.includes("auth.errorPasswordShort") && auth.includes("[...password].length < 5"), "short password is rejected inline in the page language");
+  assert.ok(auth.includes("auth.errorPasswordRequired"), "empty login password gets a localized inline error");
+  assert.ok(auth.includes("auth.noticeAccountExists") && auth.includes('query.get("notice") === "exists"'), "setup bounce explains the existing account");
+  assert.ok(auth.includes("registerHint.hidden"), "notice only shows when the server hid the register hint");
+  assert.ok(auth.includes('field.setAttribute("aria-invalid", "true")') || auth.includes('setAttribute("aria-invalid", "true")'), "invalid fields are marked for assistive tech");
+  // Header switch + persistence helpers in the SPA.
+  assert.ok(app.includes("data-set-lang") && app.includes("setAdminLanguage"), "admin header carries the language switch");
+  assert.ok(app.includes("I18n.saveLang(lang)") && app.includes("I18n.readStoredLang"), "SPA remembers the chosen language");
+  assert.ok(app.includes("stripLangOverride") && app.includes("captureMetaDraft"), "switching drops ?lang= and preserves unsaved metadata edits");
+  assert.ok(css.includes(".auth-card { width: min(500px") && css.includes(".auth-alt { margin: 20px 0 0;"), "auth card is wider with hint spacing");
+  // localStorage helpers round-trip and ignore bad values.
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+  };
+  try {
+    assert.equal(I18n.readStoredLang(), "");
+    I18n.saveLang("pt-BR");
+    assert.equal(store.get("retro-hub.admin.language"), "pt-BR");
+    assert.equal(I18n.readStoredLang(), "pt-BR");
+    I18n.saveLang("en");
+    assert.equal(I18n.readStoredLang(), "en");
+    store.set("retro-hub.admin.language", "bogus");
+    assert.equal(I18n.readStoredLang(), "");
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test("#179 Metadata tab leads with Edit details and Cover; Files holds file info; provenance is folded", () => {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const app = readFileSync(join(dir, "..", "app.js"), "utf8");
+  const css = readFileSync(join(dir, "..", "style.css"), "utf8");
+  const metaFn = app.slice(app.indexOf("function metadataBody(game, detail) {"), app.indexOf("function pGame(id, tab) {"));
+  const editIdx = metaFn.indexOf('t("meta.editTitle")');
+  const coverIdx = metaFn.indexOf('t("cover.sectionTitle")');
+  const provIdx = metaFn.indexOf('t("meta.provenanceSources")');
+  assert.ok(editIdx >= 0 && coverIdx > editIdx && provIdx > coverIdx, "Edit details leads, then Cover, then the folded provenance/sources");
+  assert.ok(metaFn.includes('<details class="disclosure"><summary>'), "provenance and sources live in a disclosure");
+  assert.ok(!metaFn.includes('t("meta.fileInfo")') && !metaFn.includes('t("meta.hashes")') && !metaFn.includes('t("meta.verification")'), "no duplicated file info/hashes on Metadata");
+  const infoFn = app.slice(app.indexOf("function fileInfoSections(game, detail) {"), app.indexOf("function filesBody(game, detail, failed) {"));
+  assert.ok(infoFn.includes('t("meta.fileInfo")') && infoFn.includes('t("meta.hashes")') && infoFn.includes('t("meta.verification")'), "file info/hashes/verification live in the Files tab helper");
+  assert.ok(app.slice(app.indexOf("function filesBody(game, detail, failed) {"), app.indexOf("// Verification means")).includes("fileInfoSections(game, detail)"), "Files tab renders the file info sections");
+  const editFn = app.slice(app.indexOf("function overrideEditHTML(game) {"), app.indexOf("function kvRow(labelKey, valueHTML) {"));
+  assert.ok(editFn.indexOf("meta-edit-bar") < editFn.indexOf("meta-edit-grid"), "save bar is at the top of the edit block");
+  assert.ok(editFn.indexOf("meta-edit-save") < editFn.indexOf("meta-edit-title"), "Save details is visible before the text fields");
+  assert.ok(css.includes(".meta-edit-grid") && css.includes(".disclosure > summary") && css.includes(".meta.fileinfo"), "edit grid, disclosure and file info styles exist");
+});
+
+test("#184 admin polish: H1 focus, platform tab dead end removed, machines empty state, compact 1280 home", () => {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const app = readFileSync(join(dir, "..", "app.js"), "utf8");
+  const css = readFileSync(join(dir, "..", "style.css"), "utf8");
+  assert.ok(css.includes('h1[tabindex="-1"]:focus, h1[tabindex="-1"]:focus-visible { outline: none; }'), "programmatic H1 focus shows no outline");
+  assert.ok(!app.includes("settingsBody") && !app.includes("platform.settings"), "dead-end platform Settings tab and body are gone");
+  assert.ok(!app.includes("/settings"), "no platform settings links remain");
+  assert.ok(app.includes("function pPlatform(id)") && app.includes("pPlatform(p[1])"), "platform route ignores legacy /settings and shows the library");
+  for (const lang of ["en", "pt-BR"]) {
+    for (const key of ["machines.emptyTitle", "machines.emptyHint"]) {
+      assert.notEqual(I18n.createTranslator(lang).t(key), key, `${lang} has ${key}`);
+    }
+  }
+  assert.ok(app.includes('t("machines.emptyTitle")') && app.includes('t("machines.emptyHint")') && app.includes('class="empty machines-empty"'), "Machines empty state has title + hint");
+  assert.ok(app.includes('class="empty-ico"'), "Machines empty state carries an icon");
+  assert.ok(css.includes(".empty-ico") && css.includes(".empty p"), "empty state icon and hint styled");
+  const compact = css.slice(css.indexOf("@media (min-width: 900px) and (max-height: 800px)"), css.indexOf("/* Per-system hues"));
+  assert.ok(compact.includes(".ptiles { grid-template-columns: repeat(4, minmax(0, 1fr));"), "short desktop screens use a 4-column platform grid (no 6+1 orphan)");
+  assert.ok(compact.includes(".ptile { min-height: 156px;"), "compact platform tiles keep the recent row above the fold");
+  assert.ok(compact.includes(".ptile .n.attn { white-space: nowrap; }"), "attention text stays on one line in compact cards");
 });

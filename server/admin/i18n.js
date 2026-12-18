@@ -20,6 +20,7 @@
       "nav.sources": "Sources",
       "nav.machines": "Machines",
       "nav.logout": "Log out",
+      "nav.language": "Language",
       "title.home": "Home - Retro Hub",
       "title.search": "Search - Retro Hub",
       "title.sources": "Sources - Retro Hub",
@@ -48,9 +49,17 @@
       "sources.loadFailedTitle": "Could not load sources",
       "sources.loadFailedHint": "The server did not answer for provider status. Nothing is shown as working.",
       "sources.retry": "Try again",
+      "sources.detail.wikidataOn": "On. No account or key needed.",
+      "sources.detail.wikidataOff": "Off. To enable, start the server with RETRO_HUB_METADATA_ONLINE=1.",
+      "sources.detail.libretroOn": "On via keyless matching (covers and art); no key needed.",
+      "sources.detail.libretroOff": "Off. To enable, start the server with RETRO_HUB_METADATA_KEYLESS=1.",
+      "sources.detail.hasheousOn": "On via keyless matching; keyless lookup, no key.",
+      "sources.detail.hasheousOff": "Off. To enable, start the server with RETRO_HUB_METADATA_KEYLESS=1.",
       "machines.title": "Machines",
       "machines.hint": "Machines this server has seen and the systems each one may see. With nothing stored, a machine sees every system, exactly as before. Changes apply to that machine's library list only.",
       "machines.empty": "No machines seen yet. A machine appears here after its client loads the library once.",
+      "machines.emptyTitle": "No machines seen yet",
+      "machines.emptyHint": "A machine appears here after its client loads the library once.",
       "machines.allSystems": "All systems",
       "machines.custom": "Custom selection",
       "machines.save": "Save for this machine",
@@ -68,6 +77,7 @@
       "prov.cover": "Cover",
       "prov.art": "Art",
       "meta.provenance": "Provenance by field",
+      "meta.provenanceSources": "Provenance and sources",
       "meta.noSource": "No source",
       "meta.media": "Media",
       "media.present": "Present",
@@ -181,6 +191,7 @@
       "meta.editLoading": "Loading editor…",
       "cover.sectionTitle": "Cover",
       "cover.hint": "Upload a PNG, JPEG, or WebP image up to 4 MB. It replaces the fetched cover here and in the clients. Removing it brings the original cover back. The game files are not changed.",
+      "cover.choose": "Choose image",
       "cover.apply": "Apply cover",
       "cover.remove": "Remove manual cover",
       "cover.manualNow": "A manually applied cover is showing.",
@@ -188,10 +199,13 @@
       "cover.removed": "Manual cover removed. The original cover is back.",
       "cover.failed": "Could not change the cover. Nothing was changed.",
       "cover.noFile": "Choose an image first.",
+      "cover.noFileChosen": "No image chosen",
       "auth.title.login": "Sign in - Retro Hub Admin",
       "auth.title.setup": "Create admin account - Retro Hub",
       "auth.heading": "Retro Hub Admin",
+      "auth.loginHeading": "Sign in to your server",
       "auth.loginHint": "Sign in with your admin username and password for this server.",
+      "auth.noticeAccountExists": "An admin account already exists on this server. Sign in, or recover access on the server machine.",
       "auth.username": "Username",
       "auth.password": "Password",
       "auth.signIn": "Sign in",
@@ -206,6 +220,7 @@
       "auth.unreachable": "Could not reach the server. Is it running?",
       "auth.genericFailure": "Sign-in failed.",
       "auth.errorPasswordShort": "Password must be at least 5 characters.",
+      "auth.errorPasswordRequired": "Enter your password.",
       "auth.errorUsernameRequired": "Enter a username.",
       "auth.errorUsernameInvalid": "Use 1 to 64 printable characters for the username.",
       "auth.errorAccountExists": "An admin account already exists. Sign in instead.",
@@ -225,6 +240,7 @@
       "nav.sources": "Fontes",
       "nav.machines": "Máquinas",
       "nav.logout": "Sair",
+      "nav.language": "Idioma",
       "title.home": "In\u00edcio - Retro Hub",
       "title.search": "Buscar - Retro Hub",
       "title.sources": "Fontes - Retro Hub",
@@ -253,9 +269,17 @@
       "sources.loadFailedTitle": "N\u00e3o foi poss\u00edvel carregar as fontes",
       "sources.loadFailedHint": "O servidor n\u00e3o respondeu pelo estado dos provedores. Nada aparece como funcionando.",
       "sources.retry": "Tentar de novo",
+      "sources.detail.wikidataOn": "Ativada. Não precisa de conta nem chave.",
+      "sources.detail.wikidataOff": "Desativada. Para ativar, inicie o servidor com RETRO_HUB_METADATA_ONLINE=1.",
+      "sources.detail.libretroOn": "Ativada por correspondência sem chave (capas e arte); não precisa de chave.",
+      "sources.detail.libretroOff": "Desativada. Para ativar, inicie o servidor com RETRO_HUB_METADATA_KEYLESS=1.",
+      "sources.detail.hasheousOn": "Ativada por correspondência sem chave; consulta sem chave, não precisa de chave.",
+      "sources.detail.hasheousOff": "Desativada. Para ativar, inicie o servidor com RETRO_HUB_METADATA_KEYLESS=1.",
       "machines.title": "Máquinas",
       "machines.hint": "Máquinas vistas por este servidor e os sistemas que cada uma pode ver. Sem nada guardado, uma máquina vê todos os sistemas, como antes. As mudanças valem só para a lista da biblioteca daquela máquina.",
       "machines.empty": "Nenhuma máquina vista ainda. Uma máquina aparece aqui depois que o cliente dela carregar a biblioteca uma vez.",
+      "machines.emptyTitle": "Nenhuma máquina vista ainda",
+      "machines.emptyHint": "Uma máquina aparece aqui depois que o cliente dela carregar a biblioteca uma vez.",
       "machines.allSystems": "Todos os sistemas",
       "machines.custom": "Seleção personalizada",
       "machines.save": "Salvar para esta máquina",
@@ -273,6 +297,7 @@
       "prov.cover": "Capa",
       "prov.art": "Arte",
       "meta.provenance": "Proveni\u00eancia por campo",
+      "meta.provenanceSources": "Proveniência e fontes",
       "meta.noSource": "Sem fonte",
       "meta.media": "M\u00eddia",
       "media.present": "Presente",
@@ -386,6 +411,7 @@
       "meta.editLoading": "Carregando editor…",
       "cover.sectionTitle": "Capa",
       "cover.hint": "Envie uma imagem PNG, JPEG ou WebP de até 4 MB. Ela substitui a capa obtida aqui e nos clientes. Removê-la traz a capa original de volta. Os arquivos do jogo não são alterados.",
+      "cover.choose": "Escolher imagem",
       "cover.apply": "Aplicar capa",
       "cover.remove": "Remover capa manual",
       "cover.manualNow": "Uma capa aplicada manualmente está sendo exibida.",
@@ -393,10 +419,13 @@
       "cover.removed": "Capa manual removida. A capa original voltou.",
       "cover.failed": "Não foi possível alterar a capa. Nada foi alterado.",
       "cover.noFile": "Escolha uma imagem primeiro.",
+      "cover.noFileChosen": "Nenhuma imagem escolhida",
       "auth.title.login": "Entrar - Retro Hub Admin",
       "auth.title.setup": "Criar conta de administrador - Retro Hub",
       "auth.heading": "Retro Hub Admin",
+      "auth.loginHeading": "Entre no seu servidor",
       "auth.loginHint": "Entre com o usuário e a senha de administrador deste servidor.",
+      "auth.noticeAccountExists": "Já existe uma conta de administrador neste servidor. Entre com ela ou recupere o acesso na máquina do servidor.",
       "auth.username": "Usuário",
       "auth.password": "Senha",
       "auth.signIn": "Entrar",
@@ -411,6 +440,7 @@
       "auth.unreachable": "Não foi possível alcançar o servidor. Ele está em execução?",
       "auth.genericFailure": "Falha ao entrar.",
       "auth.errorPasswordShort": "A senha precisa ter pelo menos 5 caracteres.",
+      "auth.errorPasswordRequired": "Digite sua senha.",
       "auth.errorUsernameRequired": "Digite um usuário.",
       "auth.errorUsernameInvalid": "Use de 1 a 64 caracteres imprimíveis no usuário.",
       "auth.errorAccountExists": "Já existe uma conta de administrador. Entre com ela.",
@@ -419,6 +449,26 @@
       "auth.errorTryAgain": "Muitas tentativas. Aguarde um pouco e tente de novo.",
     },
   };
+
+  // Remember the admin language picked in the header or on the
+  // auth pages (#180): ?lang= still overrides it, then the stored
+  // choice, then the browser list, then English.
+  const LANG_STORAGE_KEY = "retro-hub.admin.language";
+  function readStoredLang() {
+    try {
+      if (typeof localStorage === "undefined") return "";
+      const value = localStorage.getItem(LANG_STORAGE_KEY);
+      return value === "pt-BR" || value === "en" ? value : "";
+    } catch (_) {
+      return "";
+    }
+  }
+  function saveLang(lang) {
+    if (lang !== "pt-BR" && lang !== "en") return;
+    try {
+      if (typeof localStorage !== "undefined") localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch (_) { /* storage can be blocked; the session still switches */ }
+  }
 
   // Pick pt-BR when any preferred language is Portuguese (pt-BR or
   // a bare pt); otherwise English. An explicit override ("en" or
@@ -480,7 +530,26 @@
     return pt ? n + " arquivos" : n + " files";
   }
 
-  const RetroAdminI18n = { STRINGS, pickLanguage, createTranslator, gamesCount, filesCount, formatSize, attentionCount };
+  // Localized provider status line for the Sources screen (#180).
+  // The API keeps its stable English `status` field; the UI maps the
+  // known providers to translated sentences that still show the env
+  // var name. Unknown providers fall back to the raw server string.
+  const PROVIDER_DETAIL_KEYS = {
+    wikidata: { on: "sources.detail.wikidataOn", off: "sources.detail.wikidataOff" },
+    libretro: { on: "sources.detail.libretroOn", off: "sources.detail.libretroOff" },
+    hasheous: { on: "sources.detail.hasheousOn", off: "sources.detail.hasheousOff" },
+  };
+  function providerDetail(p, lang) {
+    const table = STRINGS[pickLanguage([lang])] || STRINGS.en;
+    const map = PROVIDER_DETAIL_KEYS[p && p.id];
+    if (map) {
+      const key = p.enabled ? map.on : map.off;
+      if (table[key] !== undefined) return table[key];
+    }
+    return String((p && p.status) || "");
+  }
+
+  const RetroAdminI18n = { STRINGS, LANG_STORAGE_KEY, pickLanguage, readStoredLang, saveLang, createTranslator, gamesCount, filesCount, formatSize, attentionCount, providerDetail };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = RetroAdminI18n;
