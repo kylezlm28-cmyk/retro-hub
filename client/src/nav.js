@@ -7,6 +7,18 @@
 // (client/tests/nav.test.mjs) and in the browser as RetroNav.
 
 (function (global) {
+  // Translation helper: in the browser i18n.js loads first and all
+  // user-facing copy comes from RetroI18n; under the Node unit tests
+  // (which require nav.js alone) the English fallback keeps the pure
+  // helpers deterministic.
+  function tr(key, vars, fallback) {
+    const i18n = (typeof RetroI18n !== "undefined" && RetroI18n)
+      || (global && global.RetroI18n) || null;
+    if (i18n && typeof i18n.t === "function") return i18n.t(key, vars || undefined);
+    if (typeof fallback === "function") return fallback();
+    return fallback !== undefined ? fallback : key;
+  }
+
   function clampIndex(index, count) {
     if (count <= 0) return -1;
     return Math.max(0, Math.min(count - 1, index));
@@ -315,22 +327,25 @@
     switch (kind) {
       case "token_missing":
         return {
-          title: "Connect to your server",
-          text: "Not paired yet, pair with the server in Settings. " +
-            "The server window shows a one-time pairing code.",
+          title: tr("loadError.tokenMissing.title", null, "Connect to your server"),
+          text: tr("loadError.copy.tokenMissing.text", null,
+            "Not paired yet, pair with the server in Settings. " +
+            "The server window shows a one-time pairing code."),
           action: "settings",
         };
       case "unauthorized":
         return {
-          title: "Pairing expired or invalid",
-          text: "Pairing expired or invalid, pair again with a new code in Settings.",
+          title: tr("loadError.unauthorized.title", null, "Pairing expired or invalid"),
+          text: tr("loadError.copy.unauthorized.text", null,
+            "Pairing expired or invalid, pair again with a new code in Settings."),
           action: "settings",
         };
       case "unavailable":
         return {
-          title: "Pairing is disabled on this server",
-          text: "Pairing is disabled on this server. " +
-            "Use Advanced sign-in in Settings if the server owner gave you a sign-in value.",
+          title: tr("loadError.unavailable.title", null, "Pairing is disabled on this server"),
+          text: tr("loadError.copy.unavailable.text", null,
+            "Pairing is disabled on this server. " +
+            "Use Advanced sign-in in Settings if the server owner gave you a sign-in value."),
           action: "settings",
         };
       default:
@@ -369,71 +384,83 @@
       actions: ["retry", "settings"],
       primary,
     });
+    // Server errors from Rust arrive in English; the pt-BR copy keeps
+    // only the technical bits (URL, HTTP status) and never leaks a
+    // whole English sentence onto a Portuguese screen.
+    const statusCode = (msg.match(/\b(\d{3})\b/) || [])[1];
+    const url = pairingErrorUrl(msg);
     switch (kind) {
       case "token_missing":
         return {
           kind,
-          title: "Not paired",
-          text: "Enter the server URL and pairing code from the server window to connect.",
+          title: tr("loadError.tokenMissing.title", null, "Not paired"),
+          text: tr("loadError.tokenMissing.text", null,
+            "Enter the server URL and pairing code from the server window to connect."),
           icon: "link",
           actions: ["settings"],
           primary: "settings",
         };
       case "unauthorized":
         return screen(
-          "Pairing expired or invalid",
-          "The server rejected this PC's pairing. Open Settings > Server > Advanced, choose Re-pair this PC, then pair with a new code.",
+          tr("loadError.unauthorized.title", null, "Pairing expired or invalid"),
+          tr("loadError.unauthorized.text", null,
+            "The server rejected this PC's pairing. Open Settings > Server > Advanced, choose Re-pair this PC, then pair with a new code."),
           "lock",
           "settings",
         );
       case "unavailable":
         return screen(
-          "Pairing is disabled on this server",
-          "Pairing is disabled on this server. Open Settings > Server > Advanced, choose Re-pair this PC or Disconnect this PC, then use advanced sign-in on the pairing screen if the server owner gave you a sign-in value.",
+          tr("loadError.unavailable.title", null, "Pairing is disabled on this server"),
+          tr("loadError.unavailable.text", null,
+            "Pairing is disabled on this server. Open Settings > Server > Advanced, choose Re-pair this PC or Disconnect this PC, then use advanced sign-in on the pairing screen if the server owner gave you a sign-in value."),
           "lock",
           "settings",
         );
       case "unreachable":
         return screen(
-          "Cannot reach the server",
-          msg
-            ? msg.replace(/^Cannot reach the server at /i, "Tried ")
-            : "The server did not answer. Check that retro-hub-server is running and the server address in Settings.",
+          tr("loadError.unreachable.title", null, "Cannot reach the server"),
+          msg && url
+            ? tr("loadError.unreachable.tried", { url }, () => msg.replace(/^Cannot reach the server at /i, "Tried "))
+            : tr("loadError.unreachable.text", null,
+              msg || "The server did not answer. Check that retro-hub-server is running and the server address in Settings."),
           "offline",
           "retry",
         );
       case "server_error":
         return screen(
-          "Server error",
-          msg || "The server answered with an error.",
+          tr("loadError.server.title", null, "Server error"),
+          tr("loadError.server.textCode", { code: statusCode ? " (" + statusCode + ")" : "" },
+            msg || "The server answered with an error."),
           "alert",
           "retry",
         );
       case "bad_response":
         return screen(
-          "Unexpected response from the server",
-          msg || "The server answered with data this app could not read.",
+          tr("loadError.badResponse.title", null, "Unexpected response from the server"),
+          tr("loadError.badResponse.text", null,
+            msg || "The server answered with data this app could not read."),
           "alert",
           "retry",
         );
       case "not_found":
         return screen(
-          "Server path not found",
-          msg || "The server answered not found. Check the server address in Settings.",
+          tr("loadError.notFound.title", null, "Server path not found"),
+          tr("loadError.notFound.text", null,
+            msg || "The server answered not found. Check the server address in Settings."),
           "alert",
           "settings",
         );
       case "config_error":
         return screen(
-          "Could not read settings",
-          msg || "The app could not read its settings file.",
+          tr("loadError.config.title", null, "Could not read settings"),
+          tr("loadError.config.text", null, msg || "The app could not read its settings file."),
           "alert",
           "retry",
         );
       default:
         return screen(
-          "Could not load the library",
-          msg || "The library could not be loaded.",
+          tr("loadError.generic.title", null, "Could not load the library"),
+          tr("loadError.generic.text", null, msg || "The library could not be loaded."),
           "alert",
           "retry",
         );
@@ -451,9 +478,10 @@
   function launchStepFor(job) {
     if (!job) return 0;
     const text = typeof job.text === "string" ? job.text : "";
-    if (/^Opening/.test(text)) return 2;
-    if (job.seenChecking && !/^Checking/.test(text)) return 2;
-    if (/^Checking/.test(text)) return 1;
+    const checking = /^(Checking|Conferindo)/.test(text);
+    if (/^(Opening|Abrindo)/.test(text)) return 2;
+    if (job.seenChecking && !checking) return 2;
+    if (checking) return 1;
     return 0;
   }
 
@@ -481,7 +509,7 @@
   function launchFailureCopy(errorText) {
     const detail = typeof errorText === "string" ? errorText.trim() : "";
     return {
-      message: "The game did not start. Your library and saves are safe.",
+      message: tr("launch.failure", null, "The game did not start. Your library and saves are safe."),
       detail: detail && detail !== "Could not start: " ? detail : "",
     };
   }
@@ -636,7 +664,8 @@
   };
 
   function downloadStateLabel(state) {
-    return DOWNLOAD_STATE_LABELS[state] || null;
+    if (!state || !Object.prototype.hasOwnProperty.call(DOWNLOAD_STATE_LABELS, state)) return null;
+    return tr("download.state." + state, null, DOWNLOAD_STATE_LABELS[state]);
   }
 
   function downloadActionFor(state, kind) {
@@ -672,7 +701,14 @@
     for (const job of jobs || []) counts[job.state] = (counts[job.state] || 0) + 1;
     const parts = [];
     for (const state of ["downloading", "waiting", "paused"]) {
-      if (counts[state]) parts.push(counts[state] + " " + state);
+      const n = counts[state];
+      if (!n) continue;
+      const fallback = () => n + " " + state;
+      if (state === "paused") {
+        parts.push(tr(n === 1 ? "downloads.summary.pausedOne" : "downloads.summary.paused", { n }, fallback));
+      } else {
+        parts.push(tr("downloads.summary." + state, { n }, fallback));
+      }
     }
     return parts.join(" · ");
   }
@@ -686,10 +722,11 @@
     const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
     const when = new Date(atUnix * 1000);
     const days = Math.round((day(new Date(now)) - day(when)) / 86400000);
-    if (days <= 0) return "Today";
-    if (days === 1) return "Yesterday";
-    if (days < 30) return days + " days ago";
-    return when.toLocaleDateString("en", { month: "short", year: "numeric" });
+    if (days <= 0) return tr("time.today", null, "Today");
+    if (days === 1) return tr("time.yesterday", null, "Yesterday");
+    if (days < 30) return tr("time.daysAgo", { n: days }, () => days + " days ago");
+    const locale = (global && global.RetroI18n && global.RetroI18n.lang === "pt-BR") ? "pt-BR" : "en";
+    return when.toLocaleDateString(locale, { month: "short", year: "numeric" });
   }
 
   // Save count wording for the options sheet row and the library
@@ -697,7 +734,7 @@
   // count is not known (unknown data stays absent, never "0").
   function saveCountText(count) {
     if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return null;
-    return count === 1 ? "1 save" : count + " saves";
+    return count === 1 ? tr("saves.countOne", null, "1 save") : tr("saves.count", { n: count }, count + " saves");
   }
 
   // Vertical menu rows (the game options sheet, issue #105):
@@ -722,19 +759,21 @@
     // hash for this game: hash_state done with no sha256 (hash
     // computed but not kept) must not claim a check (#105 QA).
     const hashText = g.hash_state === "done" && typeof g.sha256 === "string" && g.sha256.trim()
-      ? "Checked on server"
-      : g.hash_state === "done" || g.hash_state === "deferred" ? "Not checked yet" : null;
-    const status = o.here === true ? "On this device" : o.here === false ? "On the server" : null;
+      ? tr("hash.checked", null, "Checked on server")
+      : g.hash_state === "done" || g.hash_state === "deferred" ? tr("hash.notChecked", null, "Not checked yet") : null;
+    const status = o.here === true
+      ? tr("where.onDevice", null, "On this device")
+      : o.here === false ? tr("where.onServer", null, "On the server") : null;
     return [
-      ["System", o.systemName],
-      ["Size", o.sizeText],
-      ["Status", status],
-      ["Hash", hashText],
-      ["Genre", g.genre],
-      ["Released", g.year],
-      ["Developer", g.developer],
-      ["Last played", o.lastPlayedText],
-      ["Saves", o.savesText],
+      [tr("fact.system", null, "System"), o.systemName],
+      [tr("fact.size", null, "Size"), o.sizeText],
+      [tr("fact.status", null, "Status"), status],
+      [tr("fact.hash", null, "Hash"), hashText],
+      [tr("fact.genre", null, "Genre"), g.genre],
+      [tr("fact.released", null, "Released"), g.year],
+      [tr("fact.developer", null, "Developer"), g.developer],
+      [tr("fact.lastPlayed", null, "Last played"), o.lastPlayedText],
+      [tr("fact.saves", null, "Saves"), o.savesText],
     ].filter((row) => row[1] !== null && row[1] !== undefined && row[1] !== "")
       .map(([label, value]) => [label, String(value)]);
   }

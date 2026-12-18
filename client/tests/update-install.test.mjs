@@ -14,6 +14,8 @@ import vm from "node:vm";
 
 const require = createRequire(import.meta.url);
 const RetroNav = require("../src/nav.js");
+const I18n = require("../src/i18n.js");
+I18n.setLang("en");
 const here = dirname(fileURLToPath(import.meta.url));
 const js = readFileSync(join(here, "..", "src", "app.js"), "utf8");
 
@@ -25,6 +27,7 @@ const fnText = js.slice(start, end);
 function rig() {
   const sandbox = {
     RetroNav,
+    t: (key, vars) => I18n.t(key, vars),
     playUiSound() {},
     pendingBack: false,
     playing: false,

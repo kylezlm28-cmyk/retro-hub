@@ -24,9 +24,9 @@ test("empty library is the full-screen notice state with its folder icon (#94)",
   const systems = html.slice(html.indexOf('id="screen-systems"'), html.indexOf('id="screen-library"'));
   assert.ok(!systems.includes('id="empty-hint"'), "inline hint removed");
   assert.ok(!systems.includes("library\\xbox360"), "no folder paths on the home screen");
-  assert.ok(js.includes('showNotice("No games yet"'), "empty answer shows the notice");
+  assert.ok(js.includes('showNotice(t("library.empty.title"), t("library.empty.text"), t("library.empty.action"), refreshGames, "empty"'), "empty answer shows the localized notice");
   assert.ok(js.includes('"empty")'), "empty notice selects its folder icon");
-  assert.ok(js.includes("Add games on the server PC, restart the server, then Refresh."), "plain help copy");
+  assert.ok(js.includes('t("library.empty.text")'), "plain help copy goes through i18n");
   assert.ok(!js.includes("EMPTY_LIBRARY_TEXT"), "folder layout is not rendered by app.js");
   const notice = html.slice(html.indexOf('id="notice"'), html.indexOf('id="launch-view"'));
   assert.ok(notice.includes('data-notice-icon="folder"'), "folder icon exists");
@@ -150,8 +150,8 @@ test("legends use SVG pad glyphs for controller buttons, text keys stay for the 
   }
   // Y still refreshes in this slice: the legend must not promise
   // Downloads before the Downloads screen exists (#79 slice 3).
-  assert.ok(html.includes("<kbd>Y</kbd></span> Downloads"), "Y glyph pairs with Downloads (#104)");
-  assert.ok(html.includes("<kbd>R</kbd> Refresh"), "R alone refreshes (#104)");
+  assert.ok(html.includes('<kbd>Y</kbd></span><span data-i18n="legend.downloads"> Downloads</span>'), "Y glyph pairs with localized Downloads (#104)");
+  assert.ok(html.includes('<kbd>R</kbd><span data-i18n="legend.refresh"> Refresh</span>'), "R alone refreshes (#104)");
 });
 
 test("adaptive hints: PlayStation glyphs, keycaps, mouse glyph and mode wiring (#81)", () => {
@@ -183,11 +183,11 @@ test("library legend is live and promises only existing bindings (#79 slice 2)",
   assert.ok(lib.includes("Switch console"), "LB/RB wording");
   assert.ok(lib.includes('aria-label="Cross"'), "library legend uses the adaptive glyphs");
   assert.ok(lib.includes("> Downloads</span>") || lib.includes(" Downloads</span>"), "Y Downloads wording (#104)");
-  assert.ok(lib.includes("<kbd>R</kbd> Refresh"), "library legend keeps R Refresh (#104)");
+  assert.ok(lib.includes('<kbd>R</kbd><span data-i18n="legend.refresh"> Refresh</span>'), "library legend keeps localized R Refresh (#104)");
   // Both formerly-promised bindings are real now (#104 Y, #105 X),
   // so the no-promise loop is gone entirely.
-  assert.ok(js.includes('mine ? "Downloading" : failed ? "Try again"'), "A label follows job/failure state");
-  assert.ok(js.includes('here ? "Play" : "Download"'), "A label follows local/server state");
+  assert.ok(js.includes('const actionKey = mine ? "library.action.downloading" : failed ? "library.action.tryAgain" : here ? "library.action.play" : "library.action.download";'), "A label follows job/failure state");
+  assert.ok(js.includes('here ? "library.action.play" : "library.action.download"'), "A label follows local/server state");
   assert.ok(js.includes('box-chip "'), "cover chips built in renderShelf");
   assert.ok(css.includes(".box.server-only .box-chip.download"), "server-only chip style");
   assert.ok(css.includes(".box.failed .box-chip.fail"), "failure chip style");
@@ -256,9 +256,9 @@ test("updates never take over the home screen; only the top-bar icon speaks (#88
 
 test("About pane offers a manual update check that never installs by itself (#35 slice 1)", () => {
   const about = html.slice(html.indexOf('data-pane="about"'), html.indexOf('id="menu-help"'));
-  assert.ok(about.includes('id="update-check">Check for updates</button>'), "check button");
-  assert.ok(about.includes('id="update-download" hidden>Download update</button>'), "download starts hidden until an update exists");
-  assert.ok(about.includes('id="update-show" hidden>Show downloaded installer</button>'), "show-in-folder starts hidden");
+  assert.ok(about.includes('id="update-check" data-i18n="settings.about.check">Check for updates</button>'), "localized check button");
+  assert.ok(about.includes('id="update-download" data-i18n="settings.about.download" hidden>Download update</button>'), "download starts hidden until an update exists");
+  assert.ok(about.includes('id="update-show" data-i18n="settings.about.show" hidden>Show downloaded installer</button>'), "show-in-folder starts hidden");
   assert.ok(about.includes("never installs an update by itself"), "manual-install promise in the UI text");
   assert.ok(about.includes("Test builds are unsigned"), "unsigned-build warning is visible");
   // The page only ever asks Rust to check/download/show: no
@@ -274,7 +274,7 @@ test("focus stays sensible on the empty notice screen (#94)", () => {
   // The notice button is the Refresh control: A/Enter/click runs
   // its action through playCurrent, and Tab/Menu still reach
   // Settings from the home screens.
-  assert.ok(js.includes('"Refresh", refreshGames, "empty")'), "empty notice Refresh wired to refreshGames");
+  assert.ok(js.includes('t("library.empty.action"), refreshGames, "empty"'), "empty notice Refresh wired to refreshGames");
   assert.ok(js.includes("if (noticeActive) {\n    if (document.activeElement === noticeSecondaryBtn && noticeSecondaryAction) noticeSecondaryAction();\n    else if (noticeAction) noticeAction();"), "A/Enter runs the focused notice action");
   assert.ok(js.includes('noticeBtn.addEventListener("click", playCurrent)'), "click runs the same action");
   assert.ok(js.includes('noticeSecondaryBtn.addEventListener("click"'), "secondary notice button wired");
@@ -309,7 +309,7 @@ test("the launch view is modal: Tab traps or is ignored, pad Menu and openMenu c
 test("Profile has an Interface sounds row wired like the music rows (#98)", () => {
   const pane = html.slice(html.indexOf('data-pane="profile"'), html.indexOf('data-pane="about"'));
   assert.ok(pane.includes('id="ui-sounds-toggle"'), "toggle row in Profile");
-  assert.ok(pane.includes("<span>Interface sounds</span>"), "row label");
+  assert.ok(pane.includes('<span data-i18n="settings.uiSounds">Interface sounds</span>'), "localized row label");
   assert.ok(pane.includes('data-value="ui-sounds-on"'), "row shows the draft value");
   assert.ok(js.includes("RetroNav.normalizeUiSoundSettings(savedProfile)"), "setting loads with the profile");
   assert.ok(js.includes("draftProfile.uiSoundsOn !== savedProfile.uiSoundsOn"), "Save sees an unsaved toggle");
@@ -334,7 +334,7 @@ test("standalone Profile dialog fits its grown surface without clipping Save (#1
   assert.ok(css.includes('height: calc(var(--u) * 72)'), "standalone choice buttons compacted to 72u");
   assert.ok(css.includes('margin-top: calc(var(--u) * 12)'), "preview bar margin compacted");
   assert.ok(css.includes('padding-top: calc(var(--u) * 14)'), "preview bar padding compacted");
-  assert.ok(html.includes('<h3 id="panel-profile">Profile</h3><span class="status-chip">On this device</span>'), "profile chip wording matches v3 (#138 compare)");
+  assert.ok(html.includes('<h3 id="panel-profile" data-i18n="settings.profile.title">Profile</h3><span class="status-chip" data-i18n="settings.onDevice">On this device</span>'), "profile chip wording matches v3 (#138 compare)");
   assert.ok(!html.includes("<span>On this PC</span>"), "no On-this-PC wording left in Profile");
 });
 
@@ -456,7 +456,7 @@ test("remove from this device: Keep-first confirm, cache-only delete, gated (#79
   assert.ok(js.includes("if (removeConfirmOpen) { playUiSound(\"back\"); closeRemoveConfirm(); return; }"), "Esc/B keeps the game");
   assert.ok(js.includes("trapDialog(event, [removeKeepBtn, removeConfirmBtn])"), "Tab traps in the confirm");
   assert.ok(js.includes("game.cached = false;"), "success marks the copy gone locally");
-  assert.ok(js.includes("Your saves were not touched."), "success status line is plain");
+  assert.ok(js.includes('t("remove.done", { title: game.title })'), "success status line goes through i18n");
   assert.ok(js.includes("downloadsJobs = downloadsJobs.filter((j) => j.gameId !== game.id);"), "stale finished job cleared locally after removal");
   // Closing the confirm while the invoke is pending resets the
   // busy flag, so a reopened confirm is never stuck unconfirmable.
@@ -485,7 +485,7 @@ test("X and Y ownership across Downloads and the options sheet (#104/#105 QA)", 
   assert.ok(js.includes("!downloadsOpen && !optionsOpen && !saveConflictOpen && !userPickerOpen && !quickOpen) {\n      void openDownloads();"), "pad Y excludes the open sheet, the save-conflict dialog, the user picker and the quick menu (#6 slice 2, #79 slice 8, #138)");
   assert.ok(!/buttons, 3\)[^\n]*\n\s*refreshGames\(\)/.test(js), "pad Y does not refresh");
   // Save sizes read in KB/MB, not raw bytes (#105 QA Low).
-  assert.ok(js.includes('if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";'), "formatSize has the KB tier");
+  assert.ok(js.includes('if (bytes >= 1024) return one(bytes / 1024) + " KB";'), "formatSize has the KB tier");
 });
 
 test("focus returns land on the box: Downloads Esc/B and Settings return (#108)", () => {
@@ -583,7 +583,7 @@ test("save-conflict dialog blocks Play and rides the central movers (#6 slice 2)
   assert.ok(js.includes("void chooseSaveConflict(\"cancel\")"), "B/Esc cancels through goBack/keydown");
   assert.ok(js.includes('String(e).includes("save conflict cancelled")'), "play() recognises the cancel marker");
   assert.ok(js.includes("hideLaunchView();"), "cancel hides the launch view instead of showing failure");
-  assert.ok(js.includes("was not started. Both saves are kept."), "cancel status line is plain");
+  assert.ok(js.includes('t("status.saveConflictCancelled", { title })'), "cancel status line goes through i18n");
   // The dialog closes only after the pick reached Rust: closing
   // first would strand Play if the invoke rejects.
   const choose = js.slice(
@@ -665,8 +665,8 @@ test("local user picker: name+color on this PC only, nothing sent to the server 
 
 test("RetroArch auto-install progress rides the launch view (#127)", () => {
   assert.ok(js.includes('listen("retroarch-progress"'), "frontend listens for the install progress event");
-  assert.ok(js.includes('"Downloading the RetroArch emulator"'), "launch detail names the emulator download");
-  assert.ok(js.includes('"Downloading emulator cores"'), "launch detail names the cores download");
+  assert.ok(js.includes('"launch.downloading.retroarch"'), "launch detail names the emulator download");
+  assert.ok(js.includes('"launch.downloading.cores"'), "launch detail names the cores download");
   assert.ok(js.includes('p.stage === "cores"'), "stage picks the cores wording");
   assert.ok(js.includes('mockEmit("retroarch-progress"'), "preview mock serves the same event");
   assert.ok(js.includes('["snes", "gba", "gb", "gbc", "nds"].includes(game.system_id)'), "mock installs only for RetroArch systems (incl. DS, #26)");
@@ -680,7 +680,7 @@ test("PSP (#26): system entry, PPSSPP install progress, no RetroArch saves sampl
   // The managed PPSSPP download rides the launch view like the
   // Xenia/RetroArch installs, and the preview mock serves it.
   assert.ok(js.includes('listen("ppsspp-progress"'), "frontend listens for the PPSSPP progress event");
-  assert.ok(js.includes('"Downloading the PPSSPP emulator, "'), "launch detail names the PPSSPP download");
+  assert.ok(js.includes('t("launch.downloading.ppsspp", { size })'), "launch detail names the PPSSPP download");
   assert.ok(js.includes('mockEmit("ppsspp-progress"'), "preview mock serves the same event");
   assert.ok(js.includes('game.system_id === "psp"'), "mock installs PPSSPP for PSP only");
   assert.ok(js.includes("27658759"), "mock serves the pinned PPSSPP size");
@@ -695,7 +695,7 @@ test("v3 home/library port: top bar, stage footer, where-line, neutral covers (#
   // avatar on the right, server indicator with real states.
   assert.ok(!html.includes('id="settings-btn"'), "no Settings button in the top bar");
   assert.ok(html.includes('id="server-status"'), "server indicator present");
-  assert.ok(html.includes('id="server-status-label">Connecting…'), "indicator starts checking");
+  assert.ok(html.includes('id="server-status-label" data-i18n="server.connecting">Connecting…'), "indicator starts checking");
   const topRight = html.slice(html.indexOf('id="top-right"'), html.indexOf("</header>"));
   assert.ok(topRight.indexOf('id="server-status"') < topRight.indexOf('id="profile-btn"'), "indicator sits before the avatar");
   assert.ok(topRight.indexOf('id="profile-btn"') < topRight.indexOf('id="clock"'), "avatar sits before the clock");
@@ -719,7 +719,7 @@ test("v3 home/library port: top bar, stage footer, where-line, neutral covers (#
   // Library: where-line with icon, divided facts, neutral
   // typeset covers, 18px corners, rounded focus ring, raised shelf.
   assert.ok(html.includes('id="detail-where"'), "where-line element exists");
-  assert.ok(js.includes('"On this device"') && js.includes('"On the server"'), "where-line names device vs server from real cache state");
+  assert.ok(js.includes('"where.onDevice"') && js.includes('"where.onServer"'), "where-line names device vs server from real cache state");
   assert.ok(!js.includes('["Saves", RetroNav.saveCountText'), "save count left the facts columns");
   assert.ok(css.includes('#screen-library .facts > div { padding: 0 calc(var(--u) * 44); border-left: 2px solid var(--line); }'), "divided facts row");
   assert.ok(css.includes('.box-face { background: var(--s3); }'), "neutral grey typeset covers");
@@ -789,8 +789,8 @@ test("v3 remaining screens: quick menu, settings sizes, sheets, notices, picker 
   assert.ok(css.includes('#user-picker-dialog .user-initial { width: calc(var(--u) * 160);'), "160u user discs");
   assert.ok(html.includes('id="user-picker-avatar-preview"'), "create-user preview disc");
   assert.ok(html.includes('id="user-picker-error"'), "create-user error line");
-  assert.ok(js.includes('userPickerErrorEl.textContent = userPickerNameInput.value.trim() ? "That name is already added." : "Enter a name first.";'), "create errors land on the error line");
-  assert.ok(js.includes('i === currentUserIndex ? "Last used" : ""'), "current user marked Last used");
+  assert.ok(js.includes('userPickerErrorEl.textContent = userPickerNameInput.value.trim() ? t("userPicker.error.duplicate") : t("userPicker.error.empty");'), "create errors land on the error line");
+  assert.ok(js.includes('i === currentUserIndex ? t("userPicker.lastUsed") : ""'), "current user marked Last used");
   // Letter sheet geometry follows the prototype grid.
   assert.ok(css.includes('.letter-grid { grid-template-columns: repeat(7, calc(var(--u) * 124));'), "124u letter keys");
   // Server indicator states are distinct (QA #139 Low): Not
