@@ -20,6 +20,10 @@ const start = js.indexOf("function renderUpdateStatus(status) {");
 const end = js.indexOf("\n}\n", start);
 assert.ok(start >= 0 && end > start, "renderUpdateStatus found in app.js");
 const fnText = js.slice(start, end + 3);
+const repaintStart = js.indexOf("function repaintUpdateStatus() {");
+const repaintEnd = js.indexOf("\n}\n", repaintStart);
+assert.ok(repaintStart >= 0 && repaintEnd > repaintStart, "repaintUpdateStatus found in app.js");
+const repaintText = js.slice(repaintStart, repaintEnd + 3);
 
 function el() {
   return { textContent: "", hidden: false, value: 0, dataset: {}, setAttribute() {} };
@@ -37,9 +41,13 @@ function rig() {
     updateDetailEl: el(),
     updateCandidate: null,
     downloadedUpdate: null,
+    lastUpdateStatus: null,
+    lastUpdateProgress: null,
+    updateDownloadInFlight: false,
+    formatSize: (n) => Math.round(n / 1048576) + " MB",
   };
   vm.createContext(sandbox);
-  vm.runInContext(fnText + "\nthis.__render = renderUpdateStatus;", sandbox);
+  vm.runInContext(fnText + "\n" + repaintText + "\nthis.__render = renderUpdateStatus; this.__repaint = repaintUpdateStatus;", sandbox);
   return sandbox;
 }
 function stale(s) {
@@ -118,4 +126,60 @@ test("a newly found version clears a stale download error and progress (#108)", 
   assert.equal(s.updateProgressEl.value, 0, "available: stale progress reset");
   assert.equal(s.updateProgressEl.hidden, true, "available: stale progress hidden");
   assert.equal(s.updateDownloadBtn.hidden, false, "available: download still offered");
+});
+
+test("a language switch in About keeps a verified download's path row visible (#185 review)", () => {
+  const s = rig();
+  s.lastUpdateStatus = {
+    state: "available",
+    currentVersion: "0.1.0",
+    candidate: { version: "0.2.0", tag: "v0.2.0", installerName: "setup.exe", notes: "fixes" },
+  };
+  s.downloadedUpdate = { tag: "v0.2.0", path: "C:\\Users\\ana\\Downloads\\RetroHub-setup.exe" };
+  s.updateInstallBtn.hidden = false;
+  s.updateProgressEl.value = 100;
+  s.updateProgressEl.hidden = false;
+  s.updateDetailEl.hidden = false;
+  I18n.setLang("pt-BR");
+  try {
+    s.__repaint();
+    assert.match(s.updateDetailEl.textContent, /Baixada e verificada por checksum\. Instalador: C:\\Users\\ana\\Downloads\\RetroHub-setup\.exe/);
+    assert.equal(s.updateDetailEl.hidden, false, "path row stays visible after the switch");
+    assert.equal(s.updateProgressEl.value, 100, "completed progress stays full");
+    assert.equal(s.updateProgressEl.hidden, false, "completed progress stays visible");
+    assert.equal(s.updateInstallBtn.hidden, false, "Install now stays offered");
+    s.__repaint();
+    assert.equal(s.updateDetailEl.hidden, false, "repeated switch keeps the row visible");
+  } finally {
+    I18n.setLang("en");
+  }
+});
+
+test("a language switch during an update download keeps the progress bar and byte counts (#185 review)", () => {
+  const s = rig();
+  s.lastUpdateStatus = {
+    state: "available",
+    currentVersion: "0.1.0",
+    candidate: { version: "0.2.0", tag: "v0.2.0", installerName: "setup.exe", notes: "fixes" },
+  };
+  s.updateDownloadInFlight = true;
+  s.updateInstallBtn.hidden = true;
+  s.updateProgressEl.value = 42;
+  s.updateProgressEl.hidden = false;
+  s.lastUpdateProgress = { downloadedBytes: 5 * 1048576, totalBytes: 10 * 1048576 };
+  I18n.setLang("pt-BR");
+  try {
+    s.__repaint();
+    assert.equal(s.updateDetailEl.hidden, false, "progress detail stays visible");
+    assert.equal(s.updateDetailEl.textContent, "Baixando atualização, 5 MB de 10 MB…");
+    assert.equal(s.updateProgressEl.value, 42, "live progress is not reset to 0");
+    assert.equal(s.updateProgressEl.hidden, false, "progress bar stays visible");
+    s.lastUpdateProgress = null;
+    s.__repaint();
+    assert.equal(s.updateDetailEl.textContent, "Baixando…", "before the first progress event the initial label is localized");
+  } finally {
+    I18n.setLang("en");
+  }
+  assert.ok(js.includes("  repaintUpdateStatus();\n}"), "applyLanguage delegates the update repaint to the state-preserving helper");
+  assert.ok(js.includes("    lastUpdateProgress = p;\n"), "progress events remember the last byte counts for language switches");
 });
