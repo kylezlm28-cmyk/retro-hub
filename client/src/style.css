@@ -1746,6 +1746,13 @@ body[data-input-mode="keyboard"] .lbl-done { display: none; }
   place-items: center;
   background: rgba(9, 14, 19, .79);
 }
+
+/* #172: the on-screen keyboard always stacks above every dialog it was
+   opened from (user picker name field, cache custom limit), so the
+   keyboard is never hidden behind the sheet that triggered it. */
+#osk.console-dialog {
+  z-index: 60;
+}
 .dialog-panel {
   box-sizing: border-box;
   width: calc(1380 * var(--u));
@@ -2310,6 +2317,10 @@ button.menu-row:focus .row-value { color: #344940; }
   background: transparent; color: #ffffff; font-size: calc(var(--u) * 30); text-align: left;
 }
 #options-menu-view .option-row:focus, #save-conflict-dialog .option-row:focus { background: var(--s2); color: #ffffff; outline: calc(var(--u) * 3) solid #ffffff; outline-offset: calc(var(--u) * 2); }
+/* #176: a downloaded game whose download is still running keeps the
+   Remove row visible but clearly disabled (the #options-menu-view
+   color rule above would otherwise override .option-row:disabled). */
+#options-menu-view .option-row:disabled { color: rgb(255 255 255 / .38); cursor: default; }
 .option-icon { flex: none; width: calc(var(--u) * 30); height: calc(var(--u) * 30); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #options-menu-view .option-count, #save-conflict-dialog .option-count { margin-left: auto; color: var(--ink-2); font-size: calc(var(--u) * 28); }
 #options-menu-view .option-row:focus .option-count, #save-conflict-dialog .option-row:focus .option-count { color: var(--ink-2); }
@@ -2765,4 +2776,11 @@ body:has(#osk:not([hidden])) #pairing-legend { visibility: hidden; }
 #re-pair-confirm-dialog .console-legend {
   margin: calc(var(--u) * 14) 0 0; padding-top: calc(var(--u) * 16);
   border-top: 1px solid var(--edge); justify-content: center; color: #ffffff; font-size: calc(var(--u) * 28);
+}
+
+/* #172: at 1280x720 the localized pt-BR OSK legend is wider than the
+   generic .dialog-panel width (1380u); widen the OSK panel there so
+   its legend stays inside the panel. */
+@media (max-width: 1500px) {
+  #osk .osk-panel { width: 94vw; }
 }

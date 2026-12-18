@@ -9,7 +9,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
+import { createRequire } from "node:module";
 
+const require = createRequire(import.meta.url);
+const I18n = require("../src/i18n.js");
+I18n.setLang("en");
 const here = dirname(fileURLToPath(import.meta.url));
 const js = readFileSync(join(here, "..", "src", "app.js"), "utf8");
 const start = js.indexOf("function renderUpdateStatus(status) {");
@@ -22,6 +26,7 @@ function el() {
 }
 function rig() {
   const sandbox = {
+    t: (key, vars) => I18n.t(key, vars),
     updateCurrentEl: el(),
     updateStateEl: el(),
     updateNotesEl: el(),

@@ -24,17 +24,17 @@
       <header id="topbar">
         <div id="top-left">
           <!-- Inside a library: B or this button goes back to the systems. -->
-          <button id="system-btn" class="top-btn" type="button" tabindex="-1" aria-label="Back to systems" hidden>
+          <button id="system-btn" class="top-btn" type="button" tabindex="-1" aria-label="Back to systems" data-i18n-aria-label="aria.backToSystems" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M15 5l-7 7 7 7" /></svg>
             <span id="system-name"></span>
           </button>
-          <button id="back-btn" class="top-btn" type="button" tabindex="-1" aria-label="Back" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M15 5l-7 7 7 7" /></svg><span id="menu-back-label">Systems</span>
+          <button id="back-btn" class="top-btn" type="button" tabindex="-1" aria-label="Back" data-i18n-aria-label="aria.back" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M15 5l-7 7 7 7" /></svg><span id="menu-back-label" data-i18n="nav.systems">Systems</span>
           </button>
         </div>
         <div id="top-right">
           <p id="status" role="status"></p>
-          <button id="update-btn" class="top-btn icon update-btn" type="button" tabindex="-1" aria-label="Update available" data-state="available" hidden>
+          <button id="update-btn" class="top-btn icon update-btn" type="button" tabindex="-1" aria-label="Update available" data-i18n-aria-label="aria.updateAvailable" data-state="available" hidden>
             <svg class="update-arrow" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14" /></svg>
             <svg class="update-check" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M4.5 12.5l5 5L19.5 7" /></svg>
           </button>
@@ -47,9 +47,9 @@
             <svg class="server-header-offline" viewBox="0 0 24 24" aria-hidden="true">
               <path class="stroke" d="M8 4h11a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-5M3 7v1a2 2 0 0 0 2 2h3m4 4H5a2 2 0 0 0 2 2v2a2 2 0 0 0 2 2h13m1-6a2 2 0 0 1 2 2v1M3 3l18 18"/>
             </svg>
-            <span id="server-status-label">Connecting…</span>
+            <span id="server-status-label" data-i18n="server.connecting">Connecting…</span>
           </span>
-          <button id="profile-btn" class="top-btn" type="button" tabindex="-1" aria-label="Profile" aria-haspopup="dialog" aria-expanded="false" aria-controls="quick-profile">
+          <button id="profile-btn" class="top-btn" type="button" tabindex="-1" aria-label="Profile" data-i18n-aria-label="aria.profile" aria-haspopup="dialog" aria-expanded="false" aria-controls="quick-profile">
             <span class="menu-avatar" aria-hidden="true"></span>
             <span id="profile-name"></span>
           </button>
@@ -68,47 +68,47 @@
             <div class="quick-profile-actions">
               <button type="button" data-profile-action="profile">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="stroke" cx="12" cy="8" r="3.6"/><path class="stroke" d="M4.8 20.2v-.7a5.6 5.6 0 0 1 5.6-5.6h3.2a5.6 5.6 0 0 1 5.6 5.6v.7"/></svg>
-                <span>Profile</span>
+                <span data-i18n="quick.profile">Profile</span>
               </button>
               <button type="button" data-profile-action="settings">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M4 7h8m5 0h3M4 12h3m5 0h8M4 17h8m5 0h3"/><circle class="stroke" cx="14.5" cy="7" r="2.5"/><circle class="stroke" cx="9.5" cy="12" r="2.5"/><circle class="stroke" cx="14.5" cy="17" r="2.5"/></svg>
-                <span>Settings</span>
+                <span data-i18n="quick.settings">Settings</span>
               </button>
               <button type="button" data-profile-action="storage">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M5 13l2-6.4A1.6 1.6 0 0 1 8.5 5.5h7a1.6 1.6 0 0 1 1.5 1.1L19 13"/><rect class="stroke" x="3" y="13" width="18" height="6.5" rx="2.4"/><path class="stroke" d="M7 16.25h.01M11 16.25h6"/></svg>
-                <span>Storage</span>
+                <span data-i18n="quick.storage">Storage</span>
               </button>
               <button type="button" data-profile-action="server">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect class="stroke" x="3" y="4" width="18" height="6.5" rx="2.4"/><rect class="stroke" x="3" y="13.5" width="18" height="6.5" rx="2.4"/><path class="stroke" d="M7 7.25h.01m-.01 9.5h.01M11 7.25h6m-6 9.5h6"/></svg>
-                <span>Server</span>
-                <span id="quick-server-status" class="server-indicator" role="status" data-state="checking">Connecting…</span>
+                <span data-i18n="quick.server">Server</span>
+                <span id="quick-server-status" class="server-indicator" role="status" data-state="checking" data-i18n="server.connecting">Connecting…</span>
               </button>
               <button type="button" data-profile-action="switch-user">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="stroke" cx="9" cy="8" r="3"/><path class="stroke" d="M3.5 19.5v-.5a4.5 4.5 0 0 1 4.5-4.5h2a4.5 4.5 0 0 1 4.5 4.5v.5"/><path class="stroke" d="M16 7h4m0 0-2-2m2 2 2 2"/></svg>
-                <span>Switch user</span>
+                <span data-i18n="quick.switchUser">Switch user</span>
               </button>
               <button type="button" data-profile-action="refresh">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
-                <span>Refresh library</span>
+                <span data-i18n="quick.refresh">Refresh library</span>
               </button>
             </div>
-            <footer class="console-legend" aria-label="Profile controls">
-              <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Select</span>
-              <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+            <footer class="console-legend" aria-label="Profile controls" data-i18n-aria-label="aria.profileControls">
+              <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+              <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
             </footer>
           </div>
         </section>
       </header>
 
       <!-- First screen: pick a system. Only systems that have games. -->
-      <section id="screen-systems" class="screen" aria-label="Systems">
+      <section id="screen-systems" class="screen" aria-label="Systems" data-i18n-aria-label="aria.systems">
         <div class="stage-floor" aria-hidden="true"></div>
-        <ul id="systems" role="listbox" aria-label="Systems"></ul>
+        <ul id="systems" role="listbox" aria-label="Systems" data-i18n-aria-label="aria.systems"></ul>
         <div id="sys-arrows" hidden>
-          <button type="button" class="stage-arrow" data-direction="left" tabindex="-1" aria-label="Previous console">
+          <button type="button" class="stage-arrow" data-direction="left" tabindex="-1" aria-label="Previous console" data-i18n-aria-label="aria.previousConsole">
             <span aria-hidden="true"></span>
           </button>
-          <button type="button" class="stage-arrow" data-direction="right" tabindex="-1" aria-label="Next console">
+          <button type="button" class="stage-arrow" data-direction="right" tabindex="-1" aria-label="Next console" data-i18n-aria-label="aria.nextConsole">
             <span aria-hidden="true"></span>
           </button>
         </div>
@@ -128,17 +128,17 @@
         </div>
         <div class="stage-footer">
         <div class="stage-dots" id="sys-dots" aria-hidden="true"></div>
-        <footer class="console-legend stage-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Open</span>
-          <span><span class="kbd-hint"><kbd class="arrows"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3 4.5 8l6 5z"/></svg></kbd><kbd class="arrows"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3l6 5-6 5z"/></svg></kbd></span><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="LB"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M17 10v16h7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(17.7 .9) scale(.95)" d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="L1"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M20 11v14h7M33 11v14M29.5 14.5L33 11" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="RB"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M17 26V10h5.3a4.1 4.1 0 0 1 0 8.2H17m5.2 0L26.4 26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(19.7 .9) scale(.95)" d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="R1"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M22 25V11h4.5a3.8 3.8 0 0 1 0 7.6H22m4 0l5.5 6.4M38 11v14M34.5 14.5L38 11" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span> Browse</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Y"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.5 10.5 18 19.2l6.5-8.7M18 19.2v7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Triangle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M18 11L24.5 23H11.5Z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Y</kbd></span> Downloads</span>
-          <span><span class="kbd-hint"><kbd>R</kbd> Refresh</span></span>
-          <span class="legend-item has-mouse"><span class="pad-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Up"><path d="M18 25V11m-4 4 4-4 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd class="arrows"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5 8 4.5l5 6z"/></svg></kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Profile</span>
+        <footer class="console-legend stage-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="legend.open"> Open</span></span>
+          <span><span class="kbd-hint"><kbd class="arrows"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3 4.5 8l6 5z"/></svg></kbd><kbd class="arrows"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3l6 5-6 5z"/></svg></kbd></span><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="LB"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M17 10v16h7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(17.7 .9) scale(.95)" d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="L1"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M20 11v14h7M33 11v14M29.5 14.5L33 11" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="RB"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M17 26V10h5.3a4.1 4.1 0 0 1 0 8.2H17m5.2 0L26.4 26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(19.7 .9) scale(.95)" d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="R1"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M22 25V11h4.5a3.8 3.8 0 0 1 0 7.6H22m4 0l5.5 6.4M38 11v14M34.5 14.5L38 11" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span data-i18n="legend.browse"> Browse</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Y"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.5 10.5 18 19.2l6.5-8.7M18 19.2v7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Triangle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M18 11L24.5 23H11.5Z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Y</kbd></span><span data-i18n="legend.downloads"> Downloads</span></span>
+          <span><span class="kbd-hint"><kbd>R</kbd><span data-i18n="legend.refresh"> Refresh</span></span></span>
+          <span class="legend-item has-mouse"><span class="pad-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Up"><path d="M18 25V11m-4 4 4-4 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd class="arrows"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5 8 4.5l5 6z"/></svg></kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="legend.profile"> Profile</span></span>
         </footer>
         </div>
       </section>
 
-      <section id="screen-library" class="screen" aria-label="Library" hidden>
+      <section id="screen-library" class="screen" aria-label="Library" data-i18n-aria-label="aria.library" hidden>
         <div id="shelf">
           <div class="info" id="info">
             <h2 class="info-title" id="detail-title" aria-live="polite"></h2>
@@ -154,17 +154,17 @@
               <div id="job-bar" aria-hidden="true"><span></span></div>
             </div>
           </div>
-          <ul id="games" role="listbox" aria-label="Games"></ul>
+          <ul id="games" role="listbox" aria-label="Games" data-i18n-aria-label="aria.games"></ul>
           <div class="shelf-line" aria-hidden="true"></div>
         </div>
-        <footer class="console-legend library-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span id="library-action">Play</span></span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="X"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 10.5l12 15m0-15-12 15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Square"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11" y="11" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>X</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Options</span>
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Y"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.5 10.5 18 19.2l6.5-8.7M18 19.2v7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Triangle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M18 11L24.5 23H11.5Z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Y</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Downloads</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="LB"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M17 10v16h7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(17.7 .9) scale(.95)" d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="L1"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M20 11v14h7M33 11v14M29.5 14.5L33 11" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="RB"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M17 26V10h5.3a4.1 4.1 0 0 1 0 8.2H17m5.2 0L26.4 26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(19.7 .9) scale(.95)" d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="R1"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M22 25V11h4.5a3.8 3.8 0 0 1 0 7.6H22m4 0l5.5 6.4M38 11v14M34.5 14.5L38 11" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>PageUp</kbd><kbd>PageDown</kbd></span> Switch console</span>
-          <span><span class="kbd-hint"><kbd>R</kbd> Refresh</span></span>
-          <span id="legend-letters" class="legend-item has-mouse" hidden><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 56 36" role="img" aria-label="LT"><rect x="1.2" y="3" width="53.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13.5 10v16h6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M26.5 10.5h12M32.5 10.5V26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 56 36" role="img" aria-label="L2"><rect x="1.2" y="3" width="53.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 10v16h7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 11h7v5l-7 6h7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>L</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Letter</span>
+        <footer class="console-legend library-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span id="library-action" data-i18n="library.action.play">Play</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="X"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 10.5l12 15m0-15-12 15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Square"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11" y="11" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>X</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span><span data-i18n="legend.options"> Options</span></span>
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Y"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.5 10.5 18 19.2l6.5-8.7M18 19.2v7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Triangle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M18 11L24.5 23H11.5Z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Y</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="legend.downloads"> Downloads</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="LB"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M17 10v16h7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(17.7 .9) scale(.95)" d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="L1"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M20 11v14h7M33 11v14M29.5 14.5L33 11" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="RB"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M17 26V10h5.3a4.1 4.1 0 0 1 0 8.2H17m5.2 0L26.4 26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path transform="translate(19.7 .9) scale(.95)" d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 60 36" role="img" aria-label="R1"><rect x="1.2" y="3" width="57.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M22 25V11h4.5a3.8 3.8 0 0 1 0 7.6H22m4 0l5.5 6.4M38 11v14M34.5 14.5L38 11" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>PageUp</kbd><kbd>PageDown</kbd></span><span data-i18n="legend.switchConsole"> Switch console</span></span>
+          <span><span class="kbd-hint"><kbd>R</kbd><span data-i18n="legend.refresh"> Refresh</span></span></span>
+          <span id="legend-letters" class="legend-item has-mouse" hidden><span class="pad-hint xbox-hint"><svg class="pad-svg shoulder" viewBox="0 0 56 36" role="img" aria-label="LT"><rect x="1.2" y="3" width="53.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13.5 10v16h6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M26.5 10.5h12M32.5 10.5V26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg shoulder" viewBox="0 0 56 36" role="img" aria-label="L2"><rect x="1.2" y="3" width="53.6" height="30" rx="15" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 10v16h7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 11h7v5l-7 6h7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>L</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="legend.letter"> Letter</span></span>
         </footer>
 
       </section>
@@ -187,8 +187,8 @@
           <button id="notice-btn" class="notice-btn" type="button"></button>
           <button id="notice-secondary" class="notice-btn secondary" type="button" hidden></button>
         </div>
-        <footer id="notice-legend" class="console-legend notice-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Select</span>
+        <footer id="notice-legend" class="console-legend notice-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="legend.select"> Select</span></span>
         </footer>
       </div>
 
@@ -197,7 +197,7 @@
            Steps phase shows Preparing / Checking / Opening from
            those events; the failure phase offers Try again / Back.
            No cancel control: the backend has no cancel command. -->
-      <section id="launch-view" role="dialog" aria-modal="true" aria-label="Opening game" hidden>
+      <section id="launch-view" role="dialog" aria-modal="true" aria-label="Opening game" data-i18n-aria-label="aria.openingGame" hidden>
         <div class="launch-cover" id="launch-cover">
           <img id="launch-cover-img" alt="" hidden>
           <span class="launch-cover-system" id="launch-cover-system"></span>
@@ -210,17 +210,17 @@
             <li data-step="0">
               <svg class="step-icon step-icon-done" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5l6 6L26 8"/></svg>
               <svg class="step-icon step-icon-todo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="10"/></svg>
-              <span>Preparing</span>
+              <span data-i18n="launch.step.preparing">Preparing</span>
             </li>
             <li data-step="1">
               <svg class="step-icon step-icon-done" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5l6 6L26 8"/></svg>
               <svg class="step-icon step-icon-todo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="10"/></svg>
-              <span>Checking the game files</span>
+              <span data-i18n="launch.step.checking">Checking the game files</span>
             </li>
             <li data-step="2">
               <svg class="step-icon step-icon-done" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5l6 6L26 8"/></svg>
               <svg class="step-icon step-icon-todo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="10"/></svg>
-              <span>Opening the emulator</span>
+              <span data-i18n="launch.step.opening">Opening the emulator</span>
             </li>
           </ol>
           <p id="launch-detail"></p>
@@ -229,14 +229,14 @@
             <p id="launch-fail-text"></p>
             <p id="launch-fail-detail"></p>
             <div class="launch-actions">
-              <button id="launch-retry" class="notice-btn" type="button">Try again</button>
-              <button id="launch-back" class="launch-back-btn" type="button">Back to library</button>
+              <button id="launch-retry" class="notice-btn" type="button" data-i18n="launch.tryAgain">Try again</button>
+              <button id="launch-back" class="launch-back-btn" type="button" data-i18n="launch.back">Back to library</button>
             </div>
           </div>
         </div>
-        <footer id="launch-legend" class="console-legend launch-legend" aria-label="Controls" hidden>
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>Try again</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span>Back</span>
+        <footer id="launch-legend" class="console-legend launch-legend" aria-label="Controls" data-i18n-aria-label="aria.controls" hidden>
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="launch.tryAgain">Try again</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back">Back</span></span>
         </footer>
       </section>
 
@@ -255,12 +255,12 @@
             <h1 id="pairing-title" data-i18n="pairing.title">Connect to your server</h1>
             <ol class="pairing-steps" id="pairing-steps">
               <li><span data-i18n="pairing.step1">Open the Retro Hub Server window on the PC that stores your games.</span></li>
-              <li><span data-i18n="pairing.step2">The server shows an 8-digit pairing code, like 4821-7730.</span></li>
+              <li><span data-i18n="pairing.step2">The server shows an 8-digit pairing code, like 4821‑7730.</span></li>
               <li><span data-i18n="pairing.step3">Type the server address and the code here, then pair.</span></li>
             </ol>
           </div>
           <form id="pairing-form" class="pairing-card" novalidate aria-labelledby="pairing-card-title" aria-busy="false">
-            <h2 id="pairing-card-title">Pair this PC</h2>
+            <h2 id="pairing-card-title" data-i18n="pairing.card">Pair this PC</h2>
             <div class="pair-field" id="pairing-url-field">
               <label for="pairing-url" data-i18n="pairing.url.label">Server address</label>
               <input id="pairing-url" class="pair-input" name="server-url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="http://192.168.2.4:8080" data-i18n-placeholder="pairing.url.placeholder" data-label-key="pairing.url.label" aria-describedby="pairing-url-hint pairing-error" />
@@ -286,12 +286,12 @@
             </div>
             <button type="submit" class="pairing-submit" id="pairing-submit" aria-disabled="false">
               <span class="pairing-spinner" aria-hidden="true"></span>
-              <span id="pairing-submit-label">Pair and open library</span>
+              <span id="pairing-submit-label" data-i18n="pairing.submit">Pair and open library</span>
             </button>
-            <button type="button" class="advanced-toggle pairing-mode-toggle" id="pairing-mode-toggle">Advanced sign-in</button>
+            <button type="button" class="advanced-toggle pairing-mode-toggle" id="pairing-mode-toggle" data-i18n="pairing.manual.toggle">Advanced sign-in</button>
           </form>
         </div>
-        <footer id="pairing-legend" class="console-legend pairing-legend" aria-label="Controls">
+        <footer id="pairing-legend" class="console-legend pairing-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
           <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> <span data-i18n="pairing.legend.select">Select</span></span>
           <span id="pairing-back-legend" hidden><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> <span data-i18n="pairing.legend.back">Back</span></span>
         </footer>
@@ -299,29 +299,29 @@
 
       <section id="screen-settings" class="screen" aria-labelledby="menu-title" hidden>
         <form id="settings" novalidate>
-          <h2 class="menu-title" id="menu-title">Settings</h2>
-          <nav class="menu-nav" aria-label="Settings categories">
+          <h2 class="menu-title" id="menu-title" data-i18n="settings.title">Settings</h2>
+          <nav class="menu-nav" aria-label="Settings categories" data-i18n-aria-label="aria.settingsCategories">
             <button type="button" class="category" data-category="server" aria-current="true">
               <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="8" rx="1"/><rect x="4" y="18" width="24" height="8" rx="1"/><path d="M9 10h1m-1 12h1m6-12h7m-7 12h7"/></svg>
-              <span>Server</span>
+              <span data-i18n="settings.category.server">Server</span>
             </button>
             <button type="button" class="category" data-category="storage">
               <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="6" width="20" height="20" rx="2"/><rect x="11" y="11" width="10" height="10" rx="1"/><path d="M11 2v4m10-4v4M11 26v4m10-4v4M2 11h4m-4 10h4m20-10h4m-4 10h4"/></svg>
-              <span>Emulator and storage</span>
+              <span data-i18n="settings.category.storage">Emulator and storage</span>
             </button>
             <button type="button" class="category" data-category="profile">
               <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="10" r="5"/><path d="M5 27v-2a11 11 0 0 1 22 0v2z"/></svg>
-              <span>Profile</span>
+              <span data-i18n="settings.category.profile">Profile</span>
             </button>
             <button type="button" class="category" data-category="about">
               <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12"/><path d="M16 15v8m0-14h.1"/></svg>
-              <span>About</span>
+              <span data-i18n="settings.category.about">About</span>
             </button>
           </nav>
-          <aside class="profile-identity" aria-label="Profile preview" hidden>
+          <aside class="profile-identity" aria-label="Profile preview" data-i18n-aria-label="aria.profilePreview" hidden>
             <span class="menu-avatar avatar-identity" aria-hidden="true"></span>
             <strong data-profile-preview-name>Player 1</strong>
-            <span>On this device</span>
+            <span data-i18n="settings.onDevice">On this device</span>
           </aside>
           <div class="menu-surface">
             <section class="menu-pane" data-pane="server" aria-labelledby="panel-server">
@@ -349,72 +349,74 @@
               <p class="pane-note" data-i18n="settings.server.note">On the server PC put games in library\xbox360\MyGame.iso, library\xbox360\MyGame\default.xex or library\xbox360\MyGame.data\Data0000 (GOD package), then restart the server.</p>
             </section>
             <section class="menu-pane" data-pane="storage" aria-labelledby="panel-storage" hidden>
-              <header class="pane-head"><h3 id="panel-storage">Emulator and storage</h3></header>
+              <header class="pane-head"><h3 id="panel-storage" data-i18n="settings.storage.title">Emulator and storage</h3></header>
               <div class="menu-rows">
-                <button type="button" class="menu-row" data-edit="xenia-path" data-help="Leave empty to install Xenia when you start a game."><span>Xenia path</span><span class="row-value" data-value="xenia-path"></span></button>
-                <button type="button" class="menu-row" id="cache-choice" data-help="Choose how much space downloaded games can use."><span>Cache limit</span><span class="row-value" data-value="cache-limit"></span></button>
-                <div class="menu-row read-only"><span>Cache folder</span><span class="row-value" id="cache-dir"></span></div>
+                <button type="button" class="menu-row" data-edit="xenia-path" data-help="Leave empty to install Xenia when you start a game." data-i18n-help="settings.xeniaPath.help"><span data-i18n="settings.xeniaPath">Xenia path</span><span class="row-value" data-value="xenia-path"></span></button>
+                <button type="button" class="menu-row" id="cache-choice" data-help="Choose how much space downloaded games can use." data-i18n-help="settings.cacheLimit.help"><span data-i18n="settings.cacheLimit">Cache limit</span><span class="row-value" data-value="cache-limit"></span></button>
+                <div class="menu-row read-only"><span data-i18n="settings.cacheFolder">Cache folder</span><span class="row-value" id="cache-dir"></span></div>
               </div>
-              <div class="panel-bottom"><button type="button" class="menu-action" id="install-xenia">Download Xenia</button></div>
+              <div class="panel-bottom"><button type="button" class="menu-action" id="install-xenia" data-i18n="settings.downloadXenia">Download Xenia</button></div>
             </section>
             <section class="menu-pane" data-pane="profile" aria-labelledby="panel-profile" hidden>
-              <header class="pane-head"><h3 id="panel-profile">Profile</h3><span class="status-chip">On this device</span></header>
+              <header class="pane-head"><h3 id="panel-profile" data-i18n="settings.profile.title">Profile</h3><span class="status-chip" data-i18n="settings.onDevice">On this device</span></header>
               <div class="menu-rows">
-                <button type="button" class="menu-row" data-edit="profile-input" data-help="Use up to 16 characters."><span>Display name</span><span class="row-value" data-value="profile-input"></span></button>
-                <button type="button" class="menu-row" id="switch-user" data-help="Choose who is playing on this PC."><span>Switch user</span><span class="row-value" id="switch-user-value"></span></button>
-                <button type="button" class="menu-row" id="menu-refresh" data-help="Reload the library from the server."><span>Refresh library</span><span class="row-value"></span></button>
+                <button type="button" class="menu-row" data-edit="profile-input" data-help="Use up to 16 characters." data-i18n-help="settings.displayName.help"><span data-i18n="settings.displayName">Display name</span><span class="row-value" data-value="profile-input"></span></button>
+                <button type="button" class="menu-row" id="switch-user" data-help="Choose who is playing on this PC." data-i18n-help="settings.switchUser.help"><span data-i18n="settings.switchUser">Switch user</span><span class="row-value" id="switch-user-value"></span></button>
+                <button type="button" class="menu-row" id="menu-refresh" data-help="Reload the library from the server." data-i18n-help="settings.refreshLibrary.help"><span data-i18n="settings.refreshLibrary">Refresh library</span><span class="row-value"></span></button>
               </div>
               <div class="menu-rows sound-rows">
-                <button type="button" class="menu-row" id="music-toggle" data-help="Background music in each console room."><span>Music</span><span class="row-value" data-value="music-on"></span></button>
-                <button type="button" class="menu-row" id="music-volume-btn" data-help="Volume of the background music."><span>Volume</span><span class="row-value" data-value="music-volume"></span></button>
-                <button type="button" class="menu-row" id="ui-sounds-toggle" data-help="Short clicks for moving, confirming and going back."><span>Interface sounds</span><span class="row-value" data-value="ui-sounds-on"></span></button>
+                <button type="button" class="menu-row" id="music-toggle" data-help="Background music in each console room." data-i18n-help="settings.music.help"><span data-i18n="settings.music">Music</span><span class="row-value" data-value="music-on"></span></button>
+                <button type="button" class="menu-row" id="music-volume-btn" data-help="Volume of the background music." data-i18n-help="settings.volume.help"><span data-i18n="settings.volume">Volume</span><span class="row-value" data-value="music-volume"></span></button>
+                <button type="button" class="menu-row" id="ui-sounds-toggle" data-help="Short clicks for moving, confirming and going back." data-i18n-help="settings.uiSounds.help"><span data-i18n="settings.uiSounds">Interface sounds</span><span class="row-value" data-value="ui-sounds-on"></span></button>
               </div>
               <div class="avatar-choices">
                 <div class="avatar-preview"><span class="menu-avatar" aria-hidden="true"></span></div>
                 <div class="avatar-options">
-                  <div class="option-line"><span id="avatar-label">Avatar</span><div id="profile-avatars" role="group" aria-labelledby="avatar-label"></div></div>
-                  <div class="option-line"><span id="color-label">Color</span><div id="profile-colors" role="group" aria-labelledby="color-label"></div></div>
+                  <div class="option-line"><span id="avatar-label" data-i18n="settings.avatar">Avatar</span><div id="profile-avatars" role="group" aria-labelledby="avatar-label"></div></div>
+                  <div class="option-line"><span id="color-label" data-i18n="settings.color">Color</span><div id="profile-colors" role="group" aria-labelledby="color-label"></div></div>
                 </div>
               </div>
               <div class="profile-bar" aria-hidden="true">
-                <span class="profile-bar-label">Shown in the top bar</span>
+                <span class="profile-bar-label" data-i18n="settings.profileBar">Shown in the top bar</span>
                 <span class="profile-bar-chip"><span class="menu-avatar"></span><span data-profile-preview-name>Player 1</span></span>
               </div>
             </section>
             <section class="menu-pane" data-pane="about" aria-labelledby="panel-about" hidden>
-              <header class="pane-head"><h3 id="panel-about">About</h3></header>
+              <header class="pane-head"><h3 id="panel-about" data-i18n="settings.about.title">About</h3></header>
               <div class="menu-rows">
-                <div class="menu-row read-only"><span>App version</span><span class="row-value" id="update-current-version">…</span></div>
-                <div class="menu-row read-only"><span>Update</span><span class="row-value" id="update-state">Not checked yet</span></div>
-                <div class="menu-row read-only"><span>Mode</span><span class="row-value">Sample library</span></div>
-                <div class="menu-row read-only"><span>Input</span><span class="row-value">Controller or keyboard</span></div>
+                <div class="menu-row read-only"><span data-i18n="settings.about.version">App version</span><span class="row-value" id="update-current-version">…</span></div>
+                <div class="menu-row read-only"><span data-i18n="settings.about.update">Update</span><span class="row-value" id="update-state" data-i18n="settings.about.notChecked">Not checked yet</span></div>
+                <div class="menu-row read-only"><span data-i18n="settings.about.input">Input</span><span class="row-value" data-i18n="settings.about.inputValue">Controller or keyboard</span></div>
+              </div>
+              <div class="menu-rows">
+                <button type="button" class="menu-row" id="language-toggle" data-help="Change the language right away." data-i18n-help="settings.language.help"><span data-i18n="settings.language">Language</span><span class="row-value" id="language-value">English</span></button>
               </div>
               <p class="pane-note" id="update-notes" hidden></p>
               <progress id="update-progress" max="100" value="0" hidden></progress>
               <p class="pane-note" id="update-detail" hidden></p>
               <div class="panel-bottom">
-                <button type="button" class="menu-action" id="update-check">Check for updates</button>
-                <button type="button" class="menu-action" id="update-download" hidden>Download update</button>
-                <button type="button" class="menu-action" id="update-show" hidden>Show downloaded installer</button>
-                <button type="button" class="menu-action" id="update-install" hidden>Install now</button>
+                <button type="button" class="menu-action" id="update-check" data-i18n="settings.about.check">Check for updates</button>
+                <button type="button" class="menu-action" id="update-download" data-i18n="settings.about.download" hidden>Download update</button>
+                <button type="button" class="menu-action" id="update-show" data-i18n="settings.about.show" hidden>Show downloaded installer</button>
+                <button type="button" class="menu-action" id="update-install" data-i18n="settings.about.install" hidden>Install now</button>
               </div>
-              <p class="pane-note" id="update-disclaimer">Retro Hub never installs an update by itself. Test builds are unsigned, so Windows may warn.</p>
+              <p class="pane-note" id="update-disclaimer" data-i18n="settings.about.disclaimer">Retro Hub never installs an update by itself. Test builds are unsigned, so Windows may warn.</p>
             </section>
             <p class="menu-help" id="menu-help" role="status"></p>
           </div>
           <div class="menu-save">
-            <span id="menu-save-state" class="status-chip" role="status">Saved</span>
-            <button type="submit" id="menu-save-btn" class="menu-action">Save settings</button>
+            <span id="menu-save-state" class="status-chip" role="status" data-i18n="settings.saved">Saved</span>
+            <button type="submit" id="menu-save-btn" class="menu-action" data-i18n="settings.save">Save settings</button>
           </div>
-          <input id="server-url" type="url" data-label="Server URL" hidden />
-          <input id="xenia-path" type="text" data-label="Xenia path" hidden />
-          <input id="cache-limit" type="number" data-label="Cache limit (MB)" min="0" step="1" hidden />
-          <input id="profile-input" type="text" data-label="Display name" maxlength="16" hidden />
+          <input id="server-url" type="url" data-label="Server URL" data-label-key="input.serverUrl" hidden />
+          <input id="xenia-path" type="text" data-label="Xenia path" data-label-key="settings.xeniaPath" hidden />
+          <input id="cache-limit" type="number" data-label="Cache limit (MB)" data-label-key="input.cacheLimit" min="0" step="1" hidden />
+          <input id="profile-input" type="text" data-label="Display name" data-label-key="settings.displayName" maxlength="16" hidden />
         </form>
       </section>
-      <footer class="console-legend menu-legend" aria-label="Controls">
-        <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Select</span>
-        <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+      <footer class="console-legend menu-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+        <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+        <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
       </footer>
     </div>
     <div id="osk" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="osk-label" hidden>
@@ -422,7 +424,7 @@
         <h2 id="osk-label"></h2>
         <p id="osk-value" aria-live="polite"></p>
         <div id="osk-keys"></div>
-        <footer class="console-legend" aria-label="Keyboard controls">
+        <footer class="console-legend" aria-label="Keyboard controls" data-i18n-aria-label="aria.keyboardControls">
           <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> <span data-i18n="pairing.legend.select">Select</span></span>
           <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> <span data-i18n="osk.cancel">Cancel</span></span>
           <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="X"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 10.5l12 15m0-15-12 15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Square"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11" y="11" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Backspace</kbd></span> <span data-i18n="osk.delete">Delete</span></span>
@@ -433,47 +435,47 @@
     </div>
     <div id="cache-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="cache-title" hidden>
       <div class="cache-panel dialog-panel">
-        <h2 id="cache-title">Cache limit</h2>
-        <p>Downloaded games can use up to this much space.</p>
+        <h2 id="cache-title" data-i18n="cache.title">Cache limit</h2>
+        <p data-i18n="cache.text">Downloaded games can use up to this much space.</p>
         <div class="cache-options">
           <button type="button" class="menu-action" data-limit="10240">10 GB</button>
           <button type="button" class="menu-action" data-limit="20480">20 GB</button>
           <button type="button" class="menu-action" data-limit="51200">50 GB</button>
-          <button type="button" class="menu-action" data-limit="0">Unlimited</button>
-          <button type="button" class="menu-action" data-limit="custom">Custom</button>
+          <button type="button" class="menu-action" data-limit="0" data-i18n="cache.unlimited">Unlimited</button>
+          <button type="button" class="menu-action" data-limit="custom" data-i18n="cache.custom">Custom</button>
         </div>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Select</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
         </footer>
       </div>
     </div>
     <div id="downloads-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="downloads-title" hidden>
       <div class="downloads-panel dialog-panel" tabindex="-1">
-        <h2 id="downloads-title">Downloads</h2>
+        <h2 id="downloads-title" data-i18n="downloads.title">Downloads</h2>
         <p id="downloads-sub" class="letter-sub" aria-live="polite"></p>
         <div id="downloads-list" class="downloads-list"></div>
         <div id="downloads-empty" class="downloads-empty" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h4l1.5 3h5L16 14h4M4 14l2.5-8h11L20 14v5H4z"/></svg>
-          <h3>No downloads</h3>
-          <p>When you press Play on a game that is not on this PC yet, its download shows up here. You can pause it, or cancel it — cancelling keeps what already downloaded.</p>
+          <h3 data-i18n="downloads.empty.title">No downloads</h3>
+          <p data-i18n="downloads.empty.text">When you press Play on a game that is not on this PC yet, its download shows up here. You can pause it, or cancel it — cancelling keeps what already downloaded.</p>
         </div>
         <p id="downloads-error" class="downloads-error" role="alert" hidden></p>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Pause or resume</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="X"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 10.5l12 15m0-15-12 15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Square"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11" y="11" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>X</kbd></span> Cancel or clear</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="downloads.legend.pauseResume"> Pause or resume</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="X"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 10.5l12 15m0-15-12 15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Square"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="11" y="11" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>X</kbd></span><span data-i18n="downloads.legend.cancelClear"> Cancel or clear</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
         </footer>
       </div>
     </div>
     <div id="letter-sheet" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="letter-title" hidden>
       <div class="letter-panel dialog-panel">
-        <h2 id="letter-title">Jump to letter</h2>
+        <h2 id="letter-title" data-i18n="letter.title">Jump to letter</h2>
         <p id="letter-sub" class="letter-sub" aria-live="polite"></p>
         <div id="letter-grid" class="letter-grid"></div>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span> Jump</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span data-i18n="common.jump"> Jump</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
         </footer>
       </div>
     </div>
@@ -488,41 +490,41 @@
           <h2 id="options-title"></h2>
           <p id="options-sub" class="options-sub"></p>
           <div class="options-rows">
-            <button id="opt-play" class="option-row" type="button"><svg class="option-icon" id="opt-play-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg><svg class="option-icon" id="opt-play-icon-down" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M12 4v10m-4-3.5 4 4 4-4M5 19h14"/></svg><span id="opt-play-label">Play</span></button>
-            <button id="opt-saves" class="option-row" type="button"><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg><span>Saves</span><span id="opt-saves-count" class="option-count"></span></button>
-            <button id="opt-info" class="option-row" type="button"><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5h.01"/></svg><span>Information</span></button>
-            <button id="opt-remove" class="option-row" type="button" disabled><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 10.5v6M13.5 10.5v6"/></svg><span>Remove from this device</span></button>
+            <button id="opt-play" class="option-row" type="button"><svg class="option-icon" id="opt-play-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg><svg class="option-icon" id="opt-play-icon-down" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M12 4v10m-4-3.5 4 4 4-4M5 19h14"/></svg><span id="opt-play-label" data-i18n="library.action.play">Play</span></button>
+            <button id="opt-saves" class="option-row" type="button"><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg><span data-i18n="options.saves">Saves</span><span id="opt-saves-count" class="option-count"></span></button>
+            <button id="opt-info" class="option-row" type="button"><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5h.01"/></svg><span data-i18n="options.information">Information</span></button>
+            <button id="opt-remove" class="option-row" type="button" disabled><svg class="option-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 10.5v6M13.5 10.5v6"/></svg><span data-i18n="options.remove">Remove from this device</span></button>
           </div>
         </div>
         <div id="options-saves-view" hidden>
-          <h2 id="saves-title">Saves</h2>
+          <h2 id="saves-title" data-i18n="saves.title">Saves</h2>
           <p id="saves-sub" class="options-sub"></p>
           <div id="saves-list"></div>
-          <p id="saves-empty" class="saves-empty" hidden>No saves found on this device.</p>
-          <h3 id="saves-versions-title" class="saves-heading">Versions on the server</h3>
+          <p id="saves-empty" class="saves-empty" hidden data-i18n="saves.empty">No saves found on this device.</p>
+          <h3 id="saves-versions-title" class="saves-heading" data-i18n="saves.versions">Versions on the server</h3>
           <div id="saves-versions-list" class="options-rows"></div>
-          <p id="saves-versions-empty" class="saves-empty" hidden>No saved versions on the server yet.</p>
+          <p id="saves-versions-empty" class="saves-empty" hidden data-i18n="saves.versionsEmpty">No saved versions on the server yet.</p>
           <p id="saves-versions-error" class="saves-empty" role="alert" hidden></p>
           <div id="saves-restore-confirm" hidden>
             <p id="saves-restore-sub" class="options-sub"></p>
             <div class="options-rows">
-              <button id="saves-restore-cancel" class="option-row" type="button"><span>Cancel</span></button>
-              <button id="saves-restore-confirm-btn" class="option-row" type="button"><span>Restore</span></button>
+              <button id="saves-restore-cancel" class="option-row" type="button"><span data-i18n="common.cancel">Cancel</span></button>
+              <button id="saves-restore-confirm-btn" class="option-row" type="button"><span data-i18n="saves.restore">Restore</span></button>
             </div>
-            <p class="option-note">Your current save is backed up first, and the restored save is kept as a new version on the server. Nothing is deleted from the server.</p>
+            <p class="option-note" data-i18n="saves.restoreNote">Your current save is backed up first, and the restored save is kept as a new version on the server. Nothing is deleted from the server.</p>
           </div>
-          <button id="saves-back" class="option-row" type="button"><span>Back</span></button>
+          <button id="saves-back" class="option-row" type="button"><span data-i18n="legend.back">Back</span></button>
         </div>
         <div id="options-info-view" hidden>
-          <h2 id="info-title">Information</h2>
+          <h2 id="info-title" data-i18n="info.title">Information</h2>
           <p id="info-sub" class="options-sub"></p>
           <p id="info-description" class="info-description" hidden></p>
           <dl id="info-rows" class="facts"></dl>
-          <button id="info-back" class="option-row" type="button"><span>Back</span></button>
+          <button id="info-back" class="option-row" type="button"><span data-i18n="legend.back">Back</span></button>
         </div>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
         </footer>
       </div>
     </div>
@@ -531,16 +533,16 @@
          copy on this PC. Saves and the server are untouched. -->
     <div id="remove-confirm-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="remove-confirm-title" hidden>
       <div class="options-panel dialog-panel">
-        <h2 id="remove-confirm-title">Remove from this device?</h2>
+        <h2 id="remove-confirm-title" data-i18n="remove.title">Remove from this device?</h2>
         <p id="remove-confirm-sub" class="options-sub"></p>
         <div class="options-rows">
-          <button id="remove-keep" class="option-row" type="button"><span>Keep</span></button>
-          <button id="remove-confirm" class="option-row" type="button"><span>Remove</span></button>
+          <button id="remove-keep" class="option-row" type="button"><span data-i18n="remove.keep">Keep</span></button>
+          <button id="remove-confirm" class="option-row" type="button"><span data-i18n="remove.confirm">Remove</span></button>
         </div>
-        <p class="option-note">Only the downloaded copy on this PC is deleted. Nothing on the server changes, and your saves are not touched. You can download it again.</p>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        <p class="option-note" data-i18n="remove.note">Only the downloaded copy on this PC is deleted. Nothing on the server changes, and your saves are not touched. You can download it again.</p>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
         </footer>
       </div>
     </div>
@@ -549,15 +551,15 @@
          initial focus; nothing changes until the second pill is chosen. -->
     <div id="re-pair-confirm-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="re-pair-title" hidden>
       <div class="options-panel dialog-panel">
-        <h2 id="re-pair-title">Re-pair this PC?</h2>
-        <p class="options-sub" id="re-pair-body">You will need a new pairing code from the server. Your library and saves stay as they are.</p>
+        <h2 id="re-pair-title" data-i18n="repair.title">Re-pair this PC?</h2>
+        <p class="options-sub" id="re-pair-body" data-i18n="repair.body">You will need a new pairing code from the server. Your library and saves stay as they are.</p>
         <div class="options-rows">
-          <button id="re-pair-cancel" class="option-row" type="button">Cancel</button>
-          <button id="re-pair-confirm" class="option-row" type="button" aria-disabled="false"><span id="re-pair-confirm-label">Re-pair</span></button>
+          <button id="re-pair-cancel" class="option-row" type="button" data-i18n="repair.cancel">Cancel</button>
+          <button id="re-pair-confirm" class="option-row" type="button" aria-disabled="false"><span id="re-pair-confirm-label" data-i18n="repair.confirm">Re-pair</span></button>
         </div>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
         </footer>
       </div>
     </div>
@@ -565,16 +567,16 @@
          confirm, Later focused first; nothing installs silently. -->
     <div id="update-install-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="update-install-title" hidden>
       <div class="options-panel dialog-panel">
-        <h2 id="update-install-title">Install now?</h2>
+        <h2 id="update-install-title" data-i18n="update.install.title">Install now?</h2>
         <p id="update-install-sub" class="options-sub"></p>
         <div class="options-rows">
-          <button id="update-install-later" class="option-row" type="button"><span>Later</span></button>
-          <button id="update-install-confirm" class="option-row" type="button"><span>Install now</span></button>
+          <button id="update-install-later" class="option-row" type="button"><span data-i18n="update.install.later">Later</span></button>
+          <button id="update-install-confirm" class="option-row" type="button"><span data-i18n="update.install.confirm">Install now</span></button>
         </div>
-        <p class="option-note">Retro Hub closes and the installer runs. The file is checked again before it starts. Builds are unsigned, so Windows may warn. Nothing is installed until you choose Install now.</p>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        <p class="option-note" data-i18n="update.install.note">Retro Hub closes and the installer runs. The file is checked again before it starts. Builds are unsigned, so Windows may warn. Nothing is installed until you choose Install now.</p>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 0 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
         </footer>
       </div>
     </div>
@@ -584,18 +586,18 @@
          version / local backup). Cancel starts nothing. -->
     <div id="save-conflict-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="save-conflict-title" hidden>
       <div class="options-panel dialog-panel">
-        <h2 id="save-conflict-title">Save conflict</h2>
+        <h2 id="save-conflict-title" data-i18n="conflict.title">Save conflict</h2>
         <p id="save-conflict-sub" class="options-sub"></p>
         <div class="options-rows">
-          <button class="option-row" type="button" data-choice="local"><span>Use this PC's save</span><span id="conflict-local-meta" class="option-count"></span></button>
-          <button class="option-row" type="button" data-choice="remote"><span>Use the other PC's save</span><span id="conflict-remote-meta" class="option-count"></span></button>
-          <button class="option-row" type="button" data-choice="latest"><span>Use the latest</span><span id="conflict-latest-meta" class="option-count"></span></button>
-          <button class="option-row" type="button" data-choice="cancel"><span>Cancel — do not start the game</span></button>
+          <button class="option-row" type="button" data-choice="local"><span data-i18n="conflict.useLocal">Use this PC's save</span><span id="conflict-local-meta" class="option-count"></span></button>
+          <button class="option-row" type="button" data-choice="remote"><span data-i18n="conflict.useRemote">Use the other PC's save</span><span id="conflict-remote-meta" class="option-count"></span></button>
+          <button class="option-row" type="button" data-choice="latest"><span data-i18n="conflict.useLatest">Use the latest</span><span id="conflict-latest-meta" class="option-count"></span></button>
+          <button class="option-row" type="button" data-choice="cancel"><span data-i18n="conflict.cancel">Cancel — do not start the game</span></button>
         </div>
-        <p class="option-note">Both saves are kept either way: an unpicked save from the other PC stays on the server, and an unpicked save from this PC stays in this PC's backups.</p>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Cancel</span>
+        <p class="option-note" data-i18n="conflict.note">Both saves are kept either way: an unpicked save from the other PC stays on the server, and an unpicked save from this PC stays in this PC's backups.</p>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="common.cancel"> Cancel</span></span>
         </footer>
       </div>
     </div>
@@ -605,36 +607,36 @@
     <div id="user-picker-dialog" class="console-dialog" role="dialog" aria-modal="true" aria-labelledby="user-picker-title" hidden>
       <div class="options-panel dialog-panel">
         <div id="user-picker-list-view">
-          <h2 id="user-picker-title">Who is playing?</h2>
-          <p class="options-sub">Pick your user. No password.</p>
+          <h2 id="user-picker-title" data-i18n="userPicker.title">Who is playing?</h2>
+          <p class="options-sub" data-i18n="userPicker.sub">Pick your user. No password.</p>
           <div id="user-picker-rows" class="user-picker-rows">
-            <button id="user-picker-add" class="option-row" type="button"><span class="user-initial user-add-initial" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="user-name">Add user</span><span class="option-count user-picker-sub">&nbsp;</span></button>
+            <button id="user-picker-add" class="option-row" type="button"><span class="user-initial user-add-initial" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span class="user-name" data-i18n="userPicker.addCard">Add user</span><span class="option-count user-picker-sub">&nbsp;</span></button>
           </div>
         </div>
         <div id="user-picker-add-view" hidden>
-          <h2 id="user-picker-add-title">Add user</h2>
-          <p class="options-sub">Name and color, only on this PC.</p>
+          <h2 id="user-picker-add-title" data-i18n="userPicker.addTitle">Add user</h2>
+          <p class="options-sub" data-i18n="userPicker.addSub">Name and color, only on this PC.</p>
           <div class="user-picker-form">
             <span id="user-picker-avatar-preview" class="user-picker-preview" aria-hidden="true">?</span>
             <div class="user-picker-fields">
               <div class="options-rows">
-                <button id="user-picker-name-edit" class="option-row" type="button"><span>Name</span><span id="user-picker-name-value" class="option-count"></span></button>
+                <button id="user-picker-name-edit" class="option-row" type="button"><span data-i18n="userPicker.name">Name</span><span id="user-picker-name-value" class="option-count"></span></button>
               </div>
-              <div class="option-line"><span id="user-picker-color-label">Color</span><div id="user-picker-colors" role="group" aria-labelledby="user-picker-color-label"></div></div>
+              <div class="option-line"><span id="user-picker-color-label" data-i18n="userPicker.color">Color</span><div id="user-picker-colors" role="group" aria-labelledby="user-picker-color-label"></div></div>
               <div class="options-rows user-picker-actions">
-                <button id="user-picker-create" class="option-row" type="button"><span>Add user</span></button>
-                <button id="user-picker-add-back" class="option-row" type="button"><span>Back</span></button>
+                <button id="user-picker-create" class="option-row" type="button"><span data-i18n="userPicker.add">Add user</span></button>
+                <button id="user-picker-add-back" class="option-row" type="button"><span data-i18n="legend.back">Back</span></button>
               </div>
               <p id="user-picker-error" class="user-picker-error" role="alert"></p>
             </div>
           </div>
         </div>
-        <footer class="console-legend" aria-label="Controls">
-          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span> Select</span>
-          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span> Back</span>
+        <footer class="console-legend" aria-label="Controls" data-i18n-aria-label="aria.controls">
+          <span class="legend-item has-mouse"><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="A"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11.2 26 18 10l6.8 16M13.7 21.2h8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Cross"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 12.5L23.5 23.5M23.5 12.5L12.5 23.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="kbd-hint"><kbd>Enter</kbd></span><span class="mouse-hint"><svg class="pad-svg" viewBox="0 0 24 24" role="img" aria-label="Click"><rect x="7" y="3" width="10" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8"/></svg></span><span data-i18n="legend.select"> Select</span></span>
+          <span><span class="pad-hint xbox-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="B"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 9.6v16.8h6.4a4.3 4.3 0 0 0 0-8.6H13m0-8.2h5.6a4 4 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pad-hint ps-hint"><svg class="pad-svg" viewBox="0 0 36 36" role="img" aria-label="Circle"><circle cx="18" cy="18" r="16.8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="18" cy="18" r="6" fill="none" stroke="currentColor" stroke-width="2.6"/></svg></span><span class="kbd-hint"><kbd>Esc</kbd></span><span data-i18n="legend.back"> Back</span></span>
         </footer>
       </div>
-      <input id="user-picker-name" type="text" data-label="User name" maxlength="16" hidden />
+      <input id="user-picker-name" type="text" data-label="User name" data-label-key="userPicker.userNameLabel" maxlength="16" hidden />
     </div>
     <script src="i18n.js"></script>
     <script src="nav.js"></script>

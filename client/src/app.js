@@ -398,6 +398,8 @@ const settingsScreen = document.getElementById("screen-settings");
 const installXeniaBtn = document.getElementById("install-xenia");
 const pairingScreen = document.getElementById("screen-pairing");
 const pairingForm = document.getElementById("pairing-form");
+const pairingTitleEl = document.getElementById("pairing-title");
+const pairingStepsEl = document.getElementById("pairing-steps");
 const pairingCardTitleEl = document.getElementById("pairing-card-title");
 const pairingUrlInput = document.getElementById("pairing-url");
 const pairingCodeInput = document.getElementById("pairing-code");
@@ -440,6 +442,7 @@ let downloadedUpdate = null;
 let installConfirmOpen = false;
 let installConfirmBusy = false;
 let updateDownloadInFlight = false;
+let lastUpdateStatus = null;
 const noticeIconEl = document.getElementById("notice-icon");
 const launchViewEl = document.getElementById("launch-view");
 const launchCoverEl = document.getElementById("launch-cover");
@@ -693,7 +696,9 @@ function setNoticeIcon(kind) {
     svg.toggleAttribute("hidden", svg.dataset.noticeIcon !== wanted);
   });
 }
-function showNotice(title, text, label, action, iconKind, secondaryLabel = "", secondaryAction = null) {
+let noticeRepaint = null;
+function showNotice(title, text, label, action, iconKind, secondaryLabel = "", secondaryAction = null, repaint = null) {
+  noticeRepaint = repaint || null;
   setNoticeIcon(iconKind);
   noticeTitleEl.textContent = title;
   noticeTextEl.textContent = text;
@@ -750,18 +755,25 @@ function showLoadError(e) {
   const message = e && typeof e === "object" && e.message ? String(e.message) : String(e);
   // A missing pairing is not a library error: show the pairing screen.
   if (kind === "token_missing") { showNotPaired(); return; }
-  const screen = RetroNav.loadErrorScreen(kind, message);
-  const retry = kind === "config_error" ? retryStartupLoad : refreshGames;
-  const primaryRetry = screen.primary === "retry";
-  showNotice(
-    screen.title,
-    screen.text,
-    primaryRetry ? "Retry" : "Open Settings",
-    primaryRetry ? retry : openSettings,
-    kind || "error",
-    primaryRetry ? "Open Settings" : "Retry",
-    primaryRetry ? openSettings : retry,
-  );
+  const tr = (key, fallback) => (typeof t === "function" ? t(key) : fallback);
+  const paint = () => {
+    const screen = RetroNav.loadErrorScreen(kind, message);
+    const retry = kind === "config_error" ? retryStartupLoad : refreshGames;
+    const primaryRetry = screen.primary === "retry";
+    const retryLabel = tr("common.retry", "Retry");
+    const settingsLabel = tr("common.openSettings", "Open Settings");
+    showNotice(
+      screen.title,
+      screen.text,
+      primaryRetry ? retryLabel : settingsLabel,
+      primaryRetry ? retry : openSettings,
+      kind || "error",
+      primaryRetry ? settingsLabel : retryLabel,
+      primaryRetry ? openSettings : retry,
+      paint,
+    );
+  };
+  paint();
 }
 
 // Retry after a config read failure: reload settings and, when paired,
@@ -848,11 +860,23 @@ function showPairingError(key, opts = {}) {
 // line, repair-only Back legend). Called on open, on view/method/busy
 // changes and whenever the language is (re)applied.
 function paintPairingCopy() {
-  pairingCardTitleEl.textContent = t(pairingView === "repair" ? "pairing.card.repair" : "pairing.card");
+  const manual = pairingMethod === "manual";
+  // Manual sign-in mode has its own heading and steps (no pairing code
+  // is involved there); the code view keeps the pairing copy including
+  // the repair card title.
+  if (pairingTitleEl) pairingTitleEl.textContent = t(manual ? "pairing.manual.title" : "pairing.title");
+  if (pairingStepsEl) {
+    [...pairingStepsEl.querySelectorAll("li > span")].forEach((span, i) => {
+      span.textContent = t((manual ? "pairing.manual.step" : "pairing.step") + (i + 1));
+    });
+  }
+  pairingCardTitleEl.textContent = t(manual
+    ? "pairing.manual.card"
+    : pairingView === "repair" ? "pairing.card.repair" : "pairing.card");
   pairingSubmitLabelEl.textContent = pairingBusy
-    ? t(pairingMethod === "manual" ? "pairing.manual.busy" : "pairing.submit.busy")
-    : t(pairingMethod === "manual" ? "pairing.manual.submit" : "pairing.submit");
-  pairingModeToggleEl.textContent = t(pairingMethod === "manual" ? "pairing.manual.back" : "pairing.manual.toggle");
+    ? t(manual ? "pairing.manual.busy" : "pairing.submit.busy")
+    : t(manual ? "pairing.manual.submit" : "pairing.submit");
+  pairingModeToggleEl.textContent = t(manual ? "pairing.manual.back" : "pairing.manual.toggle");
   pairingBackLegendEl.hidden = pairingView !== "repair";
   paintPairingError();
 }
@@ -976,7 +1000,7 @@ function showPairingInvokeError(e) {
     return;
   }
   if (kind === "bad_response") {
-    showPairingError("pairing.error.unknown", { detail: raw });
+    showPairingError("pairing.error.unknown");
     pairingSubmit.focus();
     return;
   }
@@ -1119,13 +1143,29 @@ async function confirmServerAction() {
   } catch (e) {
     serverActionBusy = false;
     closeRePairConfirm(false);
-    menuFeedback(String(e || "Could not disconnect. Try again."), true);
+    menuFeedback(String(e || t("settings.error.disconnect")), true);
   }
 }
 
+function paintLanguageRow() {
+  const valueEl = field("language-value");
+  if (!valueEl) return;
+  valueEl.textContent = (window.RetroI18n && RetroI18n.lang === "pt-BR") ? t("language.ptBR") : t("language.en");
+}
+
+function paintMenuChrome() {
+  if (menuTitle) menuTitle.textContent = menuMode === "profile" ? t("settings.profileTitle") : t("settings.title");
+  if (saveButton) saveButton.textContent = menuMode === "profile" ? t("settings.saveProfile") : t("settings.save");
+  const profileHeading = field("panel-profile");
+  if (profileHeading) profileHeading.textContent = menuMode === "profile" ? t("settings.appearance.title") : t("settings.profile.title");
+  if (saveState) saveState.textContent = t("settings." + (saveState.dataset.dirty || "saved"));
+  paintLanguageRow();
+}
+
 // Applies the current language to the whole page plus every dynamic
-// label the pairing flow owns (server indicator, Settings > Server
-// chip, back label, pairing card states).
+// label the open state owns (server indicator, Settings chrome, back
+// label, pairing card states, notices, open sheets). Called at boot
+// and whenever Settings > Profile > Language changes the language.
 function applyLanguage() {
   if (window.RetroI18n) RetroI18n.apply(document);
   if (serverStatusEl) setServerState(serverStatusEl.dataset.state || "checking");
@@ -1134,11 +1174,53 @@ function applyLanguage() {
   syncMenuBackLabel();
   applyPairingText();
   if (rePairConfirmOpen) paintServerConfirm();
+  paintMenuChrome();
+  drawProfile();
+  syncRows();
+  if (currentScreen === "systems" && systems.length) {
+    renderSystems();
+    selectSystem(sysIndex);
+  } else if (currentScreen === "library" && systems.length) {
+    if (activeSystem) systemNameEl.textContent = systemName(activeSystem);
+    selectGame(focusedIndex);
+  }
+  if (noticeActive && noticeRepaint) {
+    const active = document.activeElement;
+    noticeRepaint();
+    if (active && active !== document.body && document.contains(active) && !isHome(currentScreen)) active.focus();
+  }
+  if (downloadsOpen) renderDownloads();
+  if (userPickerOpen) renderUserPicker();
+  if (optionsOpen && optionsGame) {
+    optionsSubEl.textContent = systemName(optionsGame.system_id) + " · " + formatSize(optionsGame.size_bytes);
+    renderSavesList(optionsGame);
+    renderInfoView(optionsGame);
+    updateOptionsSavesCount();
+    if (restoreConfirmOpen && restoreTarget) {
+      savesRestoreSubEl.textContent = t("saves.restoreConfirm", {
+        when: saveVersionWhen(restoreTarget) + " · " + saveVersionPc(restoreTarget),
+      });
+    }
+  }
+  if (lastUpdateStatus) {
+    renderUpdateStatus(lastUpdateStatus);
+    if (downloadedUpdate && !updateDownloadInFlight && !updateInstallBtn.hidden) {
+      updateDetailEl.textContent = t("update.downloadedDetail", { path: downloadedUpdate.path });
+    }
+  }
+}
+
+function setAppLanguage(lang) {
+  if (!window.RetroI18n) return;
+  RetroI18n.setLanguage(lang);
+  applyLanguage();
+  const row = field("language-toggle");
+  if (row && document.activeElement === row && row.dataset.help) menuFeedback(row.dataset.help);
 }
 
 function syncMenuBackLabel() {
-  field("menu-back-label").textContent = panelFrom === "library" ? "Library"
-    : panelFrom === "pairing" ? t("settings.backPairing") : "Systems";
+  field("menu-back-label").textContent = panelFrom === "library" ? t("nav.library")
+    : panelFrom === "pairing" ? t("settings.backPairing") : t("nav.systems");
 }
 
 function renderCacheInfo(cfg) {
@@ -1150,15 +1232,17 @@ function systemName(id) {
 }
 
 function formatSize(bytes) {
-  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + " GB";
-  if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + " MB";
-  if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KB";
+  const sep = (typeof window !== "undefined" && window.RetroI18n && RetroI18n.lang === "pt-BR") ? "," : ".";
+  const one = (value) => value.toFixed(1).replace(".", sep);
+  if (bytes >= 1024 ** 3) return one(bytes / 1024 ** 3) + " GB";
+  if (bytes >= 1024 ** 2) return one(bytes / 1024 ** 2) + " MB";
+  if (bytes >= 1024) return one(bytes / 1024) + " KB";
   return bytes + " B";
 }
 
 function requireTauri() {
   if (!invoke) {
-    setStatus("This page must run inside the Retro Hub app.");
+    setStatus(t("status.mustRunInApp"));
     return false;
   }
   return true;
@@ -1217,7 +1301,7 @@ let restoreReturnEl = null;
 
 function playedText(game) {
   const at = lastPlayed[game.id] || game.last_played_unix;
-  if (!at) return "Never";
+  if (!at) return t("common.never");
   return RetroNav.relativeDayText(at);
 }
 
@@ -1349,7 +1433,7 @@ function renderSystems() {
 }
 
 function countText(n) {
-  return n + (n === 1 ? " game" : " games");
+  return n === 1 ? t("home.gamesOne") : t("home.games", { n });
 }
 
 // Stage chevrons (v3 picker): mouse users step between consoles
@@ -1363,7 +1447,7 @@ document.querySelectorAll(".stage-arrow").forEach((btn) => {
 
 function systemCount(sys) {
   const here = sys.games.filter((g) => g.cached === true || g.id === startedId).length;
-  return {games: countText(sys.games.length), local: here + " on this PC"};
+  return {games: countText(sys.games.length), local: t("home.onThisPc", { n: here })};
 }
 
 function fillFacts(list, facts) {
@@ -1455,8 +1539,8 @@ function selectSystem(index, swap) {
   // R7c: a zero local count sits quieter than a real one.
   sysLocalCount.parentElement.classList.toggle("is-none", !!sys && !/^[1-9]/.test(counts.local));
   sysText.textContent = !sys ? "" : playedAt(lead)
-    ? "Last played: " + lead.title + " (" + playedText(lead) + ")"
-    : "Nothing played yet";
+    ? t("home.lastPlayed", { title: lead.title, when: playedText(lead) })
+    : t("home.nothingPlayed");
   if (systems.length > 9) sysDots.textContent = sysIndex + 1 + " / " + systems.length;
   else {
     Array.from(sysDots.children).forEach((dot, i) => dot.classList.toggle("on", i === sysIndex));
@@ -1655,15 +1739,15 @@ function factsOf(game) {
   const here = game.cached === true || game.id === startedId;
   return [
     // The back button already names the system once there is a choice.
-    systems.length > 1 ? null : ["System", systemName(game.system_id)],
-    ["Genre", game.genre],
-    ["Released", game.year],
-    ["Developer", game.developer],
-    ["Last played", playedText(game)],
+    systems.length > 1 ? null : [t("fact.system"), systemName(game.system_id)],
+    [t("fact.genre"), game.genre],
+    [t("fact.released"), game.year],
+    [t("fact.developer"), game.developer],
+    [t("fact.lastPlayed"), playedText(game)],
     // Size lives in the where-line when the device/server state
     // is known (renderWhere); only an unknown state keeps a
     // plain Size fact.
-    !here && game.cached !== false ? ["Size", formatSize(game.size_bytes)] : null,
+    !here && game.cached !== false ? [t("fact.size"), formatSize(game.size_bytes)] : null,
   ].filter((fact) => fact && fact[1]);
 }
 
@@ -1679,10 +1763,15 @@ function renderWhere(game) {
     return;
   }
   const saves = here && saveCounts[game.id] > 0 ? RetroNav.saveCountText(saveCounts[game.id]) : null;
-  detailWhereTextEl.textContent =
-    (here ? "On this device" : "On the server") + " · " + formatSize(game.size_bytes) + (saves ? " · " + saves : "");
-  detailWhereDeviceEl.hidden = !here;
-  detailWhereServerEl.hidden = here;
+  detailWhereTextEl.textContent = t("where.line", {
+    where: here ? t("where.onDevice") : t("where.onServer"),
+    size: formatSize(game.size_bytes),
+  }) + (saves ? " · " + saves : "");
+  // SVG elements have no `hidden` IDL property: assign the attribute so
+  // the right icon is actually shown (monitor on this PC, server icon
+  // when the game only lives on the server).
+  detailWhereDeviceEl.toggleAttribute("hidden", !here);
+  detailWhereServerEl.toggleAttribute("hidden", here);
   detailWhereEl.hidden = false;
 }
 
@@ -1709,7 +1798,8 @@ function renderPlayState(animate) {
   // while its job runs, Try again after a failed start.
   if (libraryActionEl && game) {
     const here = game.cached === true || game.id === startedId;
-    libraryActionEl.textContent = mine ? "Downloading" : failed ? "Try again" : here ? "Play" : "Download";
+    const actionKey = mine ? "library.action.downloading" : failed ? "library.action.tryAgain" : here ? "library.action.play" : "library.action.download";
+    libraryActionEl.textContent = t(actionKey);
     libraryActionEl.parentElement.classList.toggle("dim", mine);
   }
   jobEl.hidden = !mine;
@@ -1719,7 +1809,7 @@ function renderPlayState(animate) {
     jobText.textContent = job.text;
     // Waiting for the first bytes: a sweep. Verifying: a full, breathing bar.
     jobEl.classList.toggle("waiting", job.pct === 0);
-    jobEl.classList.toggle("checking", /^Checking/.test(job.text));
+    jobEl.classList.toggle("checking", /^(Checking|Conferindo)/.test(job.text));
     jobFill.style.transform = job.pct === 0 ? "" : "scaleX(" + job.pct / 100 + ")";
   } else {
     renderFacts(game);
@@ -1807,8 +1897,9 @@ async function refreshGames() {
   // Reloading a shelf with games only updates the status line;
   // with nothing on it (first load, or a known-empty library) the
   // full-screen loading state shows instead.
-  if (currentGames.length) setStatus("Loading the library");
-  else showNotice("Loading the library", "", "", null, "loading");
+  const loadingNotice = () => showNotice(t("library.loading"), "", "", null, "loading", "", null, loadingNotice);
+  if (currentGames.length) setStatus(t("library.loading"));
+  else loadingNotice();
   try {
     const games = await invoke("list_games", { system: null });
     lastList = JSON.stringify(games);
@@ -1822,7 +1913,8 @@ async function refreshGames() {
       // state with its folder icon. The folder-layout details
       // stay in Settings, not on this screen.
       setEmptyLibrary(true);
-      showNotice("No games yet", "Add games on the server PC, restart the server, then Refresh.", "Refresh", refreshGames, "empty");
+      const emptyNotice = () => showNotice(t("library.empty.title"), t("library.empty.text"), t("library.empty.action"), refreshGames, "empty", "", null, emptyNotice);
+      emptyNotice();
     }
     // Success needs no status line; the shelf is the proof.
     setStatus("");
@@ -1942,6 +2034,15 @@ function oskFocusKey() {
   if (key) key.el.focus();
 }
 
+// While the OSK is open every other top-level layer (the app plus the
+// dialog siblings such as the user picker and cache dialog) is inert,
+// so only the keyboard accepts input. The OSK itself sits above all
+// .console-dialog layers via z-index in style.css (#172).
+function oskSetBackgroundInert(on) {
+  const layers = [appEl, ...document.querySelectorAll("body > .console-dialog:not(#osk)")];
+  layers.forEach((el) => { if (el) el.inert = on; });
+}
+
 function openOsk(input, trigger) {
   osk.open = true;
   osk.input = input;
@@ -1958,7 +2059,7 @@ function openOsk(input, trigger) {
   osk.col = 0;
   oskLabelEl.textContent = input.dataset.labelKey && window.RetroI18n
     ? RetroI18n.t(input.dataset.labelKey) : input.dataset.label;
-  appEl.inert = true;
+  oskSetBackgroundInert(true);
   oskEl.hidden = false;
   oskRender();
   oskSync();
@@ -1970,7 +2071,7 @@ function closeOsk(commit = false) {
   if (!osk.open) return;
   osk.open = false;
   oskEl.hidden = true;
-  appEl.inert = false;
+  oskSetBackgroundInert(false);
   const input = osk.input;
   const trigger = osk.trigger;
   if (commit && input.value !== osk.text) {
@@ -2229,7 +2330,7 @@ const avatars = [
 ];
 const colors = [["Blue", "#3f6fd1"], ["Violet", "#7c51ad"], ["Teal", "#267c72"],
   ["Amber", "#a45527"], ["Moss", "#426b32"], ["Berry", "#a33a61"]];
-const savedProfile = Object.assign({ name: "Player 1", color: 0, avatar: 0 }, readStore("retro-hub.profile", {}));
+const savedProfile = Object.assign({ name: t("settings.profile.defaultName"), color: 0, avatar: 0 }, readStore("retro-hub.profile", {}));
 // Room music settings ride along with the profile (issue #28):
 // on at a moderate volume unless the stored profile says otherwise.
 Object.assign(savedProfile, RetroNav.normalizeMusicSettings(savedProfile));
@@ -2265,16 +2366,16 @@ function setInitialAvatar(el, profile) {
 }
 
 function drawProfile() {
-  const storedName = savedProfile.name || "Player 1";
+  const storedName = savedProfile.name || t("settings.profile.defaultName");
   setInitialAvatar(profileBtn.querySelector(".menu-avatar"), savedProfile);
   setInitialAvatar(quickProfileEl.querySelector(".menu-avatar"), savedProfile);
   quickProfileNameEl.textContent = storedName;
   field("profile-name").textContent = storedName;
   const switchValue = field("switch-user-value");
   if (switchValue) switchValue.textContent = storedName;
-  profileBtn.setAttribute("aria-label", "Profile: " + storedName);
+  profileBtn.setAttribute("aria-label", t("top.profileAriaName", { name: storedName }));
   menu.querySelectorAll(".menu-avatar").forEach(el => setAvatar(el, draftProfile));
-  menu.querySelectorAll("[data-profile-preview-name]").forEach(el => { el.textContent = profileInput.value.trim() || "Player 1"; });
+  menu.querySelectorAll("[data-profile-preview-name]").forEach(el => { el.textContent = profileInput.value.trim() || t("settings.profile.defaultName"); });
   menu.querySelectorAll("[data-profile-key]").forEach(btn => {
     btn.setAttribute("aria-pressed", Number(btn.dataset.index) === draftProfile[btn.dataset.profileKey] ? "true" : "false");
   });
@@ -2287,7 +2388,7 @@ function makeOptions(group, name, choices, glyph) {
     btn.className = name + "-choice";
     btn.dataset.profileKey = name;
     btn.dataset.index = i;
-    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-label", t((glyph ? "profile.avatar." : "profile.color.") + label.toLowerCase()));
     if (glyph) {
       btn.innerHTML = avatarArt(i);
     } else {
@@ -2336,9 +2437,9 @@ const storedUserList = RetroNav.normalizeUsers(readStore("retro-hub.users", []),
 let hadCurrentUser = false;
 try { hadCurrentUser = localStorage.getItem("retro-hub.current-user") !== null; } catch (e) { /* storage off: no startup picker */ }
 const userList = storedUserList.length ? storedUserList
-  : [{ name: savedProfile.name || "Player 1", color: savedProfile.color || 0 }];
+  : [{ name: savedProfile.name || t("settings.profile.defaultName"), color: savedProfile.color || 0 }];
 let currentUserIndex = RetroNav.clampedUserIndex(readStore("retro-hub.current-user", 0), userList.length);
-userList[currentUserIndex] = { name: savedProfile.name || "Player 1", color: savedProfile.color || 0 };
+userList[currentUserIndex] = { name: savedProfile.name || t("settings.profile.defaultName"), color: savedProfile.color || 0 };
 let userPickerOpen = false;
 let userPickerView = "list";
 let pickerColor = 0;
@@ -2382,7 +2483,7 @@ function renderUserPicker() {
     name.textContent = user.name;
     const meta = document.createElement("span");
     meta.className = "option-count";
-    meta.textContent = i === currentUserIndex ? "Last used" : "";
+    meta.textContent = i === currentUserIndex ? t("userPicker.lastUsed") : "";
     btn.append(disc, name, meta);
     btn.addEventListener("click", () => chooseUser(i));
     userPickerRowsEl.insertBefore(btn, userPickerAddBtn);
@@ -2475,7 +2576,7 @@ colors.forEach(([label, color], i) => {
   btn.type = "button";
   btn.className = "color-choice";
   btn.dataset.pickerColor = String(i);
-  btn.setAttribute("aria-label", label);
+  btn.setAttribute("aria-label", t("profile.color." + label.toLowerCase()));
   btn.setAttribute("aria-pressed", "false");
   const swatch = document.createElement("span");
   swatch.style.setProperty("--choice-color", color);
@@ -2510,7 +2611,7 @@ userPickerCreateBtn.addEventListener("click", () => {
   const next = RetroNav.withUserAdded(userList, userPickerNameInput.value, pickerColor, colors.length);
   if (!next) {
     playUiSound("back");
-    userPickerErrorEl.textContent = userPickerNameInput.value.trim() ? "That name is already added." : "Enter a name first.";
+    userPickerErrorEl.textContent = userPickerNameInput.value.trim() ? t("userPicker.error.duplicate") : t("userPicker.error.empty");
     userPickerNameEditBtn.focus();
     return;
   }
@@ -2779,10 +2880,19 @@ field("ui-sounds-toggle").addEventListener("click", () => {
   // Turning them on previews the confirm click; off stays silent.
   if (draftProfile.uiSoundsOn) playUiSound("confirm");
 });
+// In-app language choice (#171): applies right away and is remembered
+// for the next start (i18n.js stores it under retro-hub.language).
+field("language-toggle").addEventListener("click", () => {
+  playUiSound("confirm");
+  const next = (window.RetroI18n && RetroI18n.lang === "pt-BR") ? "en" : "pt-BR";
+  setAppLanguage(next);
+});
 
-function setDirty(value, text = value ? "Unsaved" : "Saved") {
-  saveState.textContent = text;
-  saveState.dataset.good = text === "Saved" ? "true" : "false";
+function setDirty(value, stateKey) {
+  const key = stateKey || (value ? "unsaved" : "saved");
+  saveState.dataset.dirty = key;
+  saveState.textContent = t("settings." + key);
+  saveState.dataset.good = key === "saved" ? "true" : "false";
 }
 
 function hasConfigDraft() {
@@ -2800,7 +2910,7 @@ function hasProfileDraft() {
 
 function formatCache(value) {
   const mb = Number(value);
-  if (!mb) return "Unlimited";
+  if (!mb) return t("settings.unlimited");
   return mb % 1024 === 0 ? mb / 1024 + " GB" : mb + " MB";
 }
 
@@ -2808,17 +2918,18 @@ function syncRows() {
   const url = field("server-url").value;
   const path = field("xenia-path").value;
   const values = {
-    "server-url": url || "Enter address",
-    "xenia-path": path ? path.split(/[\\/]/).at(-1) : "Automatic",
+    "server-url": url || t("settings.enterAddress"),
+    "xenia-path": path ? path.split(/[\\/]/).at(-1) : t("settings.automatic"),
     "cache-limit": formatCache(field("cache-limit").value),
-    "profile-input": profileInput.value.trim() || "Player 1",
-    "music-on": draftProfile.musicOn ? "On" : "Off",
+    "profile-input": profileInput.value.trim() || t("settings.profile.defaultName"),
+    "music-on": draftProfile.musicOn ? t("settings.on") : t("settings.off"),
     "music-volume": draftProfile.musicVolume + "%",
-    "ui-sounds-on": draftProfile.uiSoundsOn ? "On" : "Off"
+    "ui-sounds-on": draftProfile.uiSoundsOn ? t("settings.on") : t("settings.off")
   };
   menu.querySelectorAll("[data-value]").forEach(el => { el.textContent = values[el.dataset.value]; });
   field("server-paired-url").textContent = url || "—";
   drawProfile();
+  paintLanguageRow();
 }
 
 // Settings > Server (issue #158): paired is the normal state: the
@@ -2838,7 +2949,7 @@ function renderMenuConfig(config) {
     field("advanced-server").hidden = true;
   }
   const folder = field("cache-dir");
-  folder.textContent = config.cacheDir || "Unavailable";
+  folder.textContent = config.cacheDir || t("common.unavailable");
   folder.title = folder.textContent;
   syncRows();
 }
@@ -2861,7 +2972,8 @@ function setCategory(category, animate = true) {
     pane.hidden = pane.dataset.pane !== category;
     if (!pane.hidden) currentPane = pane;
   });
-  field("panel-profile").textContent = menuMode === "profile" ? "Appearance" : "Profile";
+  field("panel-profile").textContent = menuMode === "profile" ? t("settings.appearance.title") : t("settings.profile.title");
+  paintLanguageRow();
   menuFeedback(menuError?.category === category ? menuError.text : "", menuError?.category === category);
   if (currentScreen === "settings") {
     paintBackdrop();
@@ -2886,10 +2998,10 @@ function openMenu(mode = "settings") {
   syncRows(); // rows must show the reset draft, not a stale unsaved one (#33 L1)
   menuMode = mode;
   menu.dataset.menuMode = mode;
-  menuTitle.textContent = mode === "profile" ? "Profile" : "Settings";
+  menuTitle.textContent = mode === "profile" ? t("settings.profileTitle") : t("settings.title");
   menuNav.hidden = mode === "profile";
   menu.querySelector(".profile-identity").hidden = mode !== "profile";
-  saveButton.textContent = mode === "profile" ? "Save profile" : "Save settings";
+  saveButton.textContent = mode === "profile" ? t("settings.saveProfile") : t("settings.save");
   setCategory(mode === "profile" || mode === "about" ? mode : "server", false);
   showScreen("settings", "deeper");
 }
@@ -3003,14 +3115,14 @@ function openLetterSheet() {
     b.textContent = key;
     b.disabled = !letterEnabled[idx];
     b.setAttribute("aria-label", key === "#"
-      ? "Jump to games not starting with a letter"
-      : "Jump to games starting with " + key);
+      ? t("letter.jumpHashAria")
+      : t("letter.jumpAria", { letter: key }));
     b.addEventListener("click", () => { if (letterSheetOpen) jumpToLetter(idx); });
     b.addEventListener("focus", () => { letterFocusIdx = idx; });
     b.addEventListener("mouseenter", () => { if (!b.disabled) b.focus(); });
     letterGridEl.appendChild(b);
   });
-  letterSubEl.textContent = currentGames.length + " games";
+  letterSubEl.textContent = countText(currentGames.length);
   const cur = currentGames[focusedIndex];
   let start = cur ? RetroNav.LETTER_KEYS.indexOf(RetroNav.letterOfTitle(cur.title)) : 0;
   if (start < 0 || !letterEnabled[start]) start = letterEnabled.indexOf(true);
@@ -3070,14 +3182,25 @@ const DOWNLOAD_ICONS = {
 };
 
 function downloadSubline(job) {
-  if (job.state === "done") return formatSize(job.totalBytes) + " · On this device";
-  if (job.state === "failed") return job.error || "Download failed";
+  if (job.state === "done") return t("downloads.sub.done", { size: formatSize(job.totalBytes) });
+  if (job.state === "failed") {
+    if (window.RetroI18n && RetroI18n.lang !== "pt-BR") return job.error || t("downloads.sub.failed");
+    return job.error === "download interrupted: connection closed"
+      ? t("downloads.error.interrupted")
+      : t("downloads.sub.failed");
+  }
   if (job.state === "waiting") {
-    return job.totalBytes > 0 ? "Waiting · " + formatSize(job.totalBytes) : "Waiting";
+    return job.totalBytes > 0
+      ? t("downloads.sub.waiting", { size: formatSize(job.totalBytes) })
+      : t("downloads.sub.waitingNoSize");
   }
   if (job.totalBytes > 0) {
     const pct = Math.min(100, Math.round((100 * job.downloadedBytes) / job.totalBytes));
-    return formatSize(job.downloadedBytes) + " of " + formatSize(job.totalBytes) + " · " + pct + "%";
+    return t("downloads.sub.progress", {
+      done: formatSize(job.downloadedBytes),
+      total: formatSize(job.totalBytes),
+      pct,
+    });
   }
   return RetroNav.downloadStateLabel(job.state) || job.state;
 }
@@ -3313,7 +3436,7 @@ function saveVersionWhen(version) {
 }
 
 function saveVersionPc(version) {
-  return version.isThisPc ? "This PC" : "Another PC";
+  return version.isThisPc ? t("saves.thisPc") : t("saves.anotherPc");
 }
 
 function saveVersionSize(version) {
@@ -3326,7 +3449,7 @@ function renderVersions(game) {
   const error = game ? saveVersionsError[game.id] : null;
   savesVersionsListEl.replaceChildren();
   if (error) {
-    savesVersionsErrorEl.textContent = "Could not load saved versions: " + error;
+    savesVersionsErrorEl.textContent = t("saves.versionsError", { error });
     savesVersionsErrorEl.hidden = false;
   } else {
     savesVersionsErrorEl.textContent = "";
@@ -3338,7 +3461,8 @@ function renderVersions(game) {
     btn.type = "button";
     btn.className = "option-row";
     const label = saveVersionWhen(version) + " · " + saveVersionPc(version);
-    btn.setAttribute("aria-label", label + (saveVersionSize(version) ? ", " + saveVersionSize(version) : "") + ". Restore this version");
+    const ariaLabel = label + (saveVersionSize(version) ? ", " + saveVersionSize(version) : "");
+    btn.setAttribute("aria-label", t("saves.restoreAria", { label: ariaLabel }));
     const text = document.createElement("span");
     text.textContent = label;
     btn.appendChild(text);
@@ -3370,9 +3494,9 @@ function openRestoreConfirm(version, returnEl) {
   if (!optionsGame || restoreConfirmOpen || restoreBusy || !version) return;
   restoreTarget = version;
   restoreReturnEl = returnEl || null;
-  savesRestoreSubEl.textContent =
-    "Restore the version from " + saveVersionWhen(version) + " · " + saveVersionPc(version) + "? " +
-    "Your current save will be backed up first.";
+  savesRestoreSubEl.textContent = t("saves.restoreConfirm", {
+    when: saveVersionWhen(version) + " · " + saveVersionPc(version),
+  });
   savesRestoreConfirmEl.hidden = false;
   savesVersionsListEl.hidden = true;
   savesVersionsEmptyEl.hidden = true;
@@ -3416,19 +3540,18 @@ async function confirmRestore() {
     closeRestoreConfirm();
     ensureSavesLoaded(game);
     ensureVersionsLoaded(game);
-    menuFeedback(outcome && outcome.uploaded
-      ? (outcome.isLatest
-        ? "Save restored. It is kept as a new version on the server."
-        : "Save restored on this PC. Another PC has a newer save; Play will ask which to use.")
-      : "Save restored on this PC. It could not be uploaded yet; it stays kept here.");
+    const restoredKey = !outcome || !outcome.uploaded
+      ? "saves.restored.local"
+      : outcome.isLatest ? "saves.restored.latest" : "saves.restored.newer";
+    menuFeedback(t(restoredKey));
   } catch (e) {
     restoreBusy = false;
     savesRestoreBtn.disabled = false;
     savesRestoreCancelBtn.disabled = false;
     closeRestoreConfirm();
-    saveVersionsError[game.id] = "Could not restore: " + e;
+    saveVersionsError[game.id] = t("saves.restoreError", { error: String(e) });
     if (optionsGame && optionsGame.id === game.id) renderVersions(game);
-    menuFeedback("Could not restore the save. This PC's save was not changed.", true);
+    menuFeedback(t("saves.restoreFailed"), true);
   }
 }
 
@@ -3475,15 +3598,18 @@ function openOptionsForFocused() {
   optionsTitleEl.textContent = game.title;
   optionsSubEl.textContent = systemName(game.system_id) + " · " + formatSize(game.size_bytes);
   const here = game.cached === true || game.id === startedId;
-  optPlayLabelEl.textContent = here ? "Play" : "Download";
+  optPlayLabelEl.textContent = here ? t("library.action.play") : t("library.action.download");
   optPlayIconPlayEl.toggleAttribute("hidden", !here);
   optPlayIconDownEl.toggleAttribute("hidden", here);
-  // Remove gate (frontend half): a downloaded copy that is not
-  // downloading. A still-running emulator is refused again in
-  // Rust, which owns the running registry.
+  // Remove gate (frontend half): only a downloaded game can be removed,
+  // so the row is hidden entirely on server-only games (no enabled-looking
+  // dead row skipped by arrow keys, #176). A downloaded copy that is still
+  // downloading stays visible but visibly disabled. A still-running
+  // emulator is refused again in Rust, which owns the running registry.
   const job = downloadsJobs.find((j) => j.gameId === game.id);
   const downloading = job && (job.state === "waiting" || job.state === "downloading" || job.state === "paused");
   optionsRemoveEnabled = here && !downloading;
+  optRemoveBtn.hidden = !here;
   optRemoveBtn.disabled = !optionsRemoveEnabled;
   updateOptionsSavesCount();
   showOptionsView("menu");
@@ -3517,7 +3643,7 @@ function optionsStepBack() {
 
 function renderSavesList(game) {
   const list = (game && saveLists[game.id]) || [];
-  savesSubEl.textContent = game.title + " · " + RetroNav.saveCountText(list.length);
+  savesSubEl.textContent = t("saves.sub", { title: game.title, count: RetroNav.saveCountText(list.length) });
   savesListEl.replaceChildren();
   list.forEach((save, i) => {
     const row = document.createElement("div");
@@ -3540,7 +3666,7 @@ function renderSavesList(game) {
     if (i === 0) {
       const latest = document.createElement("span");
       latest.className = "save-latest";
-      latest.textContent = "Latest";
+      latest.textContent = t("common.latest");
       row.appendChild(latest);
     }
     savesListEl.appendChild(row);
@@ -3600,7 +3726,7 @@ function openRemoveConfirm() {
   // This modal owns Esc/B now: drop any queued transition back.
   pendingBack = false;
   playUiSound("confirm");
-  removeConfirmSubEl.textContent = optionsGame.title + " will be deleted from this PC. Your saves stay, and you can download it again.";
+  removeConfirmSubEl.textContent = t("remove.body", { title: optionsGame.title });
   removeConfirmEl.hidden = false;
   removeConfirmOpen = true;
   removeKeepBtn.focus();
@@ -3640,7 +3766,7 @@ async function confirmRemove() {
     closeOptionsSheet();
     renderGames(currentGames);
     renderFacts(game);
-    setStatus("Removed " + game.title + " from this device. Your saves were not touched.");
+    setStatus(t("remove.done", { title: game.title }));
   } catch (e) {
     // Rust refused (running, downloading, or containment):
     // nothing was deleted. Back to the shelf with its reason.
@@ -3689,7 +3815,7 @@ function saveSettings(event) {
       paired = Boolean(config.hasToken);
       renderMenuConfig(config);
     }
-    draftProfile.name = profileInput.value.trim().slice(0, 16) || "Player 1";
+    draftProfile.name = profileInput.value.trim().slice(0, 16) || t("settings.profile.defaultName");
     Object.assign(savedProfile, draftProfile);
     writeStore("retro-hub.profile", savedProfile);
     // The profile edit is this user's entry in the picker list.
@@ -3699,9 +3825,9 @@ function saveSettings(event) {
     syncRows();
     const hasOtherDrafts = menuMode === "profile" && hasConfigDraft();
     if (!hasOtherDrafts) formInputs.forEach(el => delete el.dataset.changed);
-    setDirty(hasOtherDrafts, hasOtherDrafts ? "Profile saved" : "Saved");
+    setDirty(hasOtherDrafts, hasOtherDrafts ? "profileSaved" : "saved");
     menuFeedback("");
-  }, "Could not save. Try again.");
+  }, t("settings.error.save"));
 }
 
 function menuFieldError(id, text) {
@@ -3718,7 +3844,7 @@ function validateAddress() {
     const url = new URL(field("server-url").value);
     if (url.protocol === "http:" || url.protocol === "https:") return true;
   } catch { /* The field message covers missing and malformed addresses. */ }
-  menuFieldError("server-url", "Enter an address starting with http:// or https://.");
+  menuFieldError("server-url", t("settings.error.address"));
   return false;
 }
 
@@ -3817,8 +3943,8 @@ installXeniaBtn.addEventListener("click", () => runMenuAction(installXeniaBtn, a
   delete field("xenia-path").dataset.changed;
   syncRows();
   setDirty(hasConfigDraft() || hasProfileDraft());
-  menuFeedback("Xenia is ready in this preview.");
-}, "Could not download Xenia. Try again.", "Downloading Xenia…"));
+  menuFeedback(t("settings.xenia.ready"));
+}, t("settings.xenia.error"), t("settings.xenia.busy")));
 
 // In-app update (issue #35, slice 1): check the pinned prerelease
 // feed, download with progress, verify against the release
@@ -3832,7 +3958,7 @@ function renderUpdateStatus(status) {
   if (status.currentVersion) updateCurrentEl.textContent = status.currentVersion;
   if (status.state === "available" && status.candidate) {
     updateCandidate = status.candidate;
-    updateStateEl.textContent = "Version " + status.candidate.version + " available";
+    updateStateEl.textContent = t("update.available", { version: status.candidate.version });
     const notes = (status.candidate.notes || "").trim();
     updateNotesEl.textContent = notes;
     updateNotesEl.hidden = !notes;
@@ -3848,11 +3974,10 @@ function renderUpdateStatus(status) {
     updateInstallBtn.hidden = !(downloadedUpdate && downloadedUpdate.tag === status.candidate.tag);
     updateBtn.hidden = false;
     updateBtn.dataset.state = "available";
-    updateBtn.setAttribute("aria-label",
-      "Update available: version " + status.candidate.version + ". Open Settings to download it");
+    updateBtn.setAttribute("aria-label", t("update.availableAria", { version: status.candidate.version }));
   } else if (status.state === "current") {
     updateCandidate = null;
-    updateStateEl.textContent = "Up to date";
+    updateStateEl.textContent = t("update.upToDate");
     updateNotesEl.textContent = "";
     updateNotesEl.hidden = true;
     // Issue #90: a later "Up to date" check must not leave an
@@ -3866,12 +3991,12 @@ function renderUpdateStatus(status) {
     updateBtn.hidden = true;
   } else {
     updateCandidate = null;
-    updateStateEl.textContent = "Couldn't check";
+    updateStateEl.textContent = t("update.couldntCheck");
     updateNotesEl.textContent = "";
     updateNotesEl.hidden = true;
     // Not a dead end (issue #35 fallback): the manual download
     // address as plain text the user can copy into a browser.
-    updateDetailEl.textContent = "Download manually: " + RELEASES_URL;
+    updateDetailEl.textContent = t("update.downloadManually", { url: RELEASES_URL });
     updateDetailEl.hidden = false;
     updateProgressEl.value = 0;
     updateProgressEl.hidden = true;
@@ -3883,13 +4008,15 @@ function renderUpdateStatus(status) {
 
 updateCheckBtn.addEventListener("click", () => runMenuAction(updateCheckBtn, async () => {
   const status = await invoke("check_for_update");
+  lastUpdateStatus = status;
   renderUpdateStatus(status);
   if (status.state === "unavailable") {
-    menuFeedback(status.message || "Couldn't check for updates. Try again later.", true);
+    const pt = window.RetroI18n && RetroI18n.lang === "pt-BR";
+    menuFeedback(pt ? t("update.unavailable") : (status.message || t("update.checkFailed")), true);
   } else {
-    menuFeedback(status.state === "available" ? "New version available." : "You're up to date.");
+    menuFeedback(status.state === "available" ? t("update.newAvailable") : t("update.upToDateFeedback"));
   }
-}, "Couldn't check for updates. Try again later.", "Checking for updates…", true));
+}, t("update.checkFailed"), t("update.checking"), true));
 
 updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBtn, async () => {
   if (!updateCandidate) return;
@@ -3899,7 +4026,7 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
   updateProgressEl.hidden = false;
   updateProgressEl.value = 0;
   updateDetailEl.hidden = false;
-  updateDetailEl.textContent = "Downloading…";
+  updateDetailEl.textContent = t("update.downloading");
   updateBtn.dataset.state = "busy";
   updateDownloadInFlight = true;
   let result;
@@ -3912,7 +4039,7 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
     // Keep the real refusal readable in the pane (issue #88),
     // stop the progress bar, and restore the available icon.
     updateProgressEl.hidden = true;
-    updateDetailEl.textContent = "Could not download or verify: " + e;
+    updateDetailEl.textContent = t("update.downloadError", { error: String(e) });
     updateBtn.dataset.state = "available";
     throw e;
   } finally {
@@ -3920,21 +4047,19 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
   }
   downloadedUpdate = result;
   updateBtn.dataset.state = "done";
-  updateBtn.setAttribute("aria-label", "Update downloaded and verified. Open Settings.");
+  updateBtn.setAttribute("aria-label", t("update.downloadedAria"));
   updateProgressEl.value = 100;
-  updateDetailEl.textContent =
-    "Downloaded and checksum-verified. Installer: " + result.path +
-    " — choose Install now, or open the folder and run it yourself when you're ready.";
+  updateDetailEl.textContent = t("update.downloadedDetail", { path: result.path });
   updateShowBtn.hidden = false;
   updateInstallBtn.hidden = false;
-  menuFeedback("Update downloaded and verified. Nothing is installed yet.");
-}, "Could not download or verify the update. Nothing was installed.", "Downloading update…", true));
+  menuFeedback(t("update.downloadedFeedback"));
+}, t("update.downloadErrorFeedback"), t("update.downloadingUpdate"), true));
 
 updateShowBtn.addEventListener("click", () => runMenuAction(updateShowBtn, async () => {
   if (!downloadedUpdate) return;
   await invoke("show_update_file", { path: downloadedUpdate.path });
-  menuFeedback("Opened the folder with the verified installer.");
-}, "Could not open the folder.", "Opening folder…", true));
+  menuFeedback(t("update.openedFolder"));
+}, t("update.openFolderError"), t("update.openingFolder"), true));
 
 // Install confirmation (issue #35 slice 2, R2): Later is focused
 // first, so a stray confirm press installs nothing. Only the
@@ -3945,12 +4070,12 @@ updateShowBtn.addEventListener("click", () => runMenuAction(updateShowBtn, async
 // before starting it and the app closes right after.
 function installBlockedReason() {
   if (!downloadedUpdate || !updateCandidate || downloadedUpdate.tag !== updateCandidate.tag) {
-    return "This verified download is no longer the version on screen.";
+    return t("update.blocked.notCurrent");
   }
-  if (playing || job) return "Close the game before installing the update.";
-  if (updateDownloadInFlight) return "Wait for the update download to finish.";
+  if (playing || job) return t("update.blocked.playing");
+  if (updateDownloadInFlight) return t("update.blocked.updateDownloading");
   if (downloadsJobs.some((j) => j.state === "downloading" || j.state === "waiting")) {
-    return "Wait for the game download to finish.";
+    return t("update.blocked.gameDownloading");
   }
   return null;
 }
@@ -3965,9 +4090,7 @@ function openInstallConfirm() {
   // This modal owns Esc/B now: drop any queued transition back.
   pendingBack = false;
   playUiSound("confirm");
-  installConfirmSubEl.textContent =
-    "Version " + downloadedUpdate.version + " will install, and Retro Hub will close. " +
-    "The installer file is checked again before it starts.";
+  installConfirmSubEl.textContent = t("update.install.sub", { version: downloadedUpdate.version });
   installConfirmEl.hidden = false;
   installConfirmOpen = true;
   installLaterBtn.focus();
@@ -4003,15 +4126,15 @@ async function confirmInstallUpdate() {
     // On success Rust starts the installer and exits the app, so
     // this normally never comes back; in the preview mock it does.
     await invoke("install_update", { path: target.path, sha256: target.sha256 });
-    updateDetailEl.textContent = "Installing… Retro Hub is closing.";
+    updateDetailEl.textContent = t("update.installing");
     updateDetailEl.hidden = false;
   } catch (e) {
     // Nothing was started: back to the pane with the real reason.
     installConfirmOpen = false;
     installConfirmEl.hidden = true;
-    updateDetailEl.textContent = "Could not install: " + e;
+    updateDetailEl.textContent = t("update.installError", { error: String(e) });
     updateDetailEl.hidden = false;
-    menuFeedback("Could not install the update. Nothing was installed.", true);
+    menuFeedback(t("update.installErrorFeedback"), true);
   } finally {
     installConfirmBusy = false;
   }
@@ -4027,6 +4150,7 @@ installNowBtn.addEventListener("click", () => { void confirmInstallUpdate(); });
 async function checkForUpdateAtStartup() {
   try {
     const status = await invoke("check_for_update");
+    lastUpdateStatus = status;
     renderUpdateStatus(status);
   } catch { /* offline or broken feed: open and play normally */ }
 }
@@ -4065,17 +4189,16 @@ function openSaveConflict(prompt) {
   // during a screen transition (#108), or its replay when the
   // transition ends would cancel this dialog unasked.
   pendingBack = false;
-  saveConflictSubEl.textContent =
-    prompt.title + " was played on two PCs. Which save do you want to play with?";
+  saveConflictSubEl.textContent = t("conflict.sub", { title: prompt.title });
   conflictLocalMetaEl.textContent = saveDateText(prompt.localPlayedUnix);
   const remoteMachine = prompt.remoteMachineId
     ? "PC " + String(prompt.remoteMachineId).slice(0, 8)
-    : "the other PC";
+    : t("conflict.otherPc");
   conflictRemoteMetaEl.textContent =
     [remoteMachine, saveDateText(prompt.remotePlayedUnix)].filter(Boolean).join(" · ");
   conflictLatestMetaEl.textContent = prompt.localLatest
-    ? "This PC is newer"
-    : "The other PC is newer";
+    ? t("conflict.thisPcNewer")
+    : t("conflict.otherPcNewer");
   saveConflictEl.hidden = false;
   saveConflictOpen = true;
   // Default focus: the one-press latest pick.
@@ -4113,7 +4236,7 @@ async function chooseSaveConflict(choice) {
     // dialog open so the player can pick again or cancel,
     // instead of leaving Play blocked behind a closed dialog.
     saveConflictAnswering = false;
-    setStatus("Could not send your save choice: " + e);
+    setStatus(t("conflict.sendError", { error: String(e) }));
     return;
   }
   // Close only once the choice actually reached Rust.
@@ -4878,7 +5001,7 @@ function setJob(pct, text) {
   if (!job) return;
   job.pct = Math.max(0, Math.min(100, pct));
   job.text = text;
-  if (/^Checking/.test(text)) job.seenChecking = true;
+  if (/^(Checking|Conferindo)/.test(text)) job.seenChecking = true;
   renderPlayState(false);
   renderLaunchSteps();
 }
@@ -4887,7 +5010,7 @@ async function play(gameId, title) {
   if (playing) return;
   playing = true;
   playError = null;
-  job = { id: gameId, title, pct: 0, text: "Getting ready", seenChecking: false };
+  job = { id: gameId, title, pct: 0, text: t("launch.gettingReady"), seenChecking: false };
   setStatus("");
   renderPlayState(true);
   showLaunchView(currentGames.find((g) => g.id === gameId) || { id: gameId, title, system_id: "" });
@@ -4909,7 +5032,7 @@ async function play(gameId, title) {
     writeStore("retro-hub.played", lastPlayed);
     const game = currentGames.find((g) => g.id === gameId);
     if (game && game.cached === false) game.cached = true;
-    const started = "Started " + result.title;
+    const started = t("status.started", { title: result.title });
     setStatus(started);
     setTimeout(() => { if (statusEl.textContent === started) setStatus(""); }, 8000);
   } catch (e) {
@@ -4925,17 +5048,17 @@ async function play(gameId, title) {
       // failure view.
       closeSaveConflict();
       hideLaunchView();
-      setStatus("Save conflict cancelled — " + title + " was not started. Both saves are kept.");
+      setStatus(t("status.saveConflictCancelled", { title }));
       return;
     }
-    playError = { id: gameId, text: "Could not start: " + e };
+    playError = { id: gameId, text: t("play.errorPrefix", { error: String(e) }) };
     showLaunchFailure(
       currentGames.find((g) => g.id === gameId) || { id: gameId, title, system_id: "" },
       String(e)
     );
     const focused = currentGames[focusedIndex];
     if (currentScreen !== "library" || !focused || focused.id !== gameId) {
-      setStatus("Could not start " + title);
+      setStatus(t("status.couldNotStart", { title }));
     }
   } finally {
     playing = false;
@@ -4948,9 +5071,10 @@ if (listen) {
   listen("xenia-progress", (event) => {
     const p = event.payload;
     const pct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
-    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "");
-    if (job) setJob(pct, "Downloading the Xenia emulator, " + size);
-    else setStatus("Downloading the Xenia emulator, " + size);
+    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? t("size.of", { total: formatSize(p.totalBytes) }) : "");
+    const text = t("launch.downloading.xenia", { size });
+    if (job) setJob(pct, text);
+    else setStatus(text);
   }).catch(() => {});
 
   // RetroArch auto-install (#127): the same launch-view progress,
@@ -4959,18 +5083,19 @@ if (listen) {
   listen("ppsspp-progress", (event) => {
     const p = event.payload;
     const pct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
-    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "");
-    if (job) setJob(pct, "Downloading the PPSSPP emulator, " + size);
-    else setStatus("Downloading the PPSSPP emulator, " + size);
+    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? t("size.of", { total: formatSize(p.totalBytes) }) : "");
+    const text = t("launch.downloading.ppsspp", { size });
+    if (job) setJob(pct, text);
+    else setStatus(text);
   }).catch(() => {});
 
   listen("retroarch-progress", (event) => {
     const p = event.payload;
     const pct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
-    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "");
-    const what = p.stage === "cores" ? "Downloading emulator cores" : "Downloading the RetroArch emulator";
-    if (job) setJob(pct, what + ", " + size);
-    else setStatus(what + ", " + size);
+    const size = formatSize(p.downloadedBytes) + (p.totalBytes > 0 ? t("size.of", { total: formatSize(p.totalBytes) }) : "");
+    const text = t(p.stage === "cores" ? "launch.downloading.cores" : "launch.downloading.retroarch", { size });
+    if (job) setJob(pct, text);
+    else setStatus(text);
   }).catch(() => {});
 
   listen("download-progress", (event) => {
@@ -4981,8 +5106,8 @@ if (listen) {
     if (!job || p.gameId !== job.id || !(p.totalBytes > 0)) return;
     const pct = Math.round((100 * p.downloadedBytes) / p.totalBytes);
     setJob(pct, pct < 100
-      ? "Downloading, " + formatSize(p.downloadedBytes) + " of " + formatSize(p.totalBytes)
-      : "Checking the files");
+      ? t("launch.downloading", { done: formatSize(p.downloadedBytes), total: formatSize(p.totalBytes) })
+      : t("launch.checkingFiles"));
   }).catch(() => {});
 
   // Save conflict (issue #6, slice 2): play_game is blocked in
@@ -5007,8 +5132,10 @@ if (listen) {
     updateProgressEl.hidden = false;
     updateProgressEl.value = pct;
     updateDetailEl.hidden = false;
-    updateDetailEl.textContent = "Downloading update, " + formatSize(p.downloadedBytes) +
-      (p.totalBytes > 0 ? " of " + formatSize(p.totalBytes) : "") + "…";
+    updateDetailEl.textContent = t("update.downloadingProgress", {
+      done: formatSize(p.downloadedBytes),
+      total: p.totalBytes > 0 ? t("update.of", { total: formatSize(p.totalBytes) }) : "",
+    });
   }).catch(() => {});
 }
 
@@ -5055,4 +5182,8 @@ loadConfig().then((ok) => {
   if (ok && paired) refreshGames().then(() => maybeShowUserPickerAtStartup());
   checkForUpdateAtStartup();
 });
+// Tell i18n.js that app.js owns translation from here on: its fallback
+// DOMContentLoaded apply must not overwrite dynamic labels (update
+// status, save chip, language row) that the app already painted.
+window.__retroHubClientBooted = true;
 
