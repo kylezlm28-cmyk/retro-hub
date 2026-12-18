@@ -361,21 +361,28 @@ test("login/setup pages are bilingual via the shared table (#122, #157)", () => 
   assert.ok(auth.includes("auth.errorInvalidLogin"), "login errors map to localized copy");
 });
 
-test("GB/GBC/NDS/PSP share the system art family; short codes and hues stay for fallback (#119, #182)", () => {
+test("GB/GBC admin entries: short codes and hues, no shipped photo yet (#119)", () => {
   const dir = dirname(fileURLToPath(import.meta.url));
   const app = readFileSync(join(dir, "..", "app.js"), "utf8");
   const css = readFileSync(join(dir, "..", "style.css"), "utf8");
-  for (const [id, short, hue] of [["gb", "GB", 95], ["gbc", "GBC", 42], ["nds", "NDS", 4], ["psp", "PSP", 210]]) {
-    assert.ok(app.includes(`${id}: { short: "${short}" }`), `${id} short code for fallback tiles`);
-    assert.ok(css.includes(`.hue-${id} { --h: ${hue}; }`), `${id} cover hue stays available`);
-  }
-  assert.ok(
-    app.includes("const SYSTEM_ART = { xbox360: true, snes: true, gba: true, gb: true, gbc: true, nds: true, psp: true };"),
-    "all seven systems use the shared SVG art family",
-  );
-  assert.ok(app.includes("hasOwnProperty.call(SYSTEM_ART, id)"), "hasArt reads SYSTEM_ART");
-  assert.ok(app.includes("src=\"/admin/assets/' + esc(system.id) + '.svg\""), "artHTML points at the shared SVG endpoint");
-  assert.ok(!app.includes("SYSTEM_PHOTOS") && !app.includes("hasPhoto"), "no photo-vs-letter-tile split remains");
+  assert.ok(app.includes('gb: { short: "GB" }'), "GB short code");
+  assert.ok(app.includes('gbc: { short: "GBC" }'), "GBC short code");
+  assert.ok(css.includes(".hue-gb { --h: 95; }"), "GB hue");
+  assert.ok(css.includes(".hue-gbc { --h: 42; }"), "GBC hue");
+  // hasPhoto is decoupled from SYSTEM_META: only ids with a
+  // shipped PNG may request /admin/assets/<id>.png (gb/gbc stay
+  // on the typeset tile until the art license is decided).
+  assert.ok(app.includes("const SYSTEM_PHOTOS = { xbox360: true, snes: true, gba: true };"), "photo ids are the shipped three");
+  assert.ok(app.includes("hasOwnProperty.call(SYSTEM_PHOTOS, id)"), "hasPhoto reads SYSTEM_PHOTOS");
+  assert.ok(!app.includes("hasOwnProperty.call(SYSTEM_META, id)"), "hasPhoto no longer keys off meta presence");
+  // DS (#26): typeset tile like GB/GBC, no photo (no new art).
+  assert.ok(app.includes('nds: { short: "NDS" }'), "NDS short code");
+  assert.ok(css.includes(".hue-nds { --h: 4; }"), "NDS hue");
+  assert.ok(!app.includes("nds: true"), "NDS has no shipped photo");
+  // PSP (#26): typeset tile like GB/GBC/NDS, no shipped photo.
+  assert.ok(app.includes('psp: { short: "PSP" }'), "PSP short code");
+  assert.ok(css.includes(".hue-psp { --h: 210; }"), "PSP hue");
+  assert.ok(!app.includes("psp: true"), "PSP has no shipped photo");
 });
 
 test("manual cover controls: strings in both languages, upload + remove wired (#7)", () => {

@@ -64,11 +64,10 @@ const SYSTEM_META = {
   nds: { short: "NDS" },
   psp: { short: "PSP" },
 };
-// Original system art family shared with the Windows client (#182):
-// the same client/src/systems/<id>.svg files are embedded by the
-// server and served at /admin/assets/<id>.svg. Unknown systems keep
-// a neutral typeset tile instead of requesting a 404 asset.
-const SYSTEM_ART = { xbox360: true, snes: true, gba: true, gb: true, gbc: true, nds: true, psp: true };
+// Ids with a shipped controller photo (issue #119): gb/gbc/nds/psp have
+// none yet (preview-only art, license decision pending), so they
+// keep the typeset tile instead of requesting a 404 asset.
+const SYSTEM_PHOTOS = { xbox360: true, snes: true, gba: true };
 function metaOf(system) {
   if (SYSTEM_META[system.id]) return SYSTEM_META[system.id];
   return { short: String(system.name || system.id).slice(0, 4).toUpperCase() };
@@ -76,12 +75,7 @@ function metaOf(system) {
 function hueClass(system) {
   return SYSTEM_META[system.id] ? " hue-" + system.id : "";
 }
-const hasArt = (id) => Object.prototype.hasOwnProperty.call(SYSTEM_ART, id);
-function artHTML(system) {
-  if (hasArt(system.id)) return '<img alt="" src="/admin/assets/' + esc(system.id) + '.svg">';
-  const m = metaOf(system);
-  return '<span class="tile">' + esc(m.short.slice(0, 4)) + "</span>";
-}
+const hasPhoto = (id) => Object.prototype.hasOwnProperty.call(SYSTEM_PHOTOS, id);
 
 let SYSTEMS = [], GAMES = [], LOADED = false, LOAD_FAILED = false;
 let PROVIDERS = null, PROVIDERS_FAILED = false, PROVIDERS_INFLIGHT = false;
@@ -250,7 +244,11 @@ function tabstrip(items, ariaLabel) {
 function tilesHTML(rows) {
   if (!rows.length) return emptyBox("platforms.emptyTitle", "platforms.emptyHint", null);
   return rows.map(({ system: s, count, attention }) => {
-    return '<a class="ptile" href="#/platform/' + esc(s.id) + '"><span class="pimg">' + artHTML(s) + "</span><b>" +
+    const m = metaOf(s);
+    const img = hasPhoto(s.id)
+      ? '<img alt="" src="/admin/assets/' + esc(s.id) + '.png">'
+      : '<span class="tile' + hueClass(s) + '">' + esc(m.short.slice(0, 4)) + "</span>";
+    return '<a class="ptile" href="#/platform/' + esc(s.id) + '"><span class="pimg">' + img + "</span><b>" +
       esc(s.name) + '</b><span class="n">' + esc(I18n.gamesCount(count, LANG)) + "</span>" +
       (attention ? '<span class="n attn">' + esc(I18n.attentionCount(attention, LANG)) + "</span>" : "") + "</a>";
   }).join("");
@@ -272,13 +270,17 @@ function pPlatforms() {
 function pPlatform(id) {
   const s = sysById()[id];
   if (!s) return pNotFound();
+  const m = metaOf(s);
   const all = gamesOf(id);
   const filtered = S.attn ? all.filter(Logic.needsAttention) : all;
   const list = Logic.sortGames(Logic.filterByTitle(filtered, S.pfq), S.sort, S.dir);
+  const img = hasPhoto(s.id)
+    ? '<img alt="" src="/admin/assets/' + esc(s.id) + '.png">'
+    : '<span class="tile' + hueClass(s) + '">' + esc(m.short.slice(0, 4)) + "</span>";
   const showRail = S.view === "grid" && S.sort === "name" && list.length > 0;
   const body = toolbar({ id: "pf", ph: "platform.filterPlaceholder", label: "platform.filterLabel", val: S.pfq }) +
     '<div id="results">' + resultsHTML(list) + "</div>";
-  return '<main class="page"><div class="phead"><div class="pimg">' + artHTML(s) + "</div><div><h1>" + esc(s.name) + "</h1>" +
+  return '<main class="page"><div class="phead"><div class="pimg">' + img + "</div><div><h1>" + esc(s.name) + "</h1>" +
     '<div class="stats"><div class="stat"><b>' + all.length + "</b><span>" + esc(t("platform.games")) + "</span></div>" +
     '<div class="stat"><b>' + esc(I18n.formatSize(Logic.totalBytes(all), LANG)) + "</b><span>" + esc(t("platform.onDisk")) + "</span></div></div></div></div>" +
     '<div data-panel tabindex="-1">' + body + "</div>" +

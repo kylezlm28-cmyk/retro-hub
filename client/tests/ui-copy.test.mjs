@@ -624,18 +624,17 @@ test("save-conflict dialog blocks Play and rides the central movers (#6 slice 2)
   assert.ok(!html.includes("stays on the server and in this PC's backups"), "old both-places wording gone");
 });
 
-test("Game Boy and Game Boy Color on the selection screen, shared pixel-family art (#119, #182)", () => {
+test("Game Boy and Game Boy Color on the selection screen, typeset fallback (#119)", () => {
   assert.ok(js.includes('gb: { name: "Game Boy", maker: "Nintendo", year: 1989, aspect: 1.11'), "GB SYSTEM_INFO entry");
   assert.ok(js.includes('gbc: { name: "Game Boy Color", maker: "Nintendo", year: 1998, aspect: 1.11'), "GBC SYSTEM_INFO entry");
   assert.ok(js.includes('gb: ["#20261c", "#8a9a7b"]'), "GB stage room");
   assert.ok(js.includes('gbc: ["#2b2110", "#c9a94f"]'), "GBC stage room");
   assert.ok(js.includes('system_id: "gb"') && js.includes('system_id: "gbc"'), "preview mock carries GB/GBC games");
-  // #182 replaces the photo cutouts and letter tiles with one original
-  // SVG family shared by the client and the admin.
-  const art = js.slice(js.indexOf("const SYSTEM_ART = {"), js.indexOf("function stageFallback"));
-  assert.ok(art.includes('gb: "systems/gb.svg"') && art.includes('gbc: "systems/gbc.svg"'), "GB/GBC use the shared SVG art family");
-  assert.ok(art.includes('gba: "systems/gba.svg"'), "GBA uses the shared SVG art family");
-  assert.ok(!js.includes("controllers/"), "no controller photo cutouts remain");
+  // No new trademark cutout ships with #119: GB/GBC stay on the
+  // typeset stage fallback until the art license is decided.
+  const controllers = js.slice(js.indexOf("const CONTROLLERS = {"), js.indexOf("function stageFallback"));
+  assert.ok(!controllers.includes("controllers/gb.png") && !controllers.includes("controllers/gbc.png"), "no GB/GBC cutout shipped");
+  assert.ok(controllers.includes("controllers/gba.png"), "existing cutouts untouched");
 });
 
 test("local user picker: name+color on this PC only, nothing sent to the server (#79 slice 8)", () => {

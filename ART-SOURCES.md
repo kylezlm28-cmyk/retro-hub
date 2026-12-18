@@ -4,27 +4,32 @@ Provenance for the images shipped in this repository. Where no
 source was recorded before this file existed, the entry says so
 instead of guessing.
 
-## System art family — `client/src/systems/`
+## Controller renders — `client/src/controllers/`
 
-- `xbox360.svg`, `snes.svg`, `gba.svg`, `gb.svg`, `gbc.svg`,
-  `nds.svg`, `psp.svg` — original flat vector illustrations
-  created for Retro Hub (#182) by the UI Designer. One style,
-  one shared palette (`#eef1f5` shell, `#c9d1db` shade,
-  `#9aa5b4` mid detail, `#2d3340` dark detail, `#161a22` glass)
-  and one accent per system.
-- Drawn from scratch as simple geometric shapes in a 560x400
-  viewBox: no photographs, no traced third-party assets, no
-  maker names, wordmarks or logos, no scripts, no external
-  references. They depict generic hardware layouts rather than
-  any specific product's branded design.
-- Used by the Windows client system picker (`systems/<id>.svg`)
-  and embedded by the server for the admin platform cards
-  (`/admin/assets/<id>.svg`). Preview builds copy the same files.
+- `xbox360.png`, `snes.png`, `gba.png` — console/gamepad renders
+  used by the Windows client room screens and served by the
+  admin panel (`/admin/assets/{system}.png`).
+- All three are AI-generated renders (created 2026-12-11 by the
+  project team), keyed from a flat magenta background to
+  transparent PNG, cropped to content, checked on green. They
+  are not photographs and not cutouts of third-party photos.
+- `snes.png`: generated with OpenAI GPT Image, using a real
+  photo as shape reference ([File:Nintendo-Super-NES-Controller.jpg](https://commons.wikimedia.org/wiki/File:Nintendo-Super-NES-Controller.jpg),
+  Evan-Amos, public domain — shape reference only) plus the
+  Xbox render as style reference. The render keeps the SNES
+  wordmark and button labels.
+- `xbox360.png`: AI-generated render, front-top view, magenta
+  fringe under the inner grip cleaned afterwards. Exact
+  model/tool, prompt and reference photo: not recorded.
+- `gba.png`: AI-generated render keyed from an earlier render,
+  no bezel wordmark. Exact model/tool, prompt and reference:
+  not recorded.
+- The depicted hardware resembles real products and
+  carries/mimics makers' brand marks (SNES wordmark, Xbox
+  logo), which remain trademarks of their respective owners.
 
 There are no separate console photographs in the repository; the
-SVG family above is the only hardware art. The earlier AI-generated
-controller renders (`client/src/controllers/*.png`, which carried
-maker wordmarks) were removed in #182.
+controller renders above are the only hardware images.
 
 ## App icon — `client/src-tauri/icons/icon.ico`
 
