@@ -378,8 +378,9 @@ test("Downloads screen is wired: Y opens, R only refreshes, actions ride the mov
   assert.ok(js.includes("void openDownloads();"), "pad Y opens Downloads");
   assert.ok(!/buttons, 3\)[^\n]*\n\s*refreshGames\(\)/.test(js), "pad Y no longer refreshes");
   assert.ok(js.includes('event.key === "r" || event.key === "R"'), "keyboard R still refreshes");
-  // The launch view stays modal over Downloads too.
-  assert.ok(js.includes("RetroNav.settingsBlockedByLaunch(!launchViewEl.hidden)") && js.includes("void openDownloads();"), "openDownloads guards on the launch view");
+  // Downloads stays reachable while Play is preparing/downloading (#175).
+  const openDl = js.slice(js.indexOf("async function openDownloads()"), js.indexOf("function closeDownloads()"));
+  assert.ok(!openDl.includes("playing") && !openDl.includes("settingsBlockedByLaunch"), "openDownloads is not blocked by the launch view");
 });
 
 test("game options sheet (X): rows, gated remove, saves and restore (#105, #79 slice 6)", () => {

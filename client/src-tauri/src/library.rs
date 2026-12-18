@@ -101,11 +101,11 @@ pub async fn list_games(cfg: &ClientConfig, system: Option<&str>) -> Result<Vec<
     if let Some(system) = system.filter(|s| !s.is_empty()) {
         request = request.query(&[("system", system)]);
     }
-    // Per-machine visibility (issue #7 slice 1): present this
-    // install's existing machine id so the server can apply
-    // the admin's stored system selection for it. No id yet
-    // (saves mint one lazily) = no header = allow-all, exactly
-    // as before this slice.
+    // Per-machine visibility (issue #7 slice 1) and machine
+    // registration in the admin panel (issue #178): present this
+    // install's machine id when set. The app mints and persists one
+    // at pairing or on the first library load; direct callers with
+    // no id still send no header = allow-all, as before this slice.
     if !cfg.machine_id.trim().is_empty() {
         request = request.header("x-machine-id", &cfg.machine_id);
     }

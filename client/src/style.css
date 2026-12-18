@@ -932,6 +932,31 @@ body {
   color: var(--ink-2);
 }
 
+/* Download progress and Cancel in the launch view (issue #175). */
+.launch-progress-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 18);
+  margin: calc(var(--u) * 24) 0;
+  max-width: calc(var(--u) * 900);
+}
+.launch-progress-row[hidden] { display: none; }
+#launch-progress {
+  flex: 1;
+  height: calc(var(--u) * 16);
+  accent-color: #ffffff;
+}
+#launch-progress-pct {
+  flex: none;
+  min-width: calc(var(--u) * 96);
+  font-size: calc(var(--u) * 30);
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  text-align: right;
+}
+#launch-cancel { margin-top: calc(var(--u) * 24); }
+#launch-cancel[hidden] { display: none; }
+
 .launch-fail-icon {
   width: calc(var(--u) * 72);
   height: calc(var(--u) * 72);
