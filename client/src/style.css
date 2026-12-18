@@ -599,39 +599,45 @@ body {
   pointer-events: none;
 }
 
-/* Original system art family (#182): one shared frame for every SVG,
-   the illustration sits on the same line above the floor. */
-.stage-art {
-  position: absolute;
-  left: 50%;
-  bottom: calc(var(--u) * 26);
-  width: calc(var(--u) * 650);
-  margin-left: calc(var(--u) * -325);
-}
+/* Swapping the picture for a licensed photo: same box, same floor. */
 .stage-item img {
-  display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: contain;
+  object-position: 50% 100%;
   user-select: none;
   -webkit-user-drag: none;
 }
 
-/* No shipped art for an unknown system: a neutral plate with the
-   initials, same language as the console family. */
+/* The visible edge sits just above the floor for every controller. */
+.stage-photo {
+  position: absolute;
+  left: calc(50% + var(--u) * var(--photo-left));
+  bottom: calc(var(--u) * var(--photo-bottom));
+  width: calc(var(--u) * var(--photo-width));
+}
+.stage-photo img {
+  position: static;
+  display: block;
+  height: auto;
+}
+
+/* No shipped controller art for this system: the mirrored initials,
+   typeset like a game tile without a cover. */
 .stage-fallback {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--u) * 42);
-  margin-left: calc(var(--u) * -260);
+  bottom: calc(var(--u) * 40);
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   justify-content: center;
-  width: calc(var(--u) * 520);
-  height: calc(var(--u) * 360);
-  box-sizing: border-box;
-  border-radius: calc(var(--u) * 30);
-  border: 1px solid #5d6575;
-  background: #20252f;
+  width: calc(var(--u) * 420);
+  height: calc(var(--u) * 300);
+  border-radius: calc(var(--u) * 24);
+  background: var(--stage-fallback-color, #3b5fa8);
   color: #fff;
   font-size: calc(var(--u) * 120);
   font-weight: 700;
@@ -664,7 +670,8 @@ body {
   to { transform: scaleX(0.94); opacity: 0.78; }
 }
 
-.stage-item.focused .stage-art {
+.stage-item.focused > img,
+.stage-item.focused .stage-photo {
   animation: hero-float 4.8s ease-in-out infinite alternate;
 }
 
@@ -1210,7 +1217,7 @@ body {
   #job.waiting #job-bar span,
   #job.checking #job-bar span,
   .stage-item.focused > img,
-  .stage-item.focused .stage-art,
+  .stage-item.focused .stage-photo,
   .stage-item.focused::after {
     animation: none;
   }

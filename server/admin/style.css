@@ -85,7 +85,7 @@ h1[tabindex="-1"]:focus, h1[tabindex="-1"]:focus-visible { outline: none; }
 .stats { display: flex; gap: 32px; margin-top: 18px; flex-wrap: wrap; }
 .stat b { display: block; font-size: 28px; line-height: 1.15; font-weight: 800; }
 .stat span { font-size: 13px; letter-spacing: .07em; text-transform: uppercase; color: var(--ink3); font-weight: 600; }
-.tile { box-sizing: border-box; border-radius: 12px; border: 2px solid #5d6575; display: inline-grid; place-items: center; font-weight: 800; background: #20252f; color: var(--ink); flex: none; }
+.tile { border-radius: 8px; display: inline-grid; place-items: center; font-weight: 800; background: hsl(var(--h, 170) 30% 28%); color: var(--ink); flex: none; }
 
 /* ---------- tabs ---------- */
 .tabs { display: flex; border-bottom: 1px solid var(--line); gap: 2px; flex-wrap: wrap; }

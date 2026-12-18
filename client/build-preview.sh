@@ -11,9 +11,9 @@ cd "$(dirname "$0")"
 rm -rf preview-dist
 mkdir preview-dist
 cp src/*.html src/*.js src/*.css preview-dist/
-# Shipped system art family (also in the app bundle, from 'self').
-mkdir preview-dist/systems
-cp src/systems/*.svg preview-dist/systems/
+# Shipped controller cutouts (also in the app bundle, from 'self').
+mkdir preview-dist/controllers
+cp src/controllers/*.png preview-dist/controllers/
 # Shipped room-music tracks (also in the app bundle, from 'self').
 mkdir preview-dist/audio
 cp src/audio/*.ogg src/audio/LICENSES.txt src/audio/manifest.json preview-dist/audio/

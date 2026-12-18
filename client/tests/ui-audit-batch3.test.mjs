@@ -1,4 +1,4 @@
-// UI/UX audit batch 3 (issues #182, #183).
+// UI/UX audit batch 3 (issue #183) and restored controller art (#191).
 // Run: node --test client/tests/ui-audit-batch3.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,54 +21,48 @@ const adminApp = readFileSync(join(repo, "server", "admin", "app.js"), "utf8");
 const adminCss = readFileSync(join(repo, "server", "admin", "style.css"), "utf8");
 const adminRs = readFileSync(join(repo, "server", "src", "admin.rs"), "utf8");
 const mainRs = readFileSync(join(repo, "server", "src", "main.rs"), "utf8");
+const artSources = readFileSync(join(repo, "ART-SOURCES.md"), "utf8");
 
-const SYSTEMS = ["xbox360", "snes", "gba", "gb", "gbc", "nds", "psp"];
-
-test("#182 one original SVG system art family ships locally for all seven systems", () => {
-  assert.ok(!existsSync(join(src, "controllers")), "old controller photo folder is gone");
-  assert.ok(!js.includes("CONTROLLERS") && !js.includes("controllers/"), "client no longer references photo cutouts");
-  assert.ok(!js.includes("stage-photo") && !css.includes("stage-photo"), "photo placement CSS is gone");
-  assert.ok(!css.includes("--stage-fallback-color"), "colour-per-system letter tile styling is gone");
-  const art = js.slice(js.indexOf("const SYSTEM_ART = {"), js.indexOf("function stageFallback"));
-  for (const id of SYSTEMS) {
-    const file = join(src, "systems", `${id}.svg`);
-    assert.ok(existsSync(file), `client/src/systems/${id}.svg ships locally`);
-    const svg = readFileSync(file, "utf8");
-    assert.ok(svg.includes('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 400">'), `${id}: family viewBox`);
-    // One shared flat palette: light shell, mid shade, dark detail, glass ink.
-    for (const token of ["#eef1f5", "#c9d1db", "#9aa5b4", "#2d3340"]) {
-      assert.ok(svg.includes(token), `${id}: uses shared palette token ${token}`);
-    }
-    assert.ok(!/<script|<image|<text|xlink:href|href=|url\(/i.test(svg), `${id}: static original drawing, no scripts, text or external refs`);
-    assert.ok(!/Nintendo|Xbox|PlayStation|Sony|Microsoft|SEGA/i.test(svg), `${id}: no maker names or brand marks`);
-    assert.ok(art.includes(`${id}: "systems/${id}.svg"`), `client maps ${id} to its SVG`);
+test("#191 original controller renders and typeset fallbacks are restored; SVG family is gone", () => {
+  const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  for (const id of ["xbox360", "snes", "gba"]) {
+    const file = join(src, "controllers", `${id}.png`);
+    assert.ok(existsSync(file), `client/src/controllers/${id}.png is restored`);
+    const bytes = readFileSync(file);
+    assert.deepEqual([...bytes.subarray(0, 8)], pngSignature, `${id}.png is a PNG`);
   }
-  assert.ok(js.includes("const artSrc = SYSTEM_ART[sys.id];"), "stage uses the shared art map");
-  assert.ok(js.includes('art.className = "stage-art";'), "stage wraps the SVG in one uniform frame");
-  assert.ok(css.includes(".stage-art {") && css.includes("width: calc(var(--u) * 650);"), "uniform stage art frame");
-  assert.ok(js.includes('span.className = "stage-fallback";') && !js.includes("stage-fallback-color"), "unknown systems get a neutral fallback");
-  assert.ok(css.includes("background: #20252f;") && css.includes("border: 1px solid #5d6575;"), "fallback plate matches the neutral family");
-  assert.ok(preview.includes("cp src/systems/*.svg preview-dist/systems/"), "preview build ships the SVG family");
-  assert.ok(!preview.includes("controllers"), "preview build no longer copies controller photos");
-
-  // Admin reuses the very same files through the embedded SVG endpoint.
-  assert.ok(
-    adminApp.includes("const SYSTEM_ART = { xbox360: true, snes: true, gba: true, gb: true, gbc: true, nds: true, psp: true };"),
-    "admin lists the same seven systems",
-  );
-  assert.ok(adminApp.includes("src=\"/admin/assets/' + esc(system.id) + '.svg\""), "admin cards request the shared SVG endpoint");
-  assert.ok(adminApp.includes("function artHTML(system) {"), "admin has one art renderer for home cards and platform headers");
-  assert.ok(adminApp.includes('tilesHTML(rows)') && adminApp.includes('artHTML(s)'), "home cards use the family");
-  assert.ok(adminApp.includes("pPlatform(p[1])") && adminApp.includes('class="phead"><div class="pimg">\' + artHTML(s)'), "platform header uses the family");
-  assert.ok(!adminApp.includes("SYSTEM_PHOTOS") && !adminApp.includes("hasPhoto") && !adminApp.includes("controllers/"), "admin drops photos and the photo flag");
-  assert.ok(!adminCss.includes("hsl(var(--h, 170) 30% 28%)"), "fallback tile is neutral, not a coloured letter square");
-  for (const id of SYSTEMS) {
-    assert.ok(adminRs.includes(`include_str!("../../client/src/systems/${id}.svg")`), `admin embeds the client SVG for ${id}`);
+  assert.ok(!existsSync(join(src, "systems")), "flat SVG system family folder is gone");
+  assert.ok(!js.includes("SYSTEM_ART") && !js.includes("systems/"), "client no longer references the SVG family");
+  assert.ok(!js.includes("stage-art") && !css.includes("stage-art"), "uniform SVG stage frame is gone");
+  const controllers = js.slice(js.indexOf("const CONTROLLERS = {"), js.indexOf("function stageFallback"));
+  for (const id of ["xbox360", "snes", "gba"]) {
+    assert.ok(controllers.includes(`controllers/${id}.png`), `${id} controller render is mapped`);
   }
-  assert.ok(!adminRs.includes("controllers/") && !adminRs.includes("include_bytes!"), "no controller photos remain in the server");
-  assert.ok(adminRs.includes("HeaderValue::from_static(\"image/svg+xml\")"), "SVG endpoint says image/svg+xml");
-  assert.ok(mainRs.includes('for system in ["xbox360", "snes", "gba", "gb", "gbc", "nds", "psp"]'), "server test covers the seven SVGs");
-  assert.ok(!mainRs.includes("/admin/assets/{system}.png") || !adminRs.includes("strip_suffix(\".png\")"), "PNG asset route is gone");
+  for (const id of ["gb", "gbc", "nds", "psp"]) {
+    assert.ok(!controllers.includes(`controllers/${id}.png`), `${id} keeps the typeset fallback`);
+  }
+  assert.ok(js.includes('photo.className = "stage-photo";'), "client uses the original stage-photo wrapper");
+  assert.ok(js.includes('span.style.setProperty("--stage-fallback-color", info.color);'), "fallback keeps the per-system colour tile");
+  assert.ok(css.includes(".stage-photo {") && css.includes("--stage-fallback-color"), "original controller placement and fallback CSS restored");
+  assert.ok(preview.includes("cp src/controllers/*.png preview-dist/controllers/"), "preview build ships the controller renders again");
+  assert.ok(!preview.includes("systems") && !preview.includes(".svg"), "preview no longer ships SVGs");
+
+  // Admin uses the same PNG renders and keeps typeset tiles for the other four systems.
+  assert.ok(adminApp.includes("const SYSTEM_PHOTOS = { xbox360: true, snes: true, gba: true };"), "admin photo ids are the shipped three");
+  assert.ok(adminApp.includes("hasOwnProperty.call(SYSTEM_PHOTOS, id)"), "admin hasPhoto reads SYSTEM_PHOTOS");
+  assert.ok(adminApp.includes("src=\"/admin/assets/' + esc(s.id) + '.png\""), "admin cards request the PNG endpoint");
+  assert.ok(!adminApp.includes("SYSTEM_ART") && !adminApp.includes("artHTML") && !adminApp.includes(".svg"), "admin SVG family code is gone");
+  assert.ok(adminCss.includes("background: hsl(var(--h, 170) 30% 28%);"), "admin fallback tile keeps its system hue");
+  for (const id of ["xbox360", "snes", "gba"]) {
+    assert.ok(adminRs.includes(`include_bytes!("../../client/src/controllers/${id}.png")`), `server embeds the ${id} controller PNG`);
+  }
+  assert.ok(adminRs.includes("strip_suffix(\".png\")") && adminRs.includes("HeaderValue::from_static(\"image/png\")"), "admin asset route serves PNG");
+  assert.ok(!adminRs.includes("client/src/systems") && !adminRs.includes("image/svg+xml") && !adminRs.includes(".svg"), "server SVG route is gone");
+  assert.ok(mainRs.includes('for system in ["xbox360", "snes", "gba"]'), "server test covers the three PNG renders");
+  assert.ok(mainRs.includes('let uri = format!("/admin/assets/{system}.png");'), "server test requests the PNG route");
+  assert.ok(!mainRs.includes("/admin/assets/{system}.svg") && !mainRs.includes("nes.svg"), "server test no longer checks SVG assets");
+  assert.ok(artSources.includes("## Controller renders") && artSources.includes("`xbox360.png`, `snes.png`, `gba.png`"), "ART-SOURCES describes the original renders");
+  assert.ok(!artSources.includes("System art family") && !artSources.includes("client/src/systems"), "ART-SOURCES no longer describes the SVG family");
 });
 
 test("#183 Settings use one neutral room palette for every category and pairing", () => {

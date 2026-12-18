@@ -1389,24 +1389,19 @@ function lastPlayedSystem() {
   return RetroNav.lastPlayedSystemIndex(systems, playedAt);
 }
 
-// Original system art family shipped with the client and shared with
-// the web admin (#182): client/src/systems/<id>.svg, from 'self' only.
-// One flat illustration style and palette covers every system; the
-// admin embeds the same files at /admin/assets/<id>.svg. Unknown
-// systems fall back to a neutral typeset plate.
-const SYSTEM_ART = {
-  xbox360: "systems/xbox360.svg",
-  snes: "systems/snes.svg",
-  gba: "systems/gba.svg",
-  gb: "systems/gb.svg",
-  gbc: "systems/gbc.svg",
-  nds: "systems/nds.svg",
-  psp: "systems/psp.svg",
+// Controller cutouts shipped with the client, from 'self' only
+// (client/src/controllers/). Systems without one fall back to a
+// typeset tile. Metrics are the preview placements (design px).
+const CONTROLLERS = {
+  xbox360: { src: "controllers/xbox360.png", width: 775, left: -387.5, bottom: 6.08, shadowHalf: 319, lift: 0.08 },
+  snes: { src: "controllers/snes.png", width: 798.36, left: -399.18, bottom: 36.12, shadowHalf: 319, lift: 42.38 },
+  gba: { src: "controllers/gba.png", width: 796.78, left: -398.12, bottom: 18.3, shadowHalf: 319, lift: 23.45 },
 };
 function stageFallback(info) {
   const span = document.createElement("span");
   span.className = "stage-fallback";
   span.textContent = RetroNav.initials(info.name);
+  span.style.setProperty("--stage-fallback-color", info.color);
   return span;
 }
 
@@ -1421,26 +1416,29 @@ function renderSystems() {
     item.className = "stage-item";
     item.setAttribute("role", "option");
     item.setAttribute("aria-label", info.name + ", " + countText(sys.games.length));
-    const artSrc = SYSTEM_ART[sys.id];
+    const img = document.createElement("img");
+    img.alt = "";
+    img.draggable = false;
+    const controller = CONTROLLERS[sys.id];
     let artwork;
-    if (artSrc) {
-      const img = document.createElement("img");
-      img.alt = "";
-      img.draggable = false;
-      // One uniform frame size for every system: the SVG carries its
-      // own flat illustration, so nothing needs per-system photo
-      // placement metrics.
-      const art = document.createElement("span");
-      art.className = "stage-art";
-      art.append(img);
-      artwork = art;
+    if (controller) {
+      // The wrapper holds the original transparent PNG without distorting it.
+      const photo = document.createElement("span");
+      photo.className = "stage-photo";
+      photo.style.setProperty("--photo-left", controller.left);
+      photo.style.setProperty("--photo-bottom", controller.bottom);
+      photo.style.setProperty("--photo-width", controller.width);
+      item.style.setProperty("--shadow-half", controller.shadowHalf);
+      item.style.setProperty("--lift", controller.lift);
+      photo.append(img);
+      artwork = photo;
       img.addEventListener("error", () => {
-        const fallback = stageFallback(info);
-        art.replaceWith(fallback);
-        artwork = fallback;
+        artwork.replaceWith(stageFallback(info));
+        artwork = photo;
       }, { once: true });
-      img.src = artSrc;
+      img.src = controller.src;
     } else {
+      // No shipped cutout for this system: typeset fallback.
       artwork = stageFallback(info);
     }
     const progress = document.createElement("div");

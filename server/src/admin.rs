@@ -23,17 +23,13 @@ const LOGIN_HTML: &str = include_str!("../admin/login.html");
 const SETUP_HTML: &str = include_str!("../admin/setup.html");
 const AUTH_JS: &str = include_str!("../admin/auth.js");
 
-// The original system art family the Windows client ships
-// (client/src/systems/*.svg; see ART-SOURCES.md at the repository
-// root). Both the client stage and the admin cards use these same
-// files; unknown systems render a neutral typeset tile.
-const XBOX360_SVG: &str = include_str!("../../client/src/systems/xbox360.svg");
-const SNES_SVG: &str = include_str!("../../client/src/systems/snes.svg");
-const GBA_SVG: &str = include_str!("../../client/src/systems/gba.svg");
-const GB_SVG: &str = include_str!("../../client/src/systems/gb.svg");
-const GBC_SVG: &str = include_str!("../../client/src/systems/gbc.svg");
-const NDS_SVG: &str = include_str!("../../client/src/systems/nds.svg");
-const PSP_SVG: &str = include_str!("../../client/src/systems/psp.svg");
+// The same controller photos the Windows client ships
+// (client/src/controllers/, Evan-Amos public-domain cutouts; see
+// ART-SOURCES.md at the repository root). Systems without a file
+// here render a letter tile instead (see admin/app.js).
+const XBOX360_PNG: &[u8] = include_bytes!("../../client/src/controllers/xbox360.png");
+const SNES_PNG: &[u8] = include_bytes!("../../client/src/controllers/snes.png");
+const GBA_PNG: &[u8] = include_bytes!("../../client/src/controllers/gba.png");
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
 img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; \
@@ -140,27 +136,20 @@ pub async fn app_js() -> Response<Body> {
     )
 }
 
-/// System art by system id (`/admin/assets/{system}.svg`).
-/// Only ids with a shipped SVG answer; everything else is 404,
+/// Platform photo by system id (`/admin/assets/{system}.png`).
+/// Only ids with a shipped photo answer; everything else is 404,
 /// never a path lookup.
 pub async fn asset(Path(system): Path<String>) -> Response<Body> {
-    let id = system.strip_suffix(".svg").unwrap_or(system.as_str());
-    let svg = match id {
-        "xbox360" => XBOX360_SVG,
-        "snes" => SNES_SVG,
-        "gba" => GBA_SVG,
-        "gb" => GB_SVG,
-        "gbc" => GBC_SVG,
-        "nds" => NDS_SVG,
-        "psp" => PSP_SVG,
+    let id = system.strip_suffix(".png").unwrap_or(system.as_str());
+    let bytes: &[u8] = match id {
+        "xbox360" => XBOX360_PNG,
+        "snes" => SNES_PNG,
+        "gba" => GBA_PNG,
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    let mut response = Body::from(svg).into_response();
+    let mut response = Body::from(bytes).into_response();
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("image/svg+xml"),
-    );
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
