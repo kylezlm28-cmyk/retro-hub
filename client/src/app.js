@@ -442,6 +442,7 @@ let downloadedUpdate = null;
 let installConfirmOpen = false;
 let installConfirmBusy = false;
 let updateDownloadInFlight = false;
+let lastUpdateProgress = null;
 let lastUpdateStatus = null;
 const noticeIconEl = document.getElementById("notice-icon");
 const launchViewEl = document.getElementById("launch-view");
@@ -1162,10 +1163,37 @@ function paintMenuChrome() {
   paintLanguageRow();
 }
 
+// Re-renders the update pane in the active language after a language
+// switch without losing its state: a live download keeps its progress
+// bar/value and last byte counts, and a verified download keeps its
+// path row visible (#185 review).
+function repaintUpdateStatus() {
+  if (!lastUpdateStatus) return;
+  if (updateDownloadInFlight) {
+    updateDetailEl.hidden = false;
+    updateDetailEl.textContent = lastUpdateProgress
+      ? t("update.downloadingProgress", {
+          done: formatSize(lastUpdateProgress.downloadedBytes),
+          total: lastUpdateProgress.totalBytes > 0
+            ? t("update.of", { total: formatSize(lastUpdateProgress.totalBytes) })
+            : "",
+        })
+      : t("update.downloading");
+    return;
+  }
+  renderUpdateStatus(lastUpdateStatus);
+  if (downloadedUpdate && !updateInstallBtn.hidden) {
+    updateDetailEl.textContent = t("update.downloadedDetail", { path: downloadedUpdate.path });
+    updateDetailEl.hidden = false;
+    updateProgressEl.value = 100;
+    updateProgressEl.hidden = false;
+  }
+}
+
 // Applies the current language to the whole page plus every dynamic
 // label the open state owns (server indicator, Settings chrome, back
 // label, pairing card states, notices, open sheets). Called at boot
-// and whenever Settings > Profile > Language changes the language.
+// and whenever Settings > About > Language changes the language.
 function applyLanguage() {
   if (window.RetroI18n) RetroI18n.apply(document);
   if (serverStatusEl) setServerState(serverStatusEl.dataset.state || "checking");
@@ -1202,12 +1230,7 @@ function applyLanguage() {
       });
     }
   }
-  if (lastUpdateStatus) {
-    renderUpdateStatus(lastUpdateStatus);
-    if (downloadedUpdate && !updateDownloadInFlight && !updateInstallBtn.hidden) {
-      updateDetailEl.textContent = t("update.downloadedDetail", { path: downloadedUpdate.path });
-    }
-  }
+  repaintUpdateStatus();
 }
 
 function setAppLanguage(lang) {
@@ -4025,6 +4048,7 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
   updateInstallBtn.hidden = true;
   updateProgressEl.hidden = false;
   updateProgressEl.value = 0;
+  lastUpdateProgress = null;
   updateDetailEl.hidden = false;
   updateDetailEl.textContent = t("update.downloading");
   updateBtn.dataset.state = "busy";
@@ -4044,6 +4068,7 @@ updateDownloadBtn.addEventListener("click", () => runMenuAction(updateDownloadBt
     throw e;
   } finally {
     updateDownloadInFlight = false;
+    lastUpdateProgress = null;
   }
   downloadedUpdate = result;
   updateBtn.dataset.state = "done";
@@ -5125,6 +5150,7 @@ if (listen) {
 
   listen("update-progress", (event) => {
     const p = event.payload;
+    lastUpdateProgress = p;
     // The total comes from the release feed: clamp so a lying or
     // missing total can never produce a nonsense bar (#74 review).
     const rawPct = p.totalBytes > 0 ? Math.round((100 * p.downloadedBytes) / p.totalBytes) : 0;
