@@ -8,17 +8,27 @@
 </head>
 <body>
 <main class="auth-page">
-  <h1 data-i18n="auth.heading">Retro Hub Admin</h1>
-  <p class="auth-hint" data-i18n="auth.loginHint">Sign in with your admin username and password for this server.</p>
-  <form id="login-form" class="auth-form" autocomplete="off">
-    <label for="login-username" data-i18n="auth.username">Username</label>
-    <input id="login-username" type="text" autocomplete="username" maxlength="64" required>
-    <label for="login-password" data-i18n="auth.password">Password</label>
-    <input id="login-password" type="password" autocomplete="current-password" required>
-    <button type="submit" data-i18n="auth.signIn">Sign in</button>
-    <p class="auth-error" id="auth-error" role="alert" hidden></p>
-  </form>
-  <p class="auth-hint"><span data-i18n="auth.noAccountYet">No admin account yet?</span> <a href="/admin/setup" data-i18n="auth.registerNow">Create the admin account</a>.</p>
+  <header class="auth-bar">
+    <span class="brand auth-brand"><span>Retro Hub</span><em>Admin</em></span>
+    <div class="langseg" role="group" aria-label="Language" data-i18n-aria-label="nav.language">
+      <button type="button" data-set-lang="en" aria-pressed="false" lang="en">EN</button>
+      <button type="button" data-set-lang="pt-BR" aria-pressed="false" lang="pt-BR">PT</button>
+    </div>
+  </header>
+  <section class="auth-card">
+    <h1 data-i18n="auth.loginHeading">Sign in to your server</h1>
+    <p class="auth-hint" data-i18n="auth.loginHint">Sign in with your admin username and password for this server.</p>
+    <p class="auth-notice" id="auth-notice" role="status" hidden></p>
+    <form id="login-form" class="auth-form" autocomplete="off" novalidate>
+      <label for="login-username" data-i18n="auth.username">Username</label>
+      <input id="login-username" type="text" autocomplete="username" maxlength="64" required>
+      <label for="login-password" data-i18n="auth.password">Password</label>
+      <input id="login-password" type="password" autocomplete="current-password" required>
+      <button type="submit" data-i18n="auth.signIn">Sign in</button>
+      <p class="auth-error" id="auth-error" role="alert" hidden></p>
+    </form>
+    <p class="auth-hint auth-alt" id="register-hint"><span data-i18n="auth.noAccountYet">No admin account yet?</span> <a href="/admin/setup" data-i18n="auth.registerNow">Create the admin account</a>.</p>
+  </section>
 </main>
 <script src="/admin/i18n.js" defer></script>
 <script src="/admin/auth.js" defer></script>

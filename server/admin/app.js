@@ -17,11 +17,9 @@ function langOverride() {
   if (q.get("lang")) return q.get("lang");
   return new URLSearchParams(location.search).get("lang");
 }
-const LANG = I18n.pickLanguage(
-  navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language],
-  langOverride(),
-);
-const { t } = I18n.createTranslator(LANG);
+const BROWSER_LANGS = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+let LANG = I18n.pickLanguage(BROWSER_LANGS, langOverride() || (I18n.readStoredLang ? I18n.readStoredLang() : "") || undefined);
+let t = I18n.createTranslator(LANG).t;
 document.documentElement.lang = LANG;
 
 const P = {
@@ -127,6 +125,12 @@ const sysById = () => Object.fromEntries(SYSTEMS.map((s) => [s.id, s]));
 const gamesOf = (sid) => GAMES.filter((g) => g.system_id === sid);
 const summaries = () => Logic.summarizeSystems(SYSTEMS, GAMES);
 
+function langSwitchHTML() {
+  return '<div class="langseg" role="group" aria-label="' + esc(t("nav.language")) + '">' +
+    [["en", "EN"], ["pt-BR", "PT"]].map(([code, label]) =>
+      '<button type="button" data-set-lang="' + code + '" aria-pressed="' + (LANG === code) + '" lang="' + code + '">' + label + "</button>",
+    ).join("") + "</div>";
+}
 function topbar(active) {
   const link = (href, key, icon) =>
     '<a href="' + href + '"' + (active === key ? ' aria-current="page"' : "") + ">" + ico(icon) + esc(t("nav." + key)) + "</a>";
@@ -135,7 +139,8 @@ function topbar(active) {
     link("#/home", "home", "home") + link("#/platforms", "platforms", "grid") +
     link("#/search", "search", "search") + link("#/sources", "sources", "db") +
     link("#/machines", "machines", "gamepad") +
-    '</nav><button type="button" id="logout-btn" class="logoutbtn">' + esc(t("nav.logout")) + "</button></header>";
+    '</nav><div class="topacts">' + langSwitchHTML() +
+    '<button type="button" id="logout-btn" class="logoutbtn">' + esc(t("nav.logout")) + "</button></div></header>";
 }
 
 // Cache-bust for cover images after an apply/remove (issue #7):
@@ -262,17 +267,7 @@ function pPlatforms() {
     '<div class="ptiles" id="ptiles" data-nav>' + tilesHTML(rows) + "</div></main>";
 }
 
-function settingsBody(s, all) {
-  // Read-only by design (issue #84 scope A2): only facts the
-  // server already reports, no controls that write anywhere.
-  return '<div class="col1080"><p class="hint settings-note">' + esc(t("platform.settingsHint")) + '</p><div class="kv flat">' +
-    kvRow("game.platform", esc(s.name)) +
-    kvRow("platform.games", esc(all.length)) +
-    kvRow("platform.onDisk", esc(I18n.formatSize(Logic.totalBytes(all), LANG))) +
-    "</div></div>";
-}
-
-function pPlatform(id, tab) {
+function pPlatform(id) {
   const s = sysById()[id];
   if (!s) return pNotFound();
   const m = metaOf(s);
@@ -282,19 +277,13 @@ function pPlatform(id, tab) {
   const img = hasPhoto(s.id)
     ? '<img alt="" src="/admin/assets/' + esc(s.id) + '.png">'
     : '<span class="tile' + hueClass(s) + '">' + esc(m.short.slice(0, 4)) + "</span>";
-  const showRail = tab !== "settings" && S.view === "grid" && S.sort === "name" && list.length > 0;
-  const tabs = tabstrip([
-    { href: "#/platform/" + esc(s.id), label: t("platform.library"), current: tab !== "settings" },
-    { href: "#/platform/" + esc(s.id) + "/settings", label: t("platform.settings"), current: tab === "settings" },
-  ], t("platform.library"));
-  const body = tab === "settings"
-    ? settingsBody(s, all)
-    : toolbar({ id: "pf", ph: "platform.filterPlaceholder", label: "platform.filterLabel", val: S.pfq }) +
-      '<div id="results">' + resultsHTML(list) + "</div>";
+  const showRail = S.view === "grid" && S.sort === "name" && list.length > 0;
+  const body = toolbar({ id: "pf", ph: "platform.filterPlaceholder", label: "platform.filterLabel", val: S.pfq }) +
+    '<div id="results">' + resultsHTML(list) + "</div>";
   return '<main class="page"><div class="phead"><div class="pimg">' + img + "</div><div><h1>" + esc(s.name) + "</h1>" +
     '<div class="stats"><div class="stat"><b>' + all.length + "</b><span>" + esc(t("platform.games")) + "</span></div>" +
     '<div class="stat"><b>' + esc(I18n.formatSize(Logic.totalBytes(all), LANG)) + "</b><span>" + esc(t("platform.onDisk")) + "</span></div></div></div></div>" +
-    tabs + '<div data-panel tabindex="-1">' + body + "</div>" +
+    '<div data-panel tabindex="-1">' + body + "</div>" +
     (showRail ? railHTML(list) : "") + "</main>";
 }
 
@@ -409,8 +398,14 @@ function coverControlsHTML(game) {
   if (!cov) return '<p class="hint">' + esc(t("cover.failed")) + "</p>";
   return (cov.manual ? '<p class="hint">' + chipText(t("cover.manualNow")) + "</p>" : "") +
     '<p class="hint">' + esc(t("cover.hint")) + "</p>" +
+    // #180: a hidden native input plus a localized button/filename
+    // keeps the browser's own (OS-language) file-picker text off the page.
+    '<div class="cover-file-row">' +
+    '<input type="file" id="cover-file" hidden accept="image/png,image/jpeg,image/webp">' +
+    '<button type="button" class="btn" id="cover-choose">' + esc(t("cover.choose")) + "</button>" +
+    '<span class="cover-filename" id="cover-file-name">' + esc(t("cover.noFileChosen")) + "</span>" +
+    "</div>" +
     '<div class="cover-apply-row">' +
-    '<input type="file" id="cover-file" accept="image/png,image/jpeg,image/webp">' +
     '<button type="button" class="btn pri" id="cover-apply" data-game-id="' + game.id + '">' + esc(t("cover.apply")) + "</button>" +
     '<button type="button" class="btn" id="cover-remove" data-game-id="' + game.id + '"' + (cov.manual ? "" : " disabled") + ">" + esc(t("cover.remove")) + "</button>" +
     "</div>";
@@ -423,25 +418,31 @@ function overrideEditHTML(game) {
   }
   if (!ov) return '<p class="hint">' + esc(t("meta.saveFailed")) + "</p>";
   const eff = ov.effective || {};
-  const field = (labelKey, id, value, inputmode) =>
-    '<label class="meta-edit-field"><span>' + esc(t(labelKey)) + "</span>" +
+  const field = (labelKey, id, value, extra) =>
+    '<label class="meta-edit-field' + (extra ? " " + extra : "") + '"><span>' + esc(t(labelKey)) + "</span>" +
     '<span class="field"><input id="' + id + '" type="text"' +
-    (inputmode ? ' inputmode="' + inputmode + '"' : "") +
+    (id === "meta-edit-year" ? ' inputmode="numeric"' : "") +
     ' value="' + esc(value == null ? "" : String(value)) + '"></span></label>';
   const edited = !!ov.override;
+  // #179: the save/restore bar sits at the top of the edit block so
+  // the main action is visible on the first screen at 720p.
   return '<div class="meta-edit">' +
-    (edited ? '<p class="hint">' + chipText(t("meta.editedManual")) + "</p>" : "") +
-    field("meta.fTitle", "meta-edit-title", eff.title) +
-    field("meta.fGenre", "meta-edit-genre", eff.genre) +
-    field("meta.fYear", "meta-edit-year", eff.year, "numeric") +
-    field("meta.fDeveloper", "meta-edit-developer", eff.developer) +
-    '<label class="meta-edit-field"><span>' + esc(t("meta.fDescription")) + "</span>" +
-    '<textarea id="meta-edit-description">' + esc(eff.description || "") + "</textarea></label>" +
-    '<p class="hint">' + esc(t("meta.editHint")) + "</p>" +
+    '<div class="meta-edit-bar">' +
+    (edited ? chipText(t("meta.editedManual")) : "<span></span>") +
     '<div class="meta-edit-actions">' +
     '<button type="button" class="btn pri" id="meta-edit-save" data-game-id="' + game.id + '">' + esc(t("meta.saveDetails")) + "</button>" +
     '<button type="button" class="btn" id="meta-edit-restore" data-game-id="' + game.id + '"' + (edited ? "" : " disabled") + ">" + esc(t("meta.restoreOriginal")) + "</button>" +
-    "</div></div>";
+    "</div></div>" +
+    '<div class="meta-edit-grid">' +
+    field("meta.fTitle", "meta-edit-title", eff.title, "span2") +
+    field("meta.fGenre", "meta-edit-genre", eff.genre) +
+    field("meta.fYear", "meta-edit-year", eff.year) +
+    field("meta.fDeveloper", "meta-edit-developer", eff.developer, "span2") +
+    '<label class="meta-edit-field span2"><span>' + esc(t("meta.fDescription")) + "</span>" +
+    '<textarea id="meta-edit-description">' + esc(eff.description || "") + "</textarea></label>" +
+    "</div>" +
+    '<p class="hint meta-edit-hint">' + esc(t("meta.editHint")) + "</p>" +
+    "</div>";
 }
 
 function kvRow(labelKey, valueHTML) {
@@ -491,6 +492,29 @@ function overviewBody(game, detail) {
   return '<div class="ov">' + desc + art + '<div class="kv">' + rows.join("") + "</div>" + media + "</div>";
 }
 
+// Read-only file facts, hashes and verification: shown on the Files
+// tab only (#179), never duplicated at the top of Metadata.
+function fileInfoSections(game, detail) {
+  const fileName = baseName(game.rel_path);
+  const src = game.metadata_source || "";
+  const verification = detail && detail.verification ? detail.verification : null;
+  return "<section><h2>" + esc(t("meta.fileInfo")) + '</h2><div class="kv flat">' +
+    kvRow("meta.fileName", '<span class="mono">' + esc(fileName) + "</span>") +
+    kvRow("game.size", esc(I18n.formatSize(game.size_bytes, LANG))) +
+    kvRow("meta.libraryPath", '<span class="mono">' + esc(game.rel_path) + "</span>") +
+    kvRow("meta.modified", esc(fmtDate(game.modified_unix))) +
+    kvRow("game.type", esc(t(game.kind === "folder" ? "game.kindFolder" : "game.kindFile"))) +
+    kvRow("meta.matchedBy", src ? chipText(src) : chipText(t("meta.noMatch"))) +
+    "</div></section>" +
+    "<section><h2>" + esc(t("meta.hashes")) + '</h2><div class="vchips">' + hashChip(game, verification) +
+    '<span class="v">CRC32 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
+    '<span class="v">MD5 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
+    '<span class="v">SHA-1 &middot; ' + esc(t("hash.notComputed")) + "</span></div></section>" +
+    "<section><h2>" + esc(t("meta.verification")) + '</h2><div class="vchips">' +
+    verifyPill(game, verification) +
+    '</div><p class="hint">' + esc(t("meta.verificationHint")) + "</p></section>";
+}
+
 function filesBody(game, detail, failed) {
   if (!detail) {
     if (failed) {
@@ -500,8 +524,9 @@ function filesBody(game, detail, failed) {
     return '<div class="empty"><b>' + esc(t("loading")) + "</b></div>";
   }
   const files = detail.files || [];
+  const info = '<div class="meta fileinfo">' + fileInfoSections(game, detail) + "</div>";
   if (!files.length) {
-    return '<div class="card"><h3>' + ico("folder") + esc(baseName(game.rel_path)) + '</h3><div class="sub">' + esc(t("files.empty")) + "</div></div>";
+    return '<div class="col1080"><div class="card"><h3>' + ico("folder") + esc(baseName(game.rel_path)) + '</h3><div class="sub">' + esc(t("files.empty")) + "</div></div>" + info + "</div>";
   }
   const total = files.reduce((a, f) => a + (Number(f.size_bytes) || 0), 0);
   const head = game.kind === "folder" ? game.title : files[0].name;
@@ -515,7 +540,7 @@ function filesBody(game, detail, failed) {
     (single ? '<span class="tag">' + esc(t("files.file")) + "</span>" : "") +
     "<span>" + esc(I18n.formatSize(f.size_bytes, LANG)) + "</span></div></div></div>",
   ).join("");
-  return '<div class="col1080">' + folderCard + '<div class="mt14">' + rows + "</div></div>";
+  return '<div class="col1080">' + folderCard + '<div class="mt14">' + rows + "</div>" + info + "</div>";
 }
 
 // Verification means the server reports a SHA-256 for this
@@ -548,37 +573,26 @@ function srcCard(name, linked) {
 }
 
 function metadataBody(game, detail) {
-  const fileName = baseName(game.rel_path);
   const src = game.metadata_source || "";
   const isDat = src.includes("DAT");
   const hasheous = src === "Hasheous";
   const sidecar = src === "sidecar";
   const thumbs = Logic.mediaPresent(detail, "cover", game) && !sidecar;
-  const verification = detail && detail.verification ? detail.verification : null;
+  // #179: the editable details and cover lead the tab; provenance and
+  // source cards are secondary and folded into a disclosure; file
+  // information/hashes live on the Files tab only.
   return '<div class="meta col1080">' +
-    "<section><h2>" + esc(t("meta.fileInfo")) + '</h2><div class="kv flat">' +
-    kvRow("meta.fileName", '<span class="mono">' + esc(fileName) + "</span>") +
-    kvRow("game.size", esc(I18n.formatSize(game.size_bytes, LANG))) +
-    kvRow("meta.libraryPath", '<span class="mono">' + esc(game.rel_path) + "</span>") +
-    kvRow("meta.modified", esc(fmtDate(game.modified_unix))) +
-    kvRow("game.type", esc(t(game.kind === "folder" ? "game.kindFolder" : "game.kindFile"))) +
-    kvRow("meta.matchedBy", src ? chipText(src) : chipText(t("meta.noMatch"))) +
-    "</div></section>" +
-    "<section><h2>" + esc(t("meta.hashes")) + '</h2><div class="vchips">' + hashChip(game, verification) +
-    '<span class="v">CRC32 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
-    '<span class="v">MD5 &middot; ' + esc(t("hash.notComputed")) + "</span>" +
-    '<span class="v">SHA-1 &middot; ' + esc(t("hash.notComputed")) + "</span></div></section>" +
-    "<section><h2>" + esc(t("meta.verification")) + '</h2><div class="vchips">' +
-    verifyPill(game, verification) +
-    '</div><p class="hint">' + esc(t("meta.verificationHint")) + "</p></section>" +
-    (detail ? "<section><h2>" + esc(t("meta.provenance")) + "</h2>" + provenanceHTML(detail) + "</section>" : "") +
-    "<section><h2>" + esc(t("meta.sources")) + '</h2><div class="srcgrid">' +
+    '<section class="meta-edit-section"><h2>' + esc(t("meta.editTitle")) + "</h2>" + overrideEditHTML(game) + "</section>" +
+    "<section><h2>" + esc(t("cover.sectionTitle")) + "</h2>" + coverControlsHTML(game) + "</section>" +
+    '<details class="disclosure"><summary>' + esc(t("meta.provenanceSources")) + "</summary>" +
+    '<div class="disclosure-body">' +
+    (detail ? "<section><h3>" + esc(t("meta.provenance")) + "</h3>" + provenanceHTML(detail) + "</section>" : "") +
+    "<section><h3>" + esc(t("meta.sources")) + '</h3><div class="srcgrid">' +
     srcCard("Hasheous", hasheous) +
     srcCard("No-Intro / Redump DAT", isDat) +
     srcCard("libretro-thumbnails", thumbs) +
     '</div><p class="hint">' + esc(t("meta.sourcesHint")) + "</p></section>" +
-    "<section><h2>" + esc(t("cover.sectionTitle")) + "</h2>" + coverControlsHTML(game) + "</section>" +
-    "<section><h2>" + esc(t("meta.editTitle")) + "</h2>" + overrideEditHTML(game) + "</section>" +
+    "</div></details>" +
     "</div>";
 }
 
@@ -668,9 +682,10 @@ function pSources() {
       const d = Logic.providerDisplay(pr);
       const badgeKey = d.state === "not-wired" ? "sources.notWired" : d.state === "off" ? "sources.off" : d.state === "on-keyed" ? "sources.onKeyed" : "sources.on";
       const icon = PROVIDER_ICONS[pr.id] || "globe";
+      const detail = I18n.providerDetail ? I18n.providerDetail(pr, LANG) : (pr.status || t(badgeKey));
       return '<div class="srccard provcard"><span class="provhead">' + ico(icon) + "<b>" + esc(pr.name || pr.id) + "</b>" +
         '<span class="tag provtag" data-state="' + esc(d.state) + '">' + esc(t(badgeKey)) + "</span></span>" +
-        "<span>" + esc(pr.status || t(badgeKey)) + "</span></div>";
+        '<span class="provdetail">' + esc(detail).replace(/(RETRO_HUB_[A-Z0-9_]+(?:=[A-Za-z0-9_]+)?)/g, "<code>$1</code>") + "</span></div>";
     }).join("") + "</div>";
   }
   return '<main class="page"><div class="pagehead"><h1>' + esc(t("sources.title")) + "</h1></div>" +
@@ -686,7 +701,8 @@ function pMachines() {
   } else if (MACHINES === null) {
     body = '<div class="empty"><b>' + esc(t("loading")) + "</b></div>";
   } else if (!MACHINES.length) {
-    body = '<div class="empty"><b>' + esc(t("machines.empty")) + "</b></div>";
+    body = '<div class="empty machines-empty"><span class="empty-ico" aria-hidden="true">' + ico("gamepad") + "</span>" +
+      "<b>" + esc(t("machines.emptyTitle")) + "</b><p>" + esc(t("machines.emptyHint")) + "</p></div>";
   } else {
     body = '<div class="machlist">' + MACHINES.map((m) => {
       const custom = Array.isArray(m.selection);
@@ -754,7 +770,7 @@ function render() {
   else if (r === "platforms") { html = topbar("platforms") + pPlatforms(); document.title = t("title.platforms"); }
   else if (r === "platform") {
     const s = sysById()[p[1]];
-    html = s ? topbar("platforms") + pPlatform(p[1], p[2] === "settings" ? "settings" : "library") : pNotFound();
+    html = s ? topbar("platforms") + pPlatform(p[1]) : pNotFound();
     document.title = s ? s.name + " - Retro Hub" : t("title.notFound");
   } else if (r === "game") {
     const id = Number(p[1]);
@@ -836,7 +852,67 @@ async function loadLibrary() {
   render();
 }
 
+// Header language switch (#180): persists the choice (localStorage),
+// drops any ?lang= override, re-renders in place and keeps unsaved
+// metadata edits plus scroll position.
+function stripLangOverride() {
+  const url = new URL(location.href);
+  const search = new URLSearchParams(url.search);
+  if (search.has("lang")) {
+    search.delete("lang");
+    const rest = search.toString();
+    url.search = rest ? "?" + rest : "";
+  }
+  const [hashPath, hashQs] = url.hash.split("?");
+  if (hashQs) {
+    const hq = new URLSearchParams(hashQs);
+    if (hq.has("lang")) {
+      hq.delete("lang");
+      const rest = hq.toString();
+      url.hash = hashPath + (rest ? "?" + rest : "");
+    }
+  }
+  history.replaceState(null, "", url.pathname + url.search + url.hash);
+}
+function captureMetaDraft() {
+  const ids = ["meta-edit-title", "meta-edit-genre", "meta-edit-year", "meta-edit-developer", "meta-edit-description"];
+  const draft = {};
+  let any = false;
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) { draft[id] = el.value; any = true; }
+  }
+  return any ? draft : null;
+}
+function restoreMetaDraft(draft) {
+  if (!draft) return;
+  for (const [id, value] of Object.entries(draft)) {
+    const el = document.getElementById(id);
+    if (el) el.value = value;
+  }
+}
+function setAdminLanguage(lang) {
+  if (lang !== "en" && lang !== "pt-BR") return;
+  const scrollY = window.scrollY;
+  const draft = captureMetaDraft();
+  I18n.saveLang(lang);
+  LANG = lang;
+  t = I18n.createTranslator(lang).t;
+  document.documentElement.lang = lang;
+  stripLangOverride();
+  render();
+  restoreMetaDraft(draft);
+  window.scrollTo(0, scrollY);
+  const btn = document.querySelector('[data-set-lang="' + lang + '"]');
+  if (btn) btn.focus({ preventScroll: true });
+}
+
 document.addEventListener("click", (e) => {
+  const langBtn = e.target.closest && e.target.closest("[data-set-lang]");
+  if (langBtn) {
+    setAdminLanguage(langBtn.getAttribute("data-set-lang"));
+    return;
+  }
   if (e.target.closest && e.target.closest("#logout-btn")) {
     const csrf = document.cookie.split(";").map((v) => v.trim())
       .find((v) => v.startsWith("rh_admin_csrf="));
@@ -899,6 +975,11 @@ document.addEventListener("click", (e) => {
       render();
       toast(t("machines.cleared"));
     }).catch(() => toast(t("machines.failed")));
+    return;
+  }
+  if (e.target.closest && e.target.closest("#cover-choose")) {
+    const input = $("#cover-file");
+    if (input) input.click();
     return;
   }
   if (e.target.closest && e.target.closest("#cover-remove")) {
@@ -975,6 +1056,16 @@ document.addEventListener("input", (e) => {
   if (el.id === "pf") { S.pfq = el.value; patchResults(); fixClear(el); }
   else if (el.id === "pq") { S.pq = el.value; patchPlatforms(); fixClear(el); }
   else if (el.id === "sq") { S.sq = el.value; patchSearch(); fixClear(el); }
+});
+
+// #180: show the chosen file name next to the localized picker button.
+document.addEventListener("change", (e) => {
+  if (!e.target || e.target.id !== "cover-file") return;
+  const file = e.target.files && e.target.files[0];
+  const nameEl = $("#cover-file-name");
+  if (!nameEl) return;
+  nameEl.textContent = file ? file.name : t("cover.noFileChosen");
+  nameEl.title = file ? file.name : "";
 });
 
 document.addEventListener("keydown", (e) => {

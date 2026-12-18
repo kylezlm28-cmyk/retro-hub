@@ -1145,6 +1145,14 @@ mod tests {
         assert_eq!(hdrs.get(header::LOCATION).unwrap(), "/admin/setup");
         let (st, _, body) = call(&app, Method::GET, "/admin/setup", &[], "").await;
         assert_eq!(st, SC::OK);
+        // Before the account exists, the login page still offers the
+        // register hint (setup is reachable).
+        let (st, _, login_body) = call(&app, Method::GET, "/admin/login", &[], "").await;
+        assert_eq!(st, SC::OK);
+        assert!(
+            login_body.contains("id=\"register-hint\"><span"),
+            "register hint visible while no account exists"
+        );
         assert!(body.contains("id=\"setup-username\""), "username field");
         assert!(body.contains("id=\"setup-password\""), "password field");
         assert!(
@@ -1186,10 +1194,26 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stored, "caio", "username stored trimmed");
-        // Setup page is closed after registration.
+        // Setup page is closed after registration and bounces to the
+        // login page with the explanatory notice (#181).
         let (st, hdrs, _) = call(&app, Method::GET, "/admin/setup", &[], "").await;
         assert_eq!(st, SC::SEE_OTHER);
-        assert_eq!(hdrs.get(header::LOCATION).unwrap(), "/admin/login");
+        assert_eq!(
+            hdrs.get(header::LOCATION).unwrap(),
+            "/admin/login?notice=exists"
+        );
+        // The login page hides the dead-end register hint once the
+        // single admin account exists (#181).
+        let (st, _, login_body) = call(&app, Method::GET, "/admin/login", &[], "").await;
+        assert_eq!(st, SC::OK);
+        assert!(
+            login_body.contains("id=\"register-hint\" hidden"),
+            "register hint hidden after the account exists: {login_body}"
+        );
+        assert!(
+            login_body.contains("id=\"auth-notice\""),
+            "notice hook present"
+        );
         // Setup route conflicts and cannot overwrite the account.
         let (st, _, body) = register(&app, "intruder", "another long password").await;
         assert_eq!(st, SC::CONFLICT, "{body}");
