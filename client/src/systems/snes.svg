@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 400">
+  <!-- Retro Hub original system art family (#182): 16-bit home console gamepad. -->
+  <rect x="78" y="92" width="112" height="42" rx="21" fill="#9aa5b4"/>
+  <rect x="370" y="92" width="112" height="42" rx="21" fill="#9aa5b4"/>
+  <path d="M98 122C136 122 160 138 280 138 400 138 424 122 462 122 518 122 540 176 530 232 520 292 476 316 428 298 378 280 346 258 280 258 214 258 182 280 132 298 84 316 40 292 30 232 20 176 42 122 98 122Z" fill="#c9d1db"/>
+  <path d="M98 112C136 112 160 128 280 128 400 128 424 112 462 112 518 112 540 166 530 222 520 282 476 306 428 288 378 270 346 248 280 248 214 248 182 270 132 288 84 306 40 282 30 222 20 166 42 112 98 112Z" fill="#eef1f5"/>
+  <path d="M142 192h60v22h-60zM161 173h22v60h-22z" fill="#2d3340" stroke="#2d3340" stroke-width="10" stroke-linejoin="round"/>
+  <rect x="246" y="226" width="38" height="15" rx="7.5" fill="#9aa5b4" transform="rotate(-22 265 233)"/>
+  <rect x="292" y="226" width="38" height="15" rx="7.5" fill="#9aa5b4" transform="rotate(-22 311 233)"/>
+  <circle cx="404" cy="160" r="19" fill="#a78bdb"/>
+  <circle cx="404" cy="242" r="19" fill="#a78bdb"/>
+  <circle cx="363" cy="201" r="19" fill="#a78bdb"/>
+  <circle cx="445" cy="201" r="19" fill="#a78bdb"/>
+</svg>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 400">
+  <!-- Retro Hub original system art family (#182): home console gamepad. -->
+  <path d="M280 74C256 74 238 84 220 92 188 74 132 66 94 88 46 114 28 190 46 254 60 306 96 340 142 340 188 340 214 300 236 268 250 250 262 242 280 242 298 242 310 250 324 268 346 300 372 340 418 340 464 340 500 306 514 254 532 190 514 114 466 88 428 66 372 74 340 92 322 84 304 74 280 74Z" fill="#c9d1db"/>
+  <path d="M280 66C256 66 238 76 220 84 188 66 132 58 94 80 46 106 28 182 46 246 60 298 96 332 142 332 188 332 214 292 236 260 250 242 262 234 280 234 298 234 310 242 324 260 346 292 372 332 418 332 464 332 500 298 514 246 532 182 514 106 466 80 428 58 372 66 340 84 322 76 304 66 280 66Z" fill="#eef1f5"/>
+  <rect x="222" y="108" width="28" height="12" rx="6" fill="#9aa5b4"/>
+  <rect x="310" y="108" width="28" height="12" rx="6" fill="#9aa5b4"/>
+  <circle cx="280" cy="118" r="23" fill="#6fae5a"/>
+  <circle cx="280" cy="118" r="9" fill="#eef1f5"/>
+  <circle cx="172" cy="168" r="52" fill="#9aa5b4"/>
+  <circle cx="172" cy="168" r="35" fill="#2d3340"/>
+  <circle cx="172" cy="168" r="19" fill="#4a5563"/>
+  <circle cx="388" cy="258" r="48" fill="#9aa5b4"/>
+  <circle cx="388" cy="258" r="32" fill="#2d3340"/>
+  <circle cx="388" cy="258" r="17" fill="#4a5563"/>
+  <path d="M132 248h80v26h-80zM159 221h26v80h-26z" fill="#2d3340" stroke="#2d3340" stroke-width="12" stroke-linejoin="round"/>
+  <circle cx="398" cy="120" r="18" fill="#6fae5a"/>
+  <circle cx="398" cy="198" r="18" fill="#6fae5a"/>
+  <circle cx="359" cy="159" r="18" fill="#6fae5a"/>
+  <circle cx="437" cy="159" r="18" fill="#6fae5a"/>
+</svg>

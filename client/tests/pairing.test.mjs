@@ -164,6 +164,7 @@ test("Settings > Server visibility when paired: read-only server + Advanced Re-p
       t: (key) => key,
       field: (name) => elements[name],
       syncRows: () => {},
+      syncSaveBar: () => {},
       sandbox: null,
     };
     vm.createContext(sandbox);
